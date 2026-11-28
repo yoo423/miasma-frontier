@@ -1572,3 +1572,207 @@ function goResumeBgmAfterEnhancement() {
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watchCineOverlay);
   else watchCineOverlay();
 })();
+
+// =========================================================
+// 🛡️ ガチャ排出プール厳格フィルタ（パス限定・究極鍛造・イベント限定を完全除外）
+// =========================================================
+function goCollectExcludedCardIds() {
+  const excluded = new Set();
+
+  // 1. 月次開拓パス限定カード（1〜12月）
+  try {
+    if (typeof GSP_MONTHLY_THEMES !== "undefined" && GSP_MONTHLY_THEMES) {
+      const list = Array.isArray(GSP_MONTHLY_THEMES)
+        ? GSP_MONTHLY_THEMES
+        : Object.values(GSP_MONTHLY_THEMES);
+      list.forEach(th => {
+        if (!th) return;
+        if (th.cardId) excluded.add(th.cardId);
+        if (th.card && th.card.id) excluded.add(th.card.id);
+        if (th.rewardCard && th.rewardCard.id) excluded.add(th.rewardCard.id);
+      });
+    }
+  } catch (_) {}
+
+  // 2. 究極鍛造【極】レジェンド戦術カード
+  try {
+    if (typeof GAF_LEGEND_CARDS !== "undefined" && GAF_LEGEND_CARDS) {
+      const list = Array.isArray(GAF_LEGEND_CARDS)
+        ? GAF_LEGEND_CARDS
+        : Object.values(GAF_LEGEND_CARDS);
+      list.forEach(c => {
+        if (!c) return;
+        if (c.id) excluded.add(c.id);
+        if (c.cardId) excluded.add(c.cardId);
+        if (c.card && c.card.id) excluded.add(c.card.id);
+      });
+    }
+  } catch (_) {}
+
+  // 3. 季節イベント限定カード
+  try {
+    if (typeof SEASONAL_CARDS !== "undefined" && SEASONAL_CARDS) {
+      const list = Array.isArray(SEASONAL_CARDS)
+        ? SEASONAL_CARDS
+        : Object.values(SEASONAL_CARDS);
+      list.forEach(c => {
+        if (c && c.id) excluded.add(c.id);
+      });
+    }
+  } catch (_) {}
+
+  // 4. キャラ固有・限定カード定義
+  try {
+    const limCharCards = window.MF_CARDS?.LIMITED_CHAR_CARDS;
+    if (limCharCards && typeof limCharCards === "object") {
+      Object.values(limCharCards).forEach(arr => {
+        if (Array.isArray(arr)) arr.forEach(c => c && c.id && excluded.add(c.id));
+      });
+    }
+  } catch (_) {}
+
+  return excluded;
+}
+
+function goIsGachaEligibleCard(card, excludedSet) {
+  if (!card || !card.id) return false;
+  const id = String(card.id);
+
+  // 明示的除外セット
+  if (excludedSet && excludedSet.has(id)) return false;
+
+  // 限定系IDプレフィックス
+  if (/^(sp_card_|sp_|pass_|gaf_|leg_|legend_|forge_|ev_|event_|season_|limited_|char_|ult_)/i.test(id)) {
+    return false;
+  }
+
+  // 限定系フラグ
+  if (
+    card.noGacha || card.excludeGacha || card.limited || card.exclusive ||
+    card.isPass || card.isPassCard || card.isSeasonPass ||
+    card.isLegend || card.isForge || card.isForgeCard ||
+    card.isEvent || card.isEventCard || card.eventOnly ||
+    card.passOnly || card.forgeOnly || card.charOnly ||
+    card.charId || card.ownerId || card.source === "pass" ||
+    card.source === "forge" || card.source === "event"
+  ) {
+    return false;
+  }
+
+  // 名称・説明文による最終セーフティネット
+  const text = `${card.name || ""} ${card.desc || ""} ${card.summary || ""}`;
+  if (/開拓パス限定|パス限定|究極鍛造|イベント限定|報酬限定|【極】/.test(text)) {
+    return false;
+  }
+
+  return true;
+}
+
+function goGetGachaCardPool() {
+  const poolObj = window.MF_CARDS?.ensurePool
+    ? window.MF_CARDS.ensurePool()
+    : (window.MF_CARDS?.TACTIC_CARDS || {});
+  const excludedSet = goCollectExcludedCardIds();
+  return Object.values(poolObj).filter(c => goIsGachaEligibleCard(c, excludedSet));
+}
+
+// 隊員スカウトプールも全レアリティで limited / eventOnly / noGacha を厳格除外
+function goGetCharPool(mode, puId) {
+  const all = Object.values(window.MF_DATA?.CHARACTERS || {}).filter(
+    c => c && !c.isProtagonist && c.id !== "protagonist" && !c.noGacha
+  );
+  const stdAll = all.filter(c => !c.limited && !c.eventOnly);
+  const stdSSR = stdAll.filter(c => c.rarity === "SSR");
+  const puChar = all.find(c => c.id === puId) || stdSSR[0] || stdAll[0] || all[0];
+  return {
+    puChar,
+    stdSSR: stdSSR.length ? stdSSR : all.filter(c => c.rarity === "SSR" && !c.limited),
+    SR: stdAll.filter(c => c.rarity === "SR"),
+    R:  stdAll.filter(c => c.rarity === "R"),
+    N:  stdAll.filter(c => c.rarity === "N"),
+    all: stdAll.length ? stdAll : all
+  };
+}
+
+// 戦術カードパック抽選：限定カードを除外したプールのみから抽選
+function goRollOneCard(forceSrPlus = false) {
+  goEnsureState();
+  const all = goGetGachaCardPool();
+  const byRar = {
+    SSR: all.filter(c => c.rarity === "SSR"),
+    SR:  all.filter(c => c.rarity === "SR"),
+    R:   all.filter(c => c.rarity === "R"),
+    N:   all.filter(c => c.rarity === "N")
+  };
+
+  const nextPity = state.cardPity + 1;
+  const ssrProb = goGetCardSsrProb(nextPity);
+  const r = Math.random();
+
+  let rarity = "N";
+  if (r < ssrProb) rarity = "SSR";
+  else if (forceSrPlus || r < ssrProb + GO_CARD_RATES.SR) rarity = "SR";
+  else if (r < ssrProb + GO_CARD_RATES.SR + GO_CARD_RATES.R) rarity = "R";
+  else rarity = "N";
+
+  if (rarity === "SSR") state.cardPity = 0;
+  else state.cardPity = nextPity;
+
+  const fallback = byRar.R[0] || byRar.SR[0] || byRar.N[0] || all[0];
+  const card = goPickRandom(byRar[rarity], fallback);
+  state.ownedCards = state.ownedCards || {};
+  const prevLv = Number(state.ownedCards[card.id] || 0);
+
+  let statusTag = "";
+  let statusKind = "new";
+  if (prevLv === 0) {
+    state.ownedCards[card.id] = 1;
+    statusTag = "NEW! Lv.1";
+    statusKind = "new";
+  } else if (prevLv < 5) {
+    state.ownedCards[card.id] = prevLv + 1;
+    statusTag = `Lv.${prevLv} ▶ Lv.${prevLv + 1}`;
+    statusKind = "levelup";
+  } else {
+    const cr = GO_CARD_OVERFLOW_CRESTS[card.rarity] || 2;
+    state.arcCrests += cr;
+    statusTag = `MAX変換 💠+${cr}`;
+    statusKind = "crest";
+  }
+
+  return { kind: "card", rarity: card.rarity, item: card, isPickupHit: false, statusTag, statusKind };
+}
+
+// カードパック画面の「全〇〇種収録」＆注記を正確な排出プール数へ自動補正
+(function installGachaPoolCountPatch() {
+  if (typeof window.renderGachaView === "function" && !window.renderGachaView._poolFilterHooked) {
+    const origRender = window.renderGachaView;
+    window.renderGachaView = function() {
+      const r = origRender.apply(this, arguments);
+      if (goCurrentTab === "card_pack") {
+        const sec = document.getElementById("view-gacha");
+        if (sec) {
+          const cnt = goGetGachaCardPool().length;
+          sec.querySelectorAll(".rank-pill").forEach(el => {
+            if (/^全\d+種収録$/.test(el.textContent.trim())) {
+              el.textContent = `全${cnt}種収録`;
+            }
+          });
+          const hero = sec.querySelector(".go-banner-hero.card-mode");
+          if (hero && !hero.querySelector(".go-pool-note")) {
+            const note = document.createElement("div");
+            note.className = "go-pool-note";
+            note.style.cssText = "font-size:9.5px; color:#9fb2d8; margin-top:5px;";
+            note.textContent = "※月次開拓パス限定・究極鍛造・イベント限定・キャラ固有カードは排出されません";
+            hero.appendChild(note);
+          }
+        }
+      }
+      return r;
+    };
+    window.renderGachaView._poolFilterHooked = true;
+  }
+})();
+
+window.goGetGachaCardPool = goGetGachaCardPool;
+window.goIsGachaEligibleCard = goIsGachaEligibleCard;
