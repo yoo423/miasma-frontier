@@ -10,7 +10,7 @@ const STORY_CHAPTER_META = [
   { num: 2, icon: "⚡", title: "第2章：雷鳴の峡谷『ヴォルト・キャニオン』",   reqPrev: "ch1_ep20", endId: "ch2_ep20", desc: "雷雲渦巻く峡谷の奥で、黄金の融光種と第2小隊の真実に迫る。" },
   { num: 3, icon: "❄️", title: "第3章：白銀の研究所『フロスト・ヘイヴン』",   reqPrev: "ch2_ep20", endId: "ch3_ep20", desc: "極寒の雪原と古代研究棟。融光種を操る黒幕の正体がついに明かされる。" },
   { num: 4, icon: "🔥", title: "第4章：灼熱の溶鉱炉『イグニス・カルデラ』",   reqPrev: "ch3_ep20", endId: "ch4_ep20", desc: "溶岩渦巻く巨大精錬炉跡。逃亡した黒幕と炎帝竜を追う激闘編。" },
-  { num: 5, icon: "🌊", title: "第5章：水没ネオン街『アクア・メトロポリス』", reqPrev: "ch4_ep20", endId: "ch5_ep20", desc: "深海に沈んだ旧文明の首都。方舟都市リベルタ誕生の秘密へ迫る。" },
+  { num: 5, icon: "🌊", title: "第5章：水没ネオン街『アクア・メトロポリス』", reqPrev: "ch4_ep44", endId: "ch5_ep20", desc: "深海に沈んだ旧文明の首都。方舟都市リベルタ誕生の秘密へ迫る。" },
   { num: 6, icon: "👑", title: "第6章：天蓋の塔『アーク・スパイア』",         reqPrev: "ch5_ep20", endId: "ch6_ep20", desc: "第1部完結。原初の災厄・ゼロとの最終決戦、そして人類の未来へ。" }
 ];
 
