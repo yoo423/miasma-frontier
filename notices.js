@@ -78,7 +78,7 @@ function startAssetPreload() {
   // 最大6秒の安全タイムアウト付き（低速回線でもフリーズしない）
   preloadPromise = Promise.race([
     Promise.all(tasks),
-    new Promise(res => setTimeout(res, 6000))
+    new Promise(res => setTimeout(res, 10000))
   ]).finally(() => {
     preloadState.done = preloadState.total;
     preloadState.finished = true;
@@ -218,6 +218,26 @@ let currentNoticeCat = "all";
 const OFFICIAL_RELEASE_AT = new Date("2026-11-29T00:00:00+09:00").getTime();
 
 const ADMIN_NOTICES = [
+    {
+    id: "upd_20261129_mission_dispatch",
+    cat: "update",
+    date: "2026-11-29",
+    tag: "アップデート",
+    title: "📋 任務の大幅拡充＆不具合修正・前線派遣の表示改善",
+    body: [
+      "いつも『ミアズマ・フロンティア』をプレイいただきありがとうございます！以下のアップデートおよび不具合修正を実施しました。",
+      "",
+      "【📋 任務（ミッション）の修正＆バリエーション大幅追加】",
+      "・スカウト（隊員／戦術カード）などの一部行動が任務に反映されていなかった不具合を修正しました。",
+      "・育成クエストの1周周回、キャンプ飯調理、隊員強化、クラフト・究極鍛造、融光レイド、元素反応、3連チェイン、部位破壊、ボス討伐など、デイリー・ウィークリー任務のバリエーションを大幅に拡充しました！",
+      "",
+      "【🚁 前線派遣のUI表示修正】",
+      "・戦術報酬ハブの「前線派遣（行き先＆隊員選択）」にて、コースの報酬表示と隊員選択欄が重なっていた表示崩れを修正しました。",
+      "",
+      "※最新の更新が反映されない場合は、ブラウザの再読み込み（リロード）をお試しください。"
+    ].join("\n")
+  },
+
   // ① 2026/11/29 0:00 JST になった瞬間から自動表示される正式リリース記念文
   {
     id: "n_2026_official_release",
