@@ -18,6 +18,38 @@
   <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@700;800;900&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css?v=536" />
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script>
+(function(){
+  const logs = [];
+  const show = () => {
+    let d = document.getElementById("mf-dbg");
+    if (!d) {
+      d = document.createElement("div");
+      d.id = "mf-dbg";
+      d.style.cssText = "position:fixed;left:6px;right:6px;bottom:6px;z-index:99999;background:#111;color:#ff0;border:2px solid #f44;padding:8px;font-size:11px;max-height:42vh;overflow:auto;white-space:pre-wrap;border-radius:8px;";
+      d.onclick = () => d.remove();
+      (document.body || document.documentElement).appendChild(d);
+    }
+    d.textContent = "【診断ログ（タップで閉じる）】\n" + logs.join("\n");
+  };
+  window.addEventListener("error", (e) => {
+    if (e.target && e.target.tagName === "SCRIPT") {
+      logs.push("❌読込失敗: " + e.target.src);
+    } else {
+      logs.push("❌エラー: " + e.message + " (" + (e.filename || "").split("/").pop() + ":" + e.lineno + ")");
+    }
+    show();
+  }, true);
+  window.addEventListener("load", () => {
+    const scripts = Array.from(document.querySelectorAll("script[src]")).map(s => s.getAttribute("src"));
+    logs.push("・overhaul読込: " + (typeof goRunOrbitalPodDrop === "function" ? "OK" : "NG(未実行)"));
+    logs.push("・新スカウト有効: " + (window.renderGachaView && window.renderGachaView._bgmV2Hooked ? "OK" : "NG(旧に上書きor未実行)"));
+    logs.push("・gacha系順序: " + scripts.filter(s => /gacha|main/i.test(s)).join(" → "));
+    show();
+  });
+})();
+</script>
+
 </head>
 <body>
   <!-- 🎬 オープニング＆タイトル画面 -->
