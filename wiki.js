@@ -385,3 +385,174 @@ function renderWikiBodyOnly() {
       </div>
     `).join("");
 }
+// =========================================================
+// 🆘 Wiki拡張：詰まった時の完全攻略ガイド・稼ぎ方・コツ・FAQ大増量
+// =========================================================
+const WIKI_STUCK_GUIDE_ITEMS = [
+  {
+    title: "🆘 敵に勝てない！詰まった時にまず確認する6つのこと",
+    tags: "詰まった 勝てない 強い 難しい 攻略 初心者 レベル 育成 バフ",
+    html: `
+      <ol style="padding-left:18px; margin:4px 0; line-height:1.6;">
+        <li><strong>適正レベルを確認する</strong>：小隊の平均Lvが敵の適正Lvより低いと、こちらのダメージが大きく減り被ダメージが増えます。まずは<strong>『討伐・育成 → 📘育成クエスト』</strong>で小隊全員のLvを上げましょう。</li>
+        <li><strong>昇格（上限解放）＆ 手動限界突破</strong>：Lv上限に達したら元素コアで昇格。スカウトで重なった隊員は<strong>『✨専用記憶』</strong>になっているので、隊員詳細画面から手動で限界突破（最大＋5）すると大幅に強くなります。</li>
+        <li><strong>⚡元素共鳴を発動させる</strong>：小隊4人に<strong>同属性2名以上</strong>、または<strong>4人全員違う属性（四極調和）</strong>を入れるだけで常時ステータス強化や開幕AP/EXボーナスが発動します。ホームの『⚡共鳴/小隊』で確認！</li>
+        <li><strong>🍖キャンプ飯＆クラフト武器を使う</strong>：キャンプ画面の調理ミニゲームで大成功すると、次のバトルだけ<strong>攻撃力+30%</strong>！さらにクラフト武器は持っているだけで永続で攻撃力が上がります。</li>
+        <li><strong>🏛️開拓本部＆開拓Lvを上げる</strong>：物語の『開拓』タブで本部レベルや開拓Lvを上げると、<strong>全隊員のHP・ATK・DEFが永続アップ</strong>します。</li>
+        <li><strong>敵の行動予兆に合わせて札を切る</strong>：『🛡️装甲硬化』『⚡必殺チャージ』には<strong>【崩し】札</strong>、『💢強襲』『☄️大崩壊』には<strong>【防御・カウンター・凍結】</strong>を合わせるだけで勝率が劇的に変わります。</li>
+      </ol>
+    `
+  },
+  {
+    title: "⚔️ 強敵・災厄・終焉に勝つためのバトル実践テクニック",
+    tags: "バトル コツ 災厄 終焉 ブレイク 部位破壊 元素反応 3連チェイン デッキ",
+    html: `
+      <ul style="padding-left:18px; margin:4px 0; line-height:1.6;">
+        <li><strong>🔥×❄️融解(2.2倍) ／ 🔥×💧蒸発(2.0倍)</strong>：1枚目に下地となる属性を付着させ、2〜3枚目に高火力カードを重ねて反応させると桁違いのダメージが出ます。</li>
+        <li><strong>3連チェインの3枚目に切り札を置く</strong>：毎ターン手札を3枚出し切ると、<strong>3枚目の威力が+30%（イリス編成時は+55%）</strong>＆EXゲージが大きく増加します。バフ札→下地札→高火力札の順が黄金パターン！</li>
+        <li><strong>💧×❄️凍結 ＆ ⚡×❄️超電導</strong>：敵が必殺チャージや大技を構えたターンに『凍結』を決めると行動を丸ごと止められます（※終焉級は凍結耐性あり）。硬い敵には『超電導』の防御DOWNが効果絶大です。</li>
+        <li><strong>🎯部位破壊を最優先で狙う</strong>：部位を1つ壊すごとに敵が怯んで行動停止し、さらに敵の攻撃力も低下します。スキャナー・ミント・マリナ編成や開拓Lv.22特典で部位ダメージが伸びます。</li>
+        <li><strong>デッキ構築の黄金比</strong>：AP2〜3の重い札ばかりだと毎ターン3連チェインが組めません。<strong>AP0〜1の軽い札・ドロー札・崩し札・防御/回復札</strong>をバランスよく混ぜるのが安定攻略の鍵です。</li>
+      </ul>
+    `
+  },
+  {
+    title: "💎 結晶石・🎟️パック券・🪙クレジットが足りない時の稼ぎ方まとめ",
+    tags: "石 結晶石 ガチャ チケット パック券 クレジット 金策 稼ぎ方 足りない",
+    html: `
+      <ul style="padding-left:18px; margin:4px 0; line-height:1.6;">
+        <li><strong>① 討伐の5段階『初回撃破ボーナス』</strong>：同じ霧獣でも<strong>通常・★強敵・★★極限・★★★災厄・★★★★終焉</strong>の難易度ごとに初回撃破で💎+120〜1,000＆🎟️+1〜10がもらえます！</li>
+        <li><strong>② ホーム右の『🏆実績』『🚁前線派遣』『🎯週次挑戦』</strong>：控え隊員を派遣に出すだけで放置中に💎・🎟️・💐ブーケ・💠クレストを回収可能。週替わりチャレンジは毎週月曜0時に更新されます。</li>
+        <li><strong>③ 💞絆エピソードの初読了ボーナス</strong>：所持隊員の絆Lvを2・3・4・5へ上げて全4話を読むと、1人あたり合計<strong>💎+920＆🎟️+8＆専用称号2種</strong>がもらえます。</li>
+        <li><strong>④ 🗺️開拓マップの関門報酬＆毎日配当</strong>：各エリアの25/50/75/100%関門突破で大量の💎＆🎟️。開拓本部を強化すると毎日の配当にも💎が追加されます。</li>
+        <li><strong>⑤ 🏭キャンプの生体リンク</strong>：強い霧獣を討伐して『生体リンク』に設定すると、放置するだけで🪙クレジットと📘作戦記録が最大3倍以上の速度で貯まります。</li>
+        <li><strong>⑥ 🗼無限タワー＆☄️融光レイド＆💠クレスト交換所</strong>：タワーの毎日掃討やレイド報酬、完凸超過で貯まった💠クレストは交換所で🎟️パック券や🌈虹の共鳴コアへ交換できます。</li>
+      </ul>
+    `
+  },
+  {
+    title: "🗺️ 開拓・討伐・キャンプでよくある「解放されない！」の原因と解決法",
+    tags: "解放 開拓 関門 ロック 討伐 出ない キャンプ 生体リンク AUTO オート",
+    html: `
+      <ul style="padding-left:18px; margin:4px 0; line-height:1.6;">
+        <li><strong>開拓度が24%・49%・74%・99%で止まった</strong>：各25%ごとの節目で<strong>🚨関門ガーディアン</strong>が出現しています。ボタンが赤く変わっているので、関門ボス戦に勝利すると上限が解放され報酬も受け取れます。</li>
+        <li><strong>次の開拓エリアがロックされている</strong>：新エリアの解放には<strong>『必要開拓Lv』と『前エリアの開拓度50%（最終エリアは75%）以上』</strong>の両方が必要です。</li>
+        <li><strong>討伐一覧に霧獣が出てこない</strong>：物語や開拓マップで<strong>一度でも倒した霧獣</strong>だけが、討伐ターゲットとしてリストへ追加されます。まずは物語を進めましょう。</li>
+        <li><strong>キャンプの『モンスター生体リンク』が選べない</strong>：実際にその霧獣を1体以上討伐すると解放されます。主霧獣や融光種を倒してリンクすると生産効率が一気に上がります。</li>
+        <li><strong>バトルのAUTOボタンが押せない</strong>：AUTO周回は<strong>その敵・難易度を1度手動で撃破</strong>すると解放されます（※模擬戦・融光レイドは手動専用。週次チャレンジや手動撃破ボーナスは手動時のみ対象です）。</li>
+      </ul>
+    `
+  },
+  {
+    title: "🛰️ スカウト・限界突破・プリセット・IDカードの便利なコツ",
+    tags: "スカウト ガチャ 天井 復刻 限界突破 記憶 クレスト プリセット IDカード 秘書官",
+    html: `
+      <ul style="padding-left:18px; margin:4px 0; line-height:1.6;">
+        <li><strong>天井と中旬復刻</strong>：隊員スカウトは60連目からSSR確率上昇・80連天井（カードは38連から上昇・50連天井）。過去限定SSRが狙える<strong>『🔄中旬復刻スカウト』は毎月11日〜20日限定</strong>で出現します。</li>
+        <li><strong>小隊プリセット5枠の活用</strong>：ホームの『⚡共鳴/小隊』から<strong>「小隊4人＋マイデッキ番号」</strong>をセットで5枠保存可能。ボス用・属性縛り週次用・アリーナ用を作っておくと1タップで切り替えられます。</li>
+        <li><strong>秘書官と拡大ビューア</strong>：ホームの『🔄秘書官変更』で主人公や所持隊員を配置でき、朝・昼・夕・夜・深夜でセリフが変化します。『🔍拡大・移動』では1本指ドラッグ移動＆ピンチ拡大縮小が可能です。</li>
+        <li><strong>指揮官IDカードの共有</strong>：『🪪IDカード』から共有URLを友達へ送るか、掲示板用コードを交流掲示板へ貼ると、他のプレイヤーがワンタップであなたの名刺を閲覧・名刺帳へ保存できます。</li>
+      </ul>
+    `
+  },
+  {
+    title: "⚙️ データ保護・最新版の反映・動作トラブルの解決法",
+    tags: "セーブ 引き継ぎ コード データ 消えた 更新 反映 リロード 音 BGM オンライン 意見箱",
+    html: `
+      <ul style="padding-left:18px; margin:4px 0; line-height:1.6;">
+        <li><strong>セーブデータを絶対に失わないために</strong>：データはブラウザ内に保存されます。キャッシュ削除や機種変更に備え、タブレットの<strong>『⚙️端末設定 → 🔑引き継ぎコード』</strong>を定期的にメモへ保管してください。</li>
+        <li><strong>アプデ内容が反映されない・表示が古い</strong>：ブラウザの<strong>再読み込み（リロード）</strong>を行うと最新版へ切り替わります（通常リロードでセーブデータは消えません）。</li>
+        <li><strong>音が出ない・BGMが止まった</strong>：スマホのサイレントモード解除と、画面右上のサウンド設定ONを確認してください。ガチャ演出中や強化カットイン中はSEを際立たせるため一時的にBGMが停止します。</li>
+        <li><strong>困りごと・バグ報告・要望</strong>：解決しない不具合や機能要望は、タブレットの<strong>『💌意見箱』</strong>からいつでも開発者へ直接送れます。</li>
+      </ul>
+    `
+  }
+];
+
+(function injectWikiStuckGuide() {
+  let injectedIntoData = false;
+
+  try {
+    if (typeof WIKI_SECTIONS !== "undefined" && WIKI_SECTIONS) {
+      // パターンA: WIKI_SECTIONS が配列の場合
+      if (Array.isArray(WIKI_SECTIONS)) {
+        if (!WIKI_SECTIONS.some(s => s && s.id === "stuck_guide")) {
+          WIKI_SECTIONS.unshift({
+            id: "stuck_guide",
+            label: "🆘 詰まったらここ",
+            icon: "🆘",
+            title: "🆘 困ったときの完全攻略ガイド",
+            items: WIKI_STUCK_GUIDE_ITEMS
+          });
+          injectedIntoData = true;
+        }
+      }
+      // パターンB: WIKI_SECTIONS がオブジェクトの場合
+      else if (typeof WIKI_SECTIONS === "object") {
+        const sampleVal = Object.values(WIKI_SECTIONS)[0];
+        if (!WIKI_SECTIONS.stuck_guide) {
+          if (Array.isArray(sampleVal)) {
+            WIKI_SECTIONS.stuck_guide = WIKI_STUCK_GUIDE_ITEMS;
+            if (typeof WIKI_TABS !== "undefined" && Array.isArray(WIKI_TABS) && !WIKI_TABS.some(t => t.id === "stuck_guide")) {
+              WIKI_TABS.unshift({ id: "stuck_guide", label: "🆘 詰まったらここ" });
+            }
+            injectedIntoData = true;
+          } else if (sampleVal && typeof sampleVal === "object" && Array.isArray(sampleVal.items)) {
+            WIKI_SECTIONS.stuck_guide = {
+              id: "stuck_guide",
+              label: "🆘 詰まったらここ",
+              title: "🆘 困ったときの完全攻略ガイド",
+              icon: "🆘",
+              items: WIKI_STUCK_GUIDE_ITEMS
+            };
+            injectedIntoData = true;
+          }
+        }
+        // 既存の faq セクションにも主要チェックリストを追記して検索ヒット率を最大化
+        const faqSec = WIKI_SECTIONS.faq;
+        const faqList = Array.isArray(faqSec) ? faqSec : (Array.isArray(faqSec?.items) ? faqSec.items : null);
+        if (faqList && !faqList.some(it => it && it.title === WIKI_STUCK_GUIDE_ITEMS[0].title)) {
+          WIKI_STUCK_GUIDE_ITEMS.forEach(it => faqList.unshift(it));
+        }
+      }
+    }
+  } catch (_) {}
+
+  // 万一 WIKI_SECTIONS へ直接入らなかった場合でも、Wiki画面の上部に折りたたみ完全ガイドを必ず表示
+  function ensureFallbackWikiGuide() {
+    if (injectedIntoData) return;
+    const view = document.getElementById("view-wiki") || document.getElementById("view-glossary");
+    if (!view) return;
+    if (document.getElementById("wiki-stuck-guide-box")) return;
+
+    const box = document.createElement("div");
+    box.id = "wiki-stuck-guide-box";
+    box.className = "card";
+    box.style.cssText = "border:2px solid #f3cf00; margin-bottom:9px; text-align:left;";
+    box.innerHTML = `
+      <div class="top-row" style="margin-bottom:6px;">
+        <strong style="font-size:13.5px;">🆘 困ったときの完全攻略ガイド＆コツ</strong>
+        <span class="tag" style="background:#f3cf00; color:#111;">必読</span>
+      </div>
+      ${WIKI_STUCK_GUIDE_ITEMS.map((it, i) => `
+        <details ${i === 0 ? "open" : ""} style="background:var(--surface-sub); border:1px solid var(--border); border-radius:9px; padding:7px 9px; margin-bottom:6px;">
+          <summary style="font-size:12px; font-weight:900; cursor:pointer;">${it.title}</summary>
+          <div style="font-size:11.5px; margin-top:6px;">${it.html}</div>
+        </details>
+      `).join("")}
+    `;
+    const firstCard = view.querySelector(".card");
+    if (firstCard && firstCard.parentNode === view) view.insertBefore(box, firstCard);
+    else view.prepend(box);
+  }
+
+  if (typeof window.renderWikiView === "function" && !window.renderWikiView._stuckHooked) {
+    const origWiki = window.renderWikiView;
+    window.renderWikiView = function() {
+      const r = origWiki.apply(this, arguments);
+      ensureFallbackWikiGuide();
+      return r;
+    };
+    window.renderWikiView._stuckHooked = true;
+  }
+})();
