@@ -866,3 +866,420 @@ window.boCloseEpisodeModal = boCloseEpisodeModal;
 window.boOpenTitleModal = boOpenTitleModal;
 window.boEquipTitle = boEquipTitle;
 window.renderBondsViewOverhaul = renderBondsViewOverhaul;
+
+// =========================================================
+// 💞 絆システムLv.20拡張パッチ（bonds_overhaul.js 末尾追記用）
+//   ・SSR：Lv.20（全6話 / 1280pt）  SR：Lv.12（全4話 / 490pt）
+//   ・R  ：Lv.8 （全3話 / 235pt）   N ：Lv.5 （全2話 / 100pt）
+// =========================================================
+const BO_LEVEL_PT_TABLE = [
+  0,    // dummy
+  0,    // Lv.1
+  10,   // Lv.2
+  30,   // Lv.3
+  60,   // Lv.4
+  100,  // Lv.5（既存と完全一致）
+  140,  // Lv.6
+  185,  // Lv.7
+  235,  // Lv.8（R MAX）
+  290,  // Lv.9
+  350,  // Lv.10
+  415,  // Lv.11
+  490,  // Lv.12（SR MAX）
+  570,  // Lv.13
+  655,  // Lv.14
+  745,  // Lv.15
+  840,  // Lv.16
+  940,  // Lv.17
+  1045, // Lv.18
+  1155, // Lv.19
+  1280  // Lv.20（SSR MAX）
+];
+
+function boGetCharObjSafe(charId) {
+  if (typeof getCharProfile === "function") return getCharProfile(charId);
+  return window.MF_DATA?.CHARACTERS?.[charId] || null;
+}
+
+function boGetMaxLevelForChar(ch) {
+  const rar = ch?.rarity || "R";
+  if (rar === "SSR") return 20;
+  if (rar === "SR")  return 12;
+  if (rar === "R")   return 8;
+  return 5;
+}
+
+function boGetMaxPtsForChar(ch) {
+  const maxLv = boGetMaxLevelForChar(ch);
+  return BO_LEVEL_PT_TABLE[maxLv] || 100;
+}
+
+function boGetReqPtForLevel(lv) {
+  return BO_LEVEL_PT_TABLE[lv] ?? 1280;
+}
+
+function boGetLevel(charId) {
+  const pt = boGetPts(charId);
+  const ch = boGetCharObjSafe(charId);
+  const maxLv = boGetMaxLevelForChar(ch);
+  let lv = 1;
+  for (let i = 2; i <= maxLv; i++) {
+    if (pt >= boGetReqPtForLevel(i)) lv = i;
+    else break;
+  }
+  return lv;
+}
+
+function boAddPts(charId, delta) {
+  boEnsureState();
+  const ch = boGetCharObjSafe(charId);
+  const maxPt = boGetMaxPtsForChar(ch);
+  const prevLv = boGetLevel(charId);
+  const cur = boGetPts(charId);
+  const next = Math.min(maxPt, cur + delta);
+  state[boPtsKeyCache][charId] = next;
+  const nextLv = boGetLevel(charId);
+  return { prevPt: cur, nextPt: next, prevLv, nextLv, leveledUp: nextLv > prevLv, maxPt };
+}
+
+function boGetEpisodeLevelsForChar(ch) {
+  const maxLv = boGetMaxLevelForChar(ch);
+  const custom = ch && window.MF_BOND_STORIES?.[ch.id]?.levels;
+  if (Array.isArray(custom) && custom.length > 0 && custom[custom.length - 1] === maxLv) {
+    return custom;
+  }
+  if (maxLv >= 20) return [2, 5, 9, 13, 17, 20];
+  if (maxLv >= 12) return [2, 5, 8, 12];
+  if (maxLv >= 8)  return [2, 5, 8];
+  return [2, 5];
+}
+
+function boGetTitleMilestones(ch) {
+  const epLevels = boGetEpisodeLevelsForChar(ch);
+  return {
+    midLv: epLevels.length >= 3 ? epLevels[1] : epLevels[0],
+    maxLv: epLevels[epLevels.length - 1]
+  };
+}
+
+function boGetTitlesForChar(ch) {
+  const lore = boGetLore(ch);
+  const storyObj = window.MF_BOND_STORIES?.[ch.id];
+  return {
+    lv3: storyObj?.tMid || lore.t3,
+    lv5: storyObj?.tMax || lore.t5
+  };
+}
+
+function boGetRewardForEpisode(ch, lv) {
+  const { midLv, maxLv } = boGetTitleMilestones(ch);
+  if (lv >= maxLv) {
+    if (maxLv >= 20) return { gems: 700, tickets: 6, cores: 10, label: "💎+700 / 🎟️+6 / 💠+10 / 👑極・専用称号" };
+    if (maxLv >= 12) return { gems: 480, tickets: 4, cores: 6,  label: "💎+480 / 🎟️+4 / 💠+6 / 👑極・専用称号" };
+    if (maxLv >= 8)  return { gems: 380, tickets: 3, cores: 5,  label: "💎+380 / 🎟️+3 / 💠+5 / 👑極・専用称号" };
+    return { gems: 300, tickets: 3, cores: 4, label: "💎+300 / 🎟️+3 / 💠+4 / 👑極・専用称号" };
+  }
+  if (lv === midLv) {
+    return { gems: 220, tickets: 2, cores: 2, label: "💎+220 / 🎟️+2 / 💠+2 / 🏅専用称号" };
+  }
+  if (lv >= 13) return { gems: 360, tickets: 3, cores: 4, label: "💎+360 / 🎟️+3 / 💠+4" };
+  if (lv >= 8)  return { gems: 260, tickets: 2, cores: 2, label: "💎+260 / 🎟️+2 / 💠+2" };
+  return { gems: 140, tickets: 1, cores: 1, label: "💎+140 / 🎟️+1 / 💠+1" };
+}
+
+function boBuildEpisodeScript(ch, lv) {
+  const pName = state?.playerName || "隊長";
+  const customEp = window.MF_BOND_STORIES?.[ch.id]?.episodes?.[lv];
+  if (customEp && Array.isArray(customEp.lines) && customEp.lines.length > 0) {
+    return {
+      title: customEp.title,
+      place: customEp.place,
+      lines: customEp.lines.map(ln => ({
+        sp: ln.sp === "隊長" ? pName : ln.sp,
+        text: ln.text
+      }))
+    };
+  }
+  const lore = boGetLore(ch);
+  const el = window.MF_DATA?.ELEMENTS?.[ch.element] || { icon: "✨", name: "煌" };
+  const maxLv = boGetMaxLevelForChar(ch);
+  const isFinal = lv >= maxLv;
+  return {
+    title: isFinal ? `FINAL EP「${ch.name}との誓い」` : `絆Lv.${lv}「${ch.name}との語らい」`,
+    place: `📍 前線キャンプ・${el.name}の夜風`,
+    lines: [
+      { sp: "ナレーション", text: `作戦の合間、前線キャンプの片隅で${ch.name}が『${lore.hobby}』をしている姿を見かけた。` },
+      { sp: ch.name, text: lv <= 2 ? lore.l2 : (lv <= 6 ? lore.l3 : (isFinal ? lore.l5 : lore.l4)) },
+      { sp: pName, text: `「${ch.name}、いつも頼りにしているよ。これからも一緒に前へ進もう。」` },
+      { sp: ch.name, text: `「はい、${pName}！ どこまでも背中を預け合って戦い抜きましょう！」` }
+    ]
+  };
+}
+
+function boHasUnreadEp(charId) {
+  const ch = boGetCharObjSafe(charId);
+  const lv = boGetLevel(charId);
+  return boGetEpisodeLevelsForChar(ch).some(epLv => lv >= epLv && !boIsEpRead(charId, epLv));
+}
+
+function boTalkWithChar(charId) {
+  boEnsureState();
+  const today = boTodayStr();
+  if (state[boTalkKeyCache] === today) {
+    showToast("本日の無料『語らう』は実施済みです（明日また話しかけられます）");
+    return;
+  }
+  state[boTalkKeyCache] = today;
+  const ch = boGetCharObjSafe(charId) || { id: charId, name: charId };
+  const res = boAddPts(charId, 5);
+  if (typeof saveGame === "function") saveGame();
+  if (typeof playSfx === "function") playSfx(res.leveledUp ? "win" : "gift");
+  if (typeof renderTopBar === "function") renderTopBar();
+  renderBondsViewOverhaul();
+  if (res.leveledUp) showToast(`💞 ${ch.name} 絆Lv.${res.nextLv}にアップ！`);
+  else showToast(`💬 ${ch.name}と語らった！（絆 +5pt ／ 現在 ${res.nextPt}/${res.maxPt}）`);
+}
+
+function boGiftBouquet(charId, qty = 1) {
+  boEnsureState();
+  const stock = Number(state[boGiftKeyCache] || 0);
+  if (stock < qty) {
+    showToast(`💐 アーク花のブーケが足りません（所持：${stock}個）`);
+    return;
+  }
+  const ch = boGetCharObjSafe(charId) || { id: charId, name: charId };
+  const maxLv = boGetMaxLevelForChar(ch);
+  const maxPt = boGetMaxPtsForChar(ch);
+  if (boGetPts(charId) >= maxPt) {
+    showToast(`👑 すでに絆Lv.${maxLv}（MAX）に到達しています！`);
+    return;
+  }
+  state[boGiftKeyCache] = stock - qty;
+  const res = boAddPts(charId, qty * 10);
+  if (typeof saveGame === "function") saveGame();
+  if (typeof playSfx === "function") playSfx(res.leveledUp ? "win" : "gift");
+  if (typeof renderTopBar === "function") renderTopBar();
+  renderBondsViewOverhaul();
+  if (res.leveledUp) showToast(`🎉 ${ch.name} 絆Lv.${res.nextLv}達成！`);
+  else showToast(`💐 ${ch.name}にブーケ×${qty}を贈った！（絆 +${qty * 10}pt）`);
+}
+
+function boOpenEpisode(charId, lv) {
+  boEnsureState();
+  if (boGetLevel(charId) < lv) {
+    showToast(`🔒 絆Lv.${lv}（${boGetReqPtForLevel(lv)}pt）で解放されます`);
+    return;
+  }
+  const ch = boGetCharObjSafe(charId);
+  if (!ch) return;
+  const script = boBuildEpisodeScript(ch, lv);
+  boActiveStory = { charId, ch, lv, script, lineIdx: 0 };
+  if (typeof playSfx === "function") playSfx("switch");
+  boRenderEpisodeModal();
+}
+
+function boRenderEpisodeModal() {
+  if (!boActiveStory) return;
+  let modal = document.getElementById("modal-bo-episode");
+  if (!modal) {
+    modal = document.createElement("div");
+    modal.id = "modal-bo-episode";
+    modal.className = "modal-overlay";
+    modal.style.zIndex = "2400";
+    document.body.appendChild(modal);
+  }
+  const { ch, lv, script, lineIdx } = boActiveStory;
+  const cur = script.lines[lineIdx] || script.lines[script.lines.length - 1];
+  const isLast = lineIdx >= script.lines.length - 1;
+  const portrait = window.MF_SPRITES?.portraitHTML ? window.MF_SPRITES.portraitHTML(ch, "contain") : `<div style="font-size:56px;">${ch.emoji || "👤"}</div>`;
+  const alreadyRead = boIsEpRead(ch.id, lv);
+  const rw = boGetRewardForEpisode(ch, lv);
+
+  modal.innerHTML = `
+    <div class="modal-box bo-ep-box" onclick="event.stopPropagation()">
+      <div class="top-row" style="margin-bottom:6px;">
+        <span class="rank-pill" style="background:#f3cf00; color:#111;">絆Lv.${lv} ${boEsc(script.title)}</span>
+        <button class="btn-xs" onclick="boCloseEpisodeModal()">閉じる ✕</button>
+      </div>
+      <div style="font-size:10.5px; color:var(--muted); text-align:left; margin-bottom:6px;">${boEsc(script.place)}</div>
+      <div class="bo-ep-stage">
+        <div class="bo-ep-portrait">${portrait}</div>
+        <div class="bo-ep-progress">${lineIdx + 1} / ${script.lines.length}</div>
+      </div>
+      <div class="bo-ep-dialog">
+        <div class="bo-ep-speaker">${boEsc(cur.sp)}</div>
+        <div class="bo-ep-text">${boEsc(cur.text)}</div>
+      </div>
+      ${isLast && !alreadyRead ? `<div class="bo-ep-reward-preview">🎁 初読了ボーナス：${boEsc(rw.label)}</div>` : ""}
+      <div style="display:grid; grid-template-columns:1fr 2fr; gap:7px; margin-top:9px;">
+        <button class="btn-xs" style="padding:10px;" ${lineIdx === 0 ? "disabled" : ""} onclick="boStepEpisode(-1)">◀ 戻る</button>
+        <button class="${isLast ? "btn-accent2" : "btn-primary"}" style="padding:10px;" onclick="${isLast ? "boFinishEpisode()" : "boStepEpisode(1)"}">
+          ${isLast ? (alreadyRead ? "✅ 読み終える" : "🎁 読了して報酬を受け取る！") : "次へ進む ▶"}
+        </button>
+      </div>
+    </div>
+  `;
+  modal.classList.add("active");
+}
+
+function boFinishEpisode() {
+  if (!boActiveStory) return;
+  boEnsureState();
+  const { charId, ch, lv } = boActiveStory;
+  const key = `${charId}_${lv}`;
+  const isFirst = !state.bondReadEps[key];
+  state.bondReadEps[key] = true;
+
+  let unlockedTitle = "";
+  if (isFirst) {
+    const rw = boGetRewardForEpisode(ch, lv);
+    state.gems = (state.gems || 0) + rw.gems;
+    state.cardTickets = (state.cardTickets || 0) + rw.tickets;
+    state.cores = (state.cores || 0) + rw.cores;
+
+    const titles = boGetTitlesForChar(ch);
+    const { midLv, maxLv } = boGetTitleMilestones(ch);
+    if (lv === midLv) unlockedTitle = titles.lv3;
+    if (lv >= maxLv) unlockedTitle = titles.lv5;
+    if (unlockedTitle && !state[boTitlesKeyCache].includes(unlockedTitle)) {
+      state[boTitlesKeyCache].push(unlockedTitle);
+    }
+
+    if (typeof saveGame === "function") saveGame();
+    if (typeof playSfx === "function") playSfx("win");
+    if (typeof renderTopBar === "function") renderTopBar();
+    showToast(
+      unlockedTitle
+        ? `🏅 新称号『${unlockedTitle}』＆ 💎+${rw.gems} / 🎟️+${rw.tickets} 獲得！`
+        : `🎁 エピソード読了！💎+${rw.gems} / 🎟️+${rw.tickets}${rw.cores ? ` / 💠+${rw.cores}` : ""}`
+    );
+  }
+  boCloseEpisodeModal();
+  renderBondsViewOverhaul();
+}
+
+function renderBondsViewOverhaul() {
+  if (typeof renderTopBar === "function") renderTopBar();
+  boEnsureState();
+  const sec = boFindViewEl();
+  if (!sec) return;
+
+  const ownedChars = boGetOwnedBondChars();
+  const gifts = Number(state[boGiftKeyCache] || 0);
+  const talkedToday = state[boTalkKeyCache] === boTodayStr();
+  const partySet = new Set(state?.party || []);
+  const maxBondCount = ownedChars.filter(c => boGetLevel(c.id) >= boGetMaxLevelForChar(c)).length;
+  const totalTitles = (state[boTitlesKeyCache] || []).length;
+
+  sec.innerHTML = `
+    <div class="card">
+      <div class="section-title">
+        <span>💞 隊員との絆・個別エピソード</span>
+        <div style="display:flex; gap:5px;">
+          <button class="btn-xs btn-accent2" onclick="boOpenTitleModal()">🏅 称号(${totalTitles})</button>
+          <button class="btn-xs" onclick="switchView('home')">← 拠点へ</button>
+        </div>
+      </div>
+
+      <div class="bo-summary-bar">
+        <span>👥 所持隊員：<strong>${ownedChars.length}名</strong>（MAX ${maxBondCount}名）</span>
+        <span>💐 ブーケ：<strong>${gifts}個</strong></span>
+        <span>💬 語らう：<strong>${talkedToday ? "✓本日済" : "✨+5pt"}</strong></span>
+      </div>
+      <div style="font-size:10px; color:var(--muted); margin-bottom:8px; line-height:1.4;">
+        ※上限：<strong>SSR Lv.20(6話) ／ SR Lv.12(4話) ／ R Lv.8(3話) ／ N Lv.5(2話)</strong>。バトル(+2pt)・語らう(+5pt)・ブーケ(+10pt)で成長します。
+      </div>
+
+      ${ownedChars.length === 0 ? `
+        <div style="text-align:center; padding:22px 10px; background:var(--surface-sub); border-radius:12px;">
+          <div style="font-size:36px; margin-bottom:6px;">🛰️</div>
+          <strong style="font-size:13px;">まだ仲間の隊員がいません</strong>
+          <p style="font-size:11px; color:var(--muted); margin:5px 0 10px;">物語や軌道スカウトで仲間を増やすと、ここで絆を深められます！</p>
+          <button class="btn-primary" onclick="switchView('gacha')">🛰️ 軌道スカウトへ</button>
+        </div>
+      ` : ownedChars.map(ch => {
+        const pt = boGetPts(ch.id);
+        const lv = boGetLevel(ch.id);
+        const maxLv = boGetMaxLevelForChar(ch);
+        const maxPt = boGetMaxPtsForChar(ch);
+        const isMax = lv >= maxLv;
+        const nextNeed = isMax ? maxPt : boGetReqPtForLevel(lv + 1);
+        const prevNeed = boGetReqPtForLevel(lv);
+        const pct = isMax ? 100 : Math.min(100, Math.round(((pt - prevNeed) / Math.max(1, nextNeed - prevNeed)) * 100));
+        const epLevels = boGetEpisodeLevelsForChar(ch);
+        const { midLv, maxLv: tMaxLv } = boGetTitleMilestones(ch);
+        const titles = boGetTitlesForChar(ch);
+        const el = window.MF_DATA?.ELEMENTS?.[ch.element] || { icon: "✨" };
+        const inParty = partySet.has(ch.id);
+        const unread = boHasUnreadEp(ch.id);
+        const thumb = window.MF_SPRITES?.portraitHTML ? window.MF_SPRITES.portraitHTML(ch, "icon-lg") : `<div style="font-size:32px;">${ch.emoji || "👤"}</div>`;
+        const cols = epLevels.length >= 6 ? 3 : epLevels.length;
+
+        return `
+          <div class="bo-char-card ${isMax ? "is-max" : ""} ${unread ? "has-unread" : ""}">
+            <div style="display:flex; gap:9px; align-items:center;">
+              ${thumb}
+              <div style="flex:1; min-width:0; text-align:left;">
+                <div class="top-row" style="margin-bottom:2px;">
+                  <strong style="font-size:13px;">${el.icon} ${boEsc(ch.name)} <span class="tag" style="font-size:9px;">${ch.rarity || "R"}</span> ${inParty ? "<span class='tag' style='background:#18b88a;color:#fff;font-size:9px;'>編成中</span>" : ""}</strong>
+                  <span class="rank-pill" style="background:${isMax ? "#f3cf00" : "var(--surface)"}; color:${isMax ? "#111" : "var(--ink)"};">💞 Lv.${lv}/${maxLv}</span>
+                </div>
+                <div style="font-size:10px; color:var(--muted); margin-bottom:3px;">
+                  ${isMax ? `✨ 絆ポイント MAX（${maxPt} / ${maxPt}）` : `絆Pt：${pt} / ${nextNeed}（次Lvまであと ${nextNeed - pt}pt）`}
+                </div>
+                <div class="gauge-bar" style="height:6px;">
+                  <div style="background:${isMax ? "linear-gradient(90deg,#f3cf00,#ff7b39)" : "linear-gradient(90deg,#ff6b9d,#f3cf00)"}; width:${pct}%;"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="bo-ep-grid" style="grid-template-columns:repeat(${cols}, 1fr);">
+              ${epLevels.map((epLv, idx) => {
+                const unlocked = lv >= epLv;
+                const read = boIsEpRead(ch.id, epLv);
+                const badge = !unlocked ? `🔒Lv.${epLv}` : (read ? `✓EP${idx + 1}` : `✨EP${idx + 1}`);
+                const rw = boGetRewardForEpisode(ch, epLv);
+                const sub = epLv === tMaxLv ? "👑極称号" : (epLv === midLv ? "🏅称号" : `💎+${rw.gems}`);
+                return `
+                  <button class="bo-ep-btn ${unlocked ? (read ? "read" : "ready") : "locked"}" onclick="boOpenEpisode('${ch.id}', ${epLv})">
+                    <strong>${badge}</strong>
+                    <span>${sub}</span>
+                  </button>
+                `;
+              }).join("")}
+            </div>
+
+            <div class="bo-title-preview">
+              <span>Lv.${midLv}：${(boIsEpRead(ch.id, midLv) || boIsEpRead(ch.id, 3)) ? `🏅<b>${boEsc(titles.lv3)}</b>` : `🔒 ${boEsc(titles.lv3)}`}</span>
+              <span>Lv.${tMaxLv}：${boIsEpRead(ch.id, tMaxLv) ? `👑<b>${boEsc(titles.lv5)}</b>` : `🔒 ${boEsc(titles.lv5)}`}</span>
+            </div>
+
+            ${!isMax ? `
+              <div style="display:grid; grid-template-columns:1fr 1fr 0.9fr 0.9fr; gap:4px; margin-top:7px;">
+                <button class="btn-xs ${talkedToday ? "" : "btn-primary"}" style="padding:6px 2px; font-size:9.5px;" ${talkedToday ? "disabled" : ""} onclick="boTalkWithChar('${ch.id}')">💬+5</button>
+                <button class="btn-xs ${gifts >= 1 ? "btn-accent2" : ""}" style="padding:6px 2px; font-size:9.5px;" ${gifts >= 1 ? "" : "disabled"} onclick="boGiftBouquet('${ch.id}', 1)">💐×1</button>
+                <button class="btn-xs ${gifts >= 5 ? "btn-accent2" : ""}" style="padding:6px 2px; font-size:9.5px;" ${gifts >= 5 ? "" : "disabled"} onclick="boGiftBouquet('${ch.id}', 5)">💐×5</button>
+                <button class="btn-xs ${gifts >= 10 ? "btn-accent2" : ""}" style="padding:6px 2px; font-size:9.5px;" ${gifts >= 10 ? "" : "disabled"} onclick="boGiftBouquet('${ch.id}', 10)">💐×10</button>
+              </div>
+            ` : `
+              <div style="font-size:10.5px; font-weight:900; color:#f3cf00; text-align:center; margin-top:6px;">
+                👑 絆Lv.${maxLv} 到達済み！全エピソード＆極・専用称号を解放！
+              </div>
+            `}
+          </div>
+        `;
+      }).join("")}
+    </div>
+  `;
+}
+
+window.boGetLevel = boGetLevel;
+window.boGetMaxLevelForChar = boGetMaxLevelForChar;
+window.boTalkWithChar = boTalkWithChar;
+window.boGiftBouquet = boGiftBouquet;
+window.boOpenEpisode = boOpenEpisode;
+window.boFinishEpisode = boFinishEpisode;
+window.renderBondsViewOverhaul = renderBondsViewOverhaul;
+window.renderBondsView = renderBondsViewOverhaul;
+window.renderBondView = renderBondsViewOverhaul;
+window.renderAffinityView = renderBondsViewOverhaul;
