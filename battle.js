@@ -1214,51 +1214,37 @@ function sweepGrowthQuestOnce(qId) {
   if (!q) { showToast("クエスト情報が見つかりませんでした"); return; }
 
   if (typeof updateEnergyRegen === "function") updateEnergyRegen();
-  const enCost = Number(q.enCost ?? q.cost ?? q.stamina ?? 15);
+  const enCost = Number(q.enCost ?? 15);
   const curEn = Number(state.en || 0);
+  const curReserve = Number(state.reserveEn || 0);
+
+  // 通常EN不足時は予備EN（state.reserveEn）から自動補充
   if (curEn < enCost) {
-    playSfx("tap");
-    showToast(`⚡ スタミナ（EN）不足！（必要：${enCost} ／ 現在：${curEn}）`);
-    return;
+    const need = enCost - curEn;
+    if (curReserve >= need) {
+      state.reserveEn = curReserve - need;
+      state.en = curEn + need;
+    } else {
+      playSfx("tap");
+      showToast(`⚡ EN不足（必要 ${enCost} ／ 現在 ${curEn}＋予備${curReserve}）`);
+      return;
+    }
   }
+  state.en = Math.max(0, Number(state.en || 0) - enCost);
 
-  state.en = Math.max(0, curEn - enCost);
-  const rw = q.reward || q.rewards || {};
-  const pioneer = window.MF_PIONEER?.getBattleBonuses ? window.MF_PIONEER.getBattleBonuses() : { creditMult: 1 };
+  // 表記（q.bonus）と1のズレもなく完全一致で報酬を付与
+  const b = q.bonus || q.reward || {};
+  const books = Number(b.books || 0);
+  const credits = Number(b.credits || 0);
+  const cores = Number(b.cores || 0);
+  const tickets = Number(b.tickets || 0);
 
-  let books = Number(rw.books ?? rw.expBooks ?? q.books ?? q.expBooks ?? 0);
-  let credits = Number(rw.credits ?? q.credits ?? 0);
-  let cores = Number(rw.cores ?? q.cores ?? 0);
-  let tickets = Number(rw.tickets ?? rw.cardTickets ?? q.tickets ?? q.cardTickets ?? 0);
-  let gems = Number(rw.gems ?? q.gems ?? 0);
-  let rankExp = Number(rw.rankExp ?? q.rankExp ?? 20);
+  if (books > 0) state.expBooks = Number(state.expBooks || 0) + books;
+  if (credits > 0) state.credits = Number(state.credits || 0) + credits;
+  if (cores > 0) state.cores = Number(state.cores || 0) + cores;
+  if (tickets > 0) state.cardTickets = Number(state.cardTickets || 0) + tickets;
 
-  // カテゴリ＋数量形式（amount）にも自動対応
-  if (books === 0 && credits === 0 && cores === 0 && tickets === 0 && Number(q.amount || 0) > 0) {
-    const cat = String(q.cat || q.type || q.id || "");
-    if (cat.includes("book") || cat.includes("exp")) books = Number(q.amount);
-    else if (cat.includes("credit") || cat.includes("gold") || cat.includes("money")) credits = Number(q.amount);
-    else if (cat.includes("core")) cores = Number(q.amount);
-    else if (cat.includes("ticket") || cat.includes("pack")) tickets = Number(q.amount);
-  }
-
-  // 上記すべて0の場合は対象敵の基本報酬×倍率を付与
-  if (books === 0 && credits === 0 && cores === 0 && tickets === 0) {
-    const en = (window.MF_DATA?.ENEMIES || []).find(e => e.id === q.enemyId);
-    const mult = Number(q.rwMult || 1.2);
-    books = Math.max(2, Math.round((en?.rewards?.books || 3) * mult));
-    credits = Math.round((en?.rewards?.credits || 1500) * mult);
-    cores = Math.max(1, Math.round((en?.rewards?.cores || 1) * mult));
-  }
-
-  credits = Math.round(credits * (pioneer.creditMult || 1));
-
-  state.expBooks = Number(state.expBooks || 0) + books;
-  state.credits = Number(state.credits || 0) + credits;
-  state.cores = Number(state.cores || 0) + cores;
-  state.cardTickets = Number(state.cardTickets || 0) + tickets;
-  state.gems = Number(state.gems || 0) + gems;
-  state.playerExp = Number(state.playerExp || 0) + rankExp;
+  state.playerExp = Number(state.playerExp || 0) + 20;
   while (state.playerExp >= state.playerRank * 100) {
     state.playerExp -= state.playerRank * 100;
     state.playerRank += 1;
@@ -1267,14 +1253,20 @@ function sweepGrowthQuestOnce(qId) {
   saveGame();
   playSfx("gift");
   renderTopBar();
+  if (typeof renderGrowthQuestList === "function") renderGrowthQuestList();
+
+  // 予備ENだけで消費した場合も月次パス・任務へ確実に反映
+  if (curEn === 0) {
+    if (window.MF_SEASON_PASS?.addPoints) window.MF_SEASON_PASS.addPoints(18, true);
+    if (typeof addMissionProgress === "function") addMissionProgress("battle", 1);
+  }
 
   const gains = [];
   if (books > 0) gains.push(`📘記録+${books}`);
   if (credits > 0) gains.push(`🪙+${credits.toLocaleString()}`);
   if (cores > 0) gains.push(`💠コア+${cores}`);
-  if (tickets > 0) gains.push(`🎟️券+${tickets}`);
-  if (gems > 0) gains.push(`💎+${gems}`);
-  showToast(`⚡ 1周周回完了！（EN-${enCost}）${gains.join(" / ")}`);
+  if (tickets > 0) gains.push(`🎟️パック券+${tickets}`);
+  showToast(`⚡ ${q.title} 1周周回！（EN-${enCost}）${gains.join(" / ")}`);
 }
 
 function enhanceGrowthQuestSweepButtons() {
