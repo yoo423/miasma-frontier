@@ -2147,3 +2147,65 @@ body.theme-tactical .cf-extra-btn {
   min-width: 0;
   word-break: break-word;
 }
+/* =========================================================
+   🚁 前線派遣（行き先＆隊員選択）：コース枠のはみ出し・重なり完全修正
+   ========================================================= */
+#modal-reward-hub button,
+.modal-reward-hub button {
+  height: auto !important;
+  max-height: none !important;
+  white-space: normal !important;
+  line-height: 1.35 !important;
+}
+
+.rh-course,
+.rh-course-btn,
+.rh-dispatch-course,
+#modal-reward-hub .select-chip:has(div),
+#modal-reward-hub .select-chip:has(.top-row),
+#modal-reward-hub .select-chip:has(br),
+#modal-reward-hub button:has(.top-row),
+.modal-reward-hub .select-chip:has(div),
+.modal-reward-hub .select-chip:has(.top-row),
+.modal-reward-hub .select-chip:has(br),
+.modal-reward-hub button:has(.top-row) {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: center !important;
+  gap: 4px !important;
+  width: 100% !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  padding: 8px 10px !important;
+  margin: 0 0 6px 0 !important;
+  border-radius: 12px !important;
+  text-align: left !important;
+  white-space: normal !important;
+  overflow: visible !important;
+  box-sizing: border-box !important;
+}
+
+.rh-course > *,
+.rh-course-btn > *,
+.rh-dispatch-course > *,
+#modal-reward-hub button:has(.top-row) > *,
+.modal-reward-hub button:has(.top-row) > *,
+#modal-reward-hub .select-chip:has(div) > *,
+.modal-reward-hub .select-chip:has(div) > * {
+  position: static !important;
+  margin: 0 !important;
+  line-height: 1.35 !important;
+}
+
+.rh-course .top-row,
+#modal-reward-hub button .top-row,
+.modal-reward-hub button .top-row {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 4px 6px !important;
+  width: 100% !important;
+}
