@@ -2117,3 +2117,33 @@ body.theme-tactical .cf-extra-btn {
   color: #fff;
   z-index: 5;
 }
+/* =========================================================
+   🚁 前線派遣：表示重なり・はみ出し防止パッチ
+   ========================================================= */
+.rh-item-card,
+.rh-dispatch-card {
+  position: relative !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 6px !important;
+  height: auto !important;
+  min-height: 0 !important;
+  overflow: visible !important;
+  box-sizing: border-box !important;
+}
+
+.rh-item-card .top-row,
+.rh-dispatch-card .top-row {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 4px 8px !important;
+}
+
+.rh-item-card *,
+.rh-dispatch-card * {
+  position: static;
+  min-width: 0;
+  word-break: break-word;
+}
