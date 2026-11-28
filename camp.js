@@ -15,23 +15,37 @@ function getCampSave() {
   return state.camp;
 }
 
-// 霧獣の討伐済み判定（調査ノート / 討伐ログと完全連動）
-function isCampBeastDefeated(enemyId) {
-  if (!enemyId || enemyId === "none") return true;
-  try {
-    if (typeof getHuntEntry === "function") {
-      if ((getHuntEntry(enemyId)?.kills || 0) > 0) return true;
-    }
-  } catch (_) {}
-  const log = state?.huntLog || state?.bestiary || {};
-  if ((log[enemyId]?.kills || 0) > 0) return true;
-  if (Array.isArray(state?.clearedBattleKeys)) {
-    if (state.clearedBattleKeys.some(k => String(k).startsWith(`${enemyId}::`))) return true;
+const CAMP_KNOWN_BOSS_IDS = new Set([
+  "moss_behemoth", "radiant_behemoth",
+  "thunder_wyvern", "radiant_wyvern",
+  "glacial_mammoth", "radiant_mammoth",
+  "magma_salamander", "radiant_salamander",
+  "abyss_kraken", "radiant_kraken",
+  "spire_seraph", "radiant_zero"
+]);
+
+function isCampStoryBoss(en) {
+  if (window.MF_STORY_BOSS_HELPER?.isStoryBossEnemy) {
+    return window.MF_STORY_BOSS_HELPER.isStoryBossEnemy(en);
   }
-  return false;
+  if (!en || !en.id) return false;
+  if (CAMP_KNOWN_BOSS_IDS.has(en.id)) return true;
+  return !!(en.isBoss || en.isRadiant || (Array.isArray(en.parts) && en.parts.length >= 2) || en.image);
 }
 
-// 敵データ（MF_DATA.ENEMIES）から生体リンク一覧を自動生成（強い敵ほど高倍率）
+function isCampBossDefeated(enemyId) {
+  if (!enemyId || enemyId === "none") return true;
+  if (window.MF_STORY_BOSS_HELPER?.isStoryBossDefeated) {
+    return window.MF_STORY_BOSS_HELPER.isStoryBossDefeated(enemyId);
+  }
+  try {
+    if (typeof getHuntEntry === "function" && (getHuntEntry(enemyId)?.kills || 0) > 0) return true;
+  } catch (_) {}
+  const log = state?.huntLog || state?.bestiary || {};
+  return (log[enemyId]?.kills || 0) > 0;
+}
+
+// ストーリーのボスだけを自動取得し、追加順（進行度）に応じて生産倍率が段階的に上昇
 function getCampBeastLinks() {
   const list = [
     {
@@ -42,69 +56,33 @@ function getCampBeastLinks() {
       bonusText: "生産効率 1.0倍",
       mult: 1.0,
       unlocked: true,
-      tierLabel: "標準"
+      bossNum: 0
     }
   ];
 
-  const enemies = window.MF_DATA?.ENEMIES || [];
-  if (enemies.length > 0) {
-    enemies.forEach((en, idx) => {
-      const partCnt = Array.isArray(en.parts) ? en.parts.length : 0;
-      let mult = 1.3;
-      let roleText = "採取補助";
-      let tierLabel = "原生種";
-
-      if (en.isRadiant) {
-        mult = +(3.0 + Math.min(0.8, idx * 0.06)).toFixed(1);
-        roleText = "融光オーバークロック";
-        tierLabel = "🌟融光種";
-      } else if (partCnt >= 2) {
-        mult = +(2.2 + Math.min(0.6, idx * 0.05)).toFixed(1);
-        roleText = "主霧獣ジェネレーター";
-        tierLabel = "👑主霧獣";
-      } else if (partCnt === 1) {
-        mult = +(1.7 + Math.min(0.3, idx * 0.03)).toFixed(1);
-        roleText = "重装甲・精錬ブースト";
-        tierLabel = "精鋭種";
-      } else {
-        mult = +(1.3 + Math.min(0.3, idx * 0.03)).toFixed(1);
-        roleText = "採掘＆搬送サポート";
-        tierLabel = "通常種";
-      }
-
-      list.push({
-        id: en.id,
-        enemyId: en.id,
-        name: en.name,
-        emoji: en.emoji || "🐾",
-        bonusText: `${roleText} ${mult.toFixed(1)}倍`,
-        mult,
-        unlocked: isCampBeastDefeated(en.id),
-        tierLabel
-      });
+  const bosses = (window.MF_DATA?.ENEMIES || []).filter(isCampStoryBoss);
+  bosses.forEach((en, idx) => {
+    const mult = +(1.4 + idx * 0.3).toFixed(1);
+    const roleText = en.isRadiant ? "融光オーバークロック" : "主霧獣ジェネレーター";
+    list.push({
+      id: en.id,
+      enemyId: en.id,
+      name: en.name,
+      emoji: en.emoji || "👑",
+      bonusText: `${roleText} ${mult.toFixed(1)}倍`,
+      mult,
+      unlocked: isCampBossDefeated(en.id),
+      bossNum: idx + 1
     });
-    return list;
-  }
-
-  // 万一 ENEMIES 未読込時のフォールバック
-  const fallback = [
-    { id: "moss_behemoth",   name: "モス・ベヒーモス",     emoji: "🐗", mult: 2.2, bonusText: "主霧獣ブースト 2.2倍", tierLabel: "👑主霧獣" },
-    { id: "thunder_wyvern",  name: "サンダー・ワイバーン", emoji: "🐉", mult: 2.4, bonusText: "全工場オーバークロック 2.4倍", tierLabel: "👑主霧獣" }
-  ];
-  fallback.forEach(f => {
-    list.push({ ...f, enemyId: f.id, unlocked: isCampBeastDefeated(f.id) });
   });
+
   return list;
 }
 
-// 既存セーブの古いリンクIDや未討伐リンクを安全に正規化
 function resolveActiveCampBeastLink(camp) {
   const links = getCampBeastLinks();
-  // 旧IDからの互換移行（討伐済みの場合のみ）
   const legacyMap = { wyvern: "thunder_wyvern" };
-  if (legacyMap[camp.linkedBeast]) {
-    camp.linkedBeast = legacyMap[camp.linkedBeast];
-  }
+  if (legacyMap[camp.linkedBeast]) camp.linkedBeast = legacyMap[camp.linkedBeast];
   const current = links.find(b => b.id === camp.linkedBeast);
   if (!current || !current.unlocked) {
     camp.linkedBeast = "none";
@@ -170,25 +148,22 @@ function renderCampView() {
   }).join("");
 
   const links = getCampBeastLinks();
-  // 解放済み（未リンク含む）を上に、倍率が高い順で並べ、未討伐は下にロック表示
-  const sorted = [
-    links[0],
-    ...links.slice(1).sort((a, b) => (b.unlocked ? 1 : 0) - (a.unlocked ? 1 : 0) || b.mult - a.mult)
-  ];
-  const unlockedCount = links.slice(1).filter(b => b.unlocked).length;
-  const totalCount = links.length - 1;
+  const bossLinks = links.slice(1);
+  const unlockedBosses = bossLinks.filter(b => b.unlocked);
+  const lockedBosses = bossLinks.filter(b => !b.unlocked);
+  const ordered = [links[0], ...unlockedBosses.sort((a, b) => b.mult - a.mult), ...lockedBosses];
 
   document.getElementById("camp-beast-grid").innerHTML = `
     <div style="grid-column:1 / -1; font-size:10.5px; color:var(--muted); text-align:left; margin-bottom:2px;">
-      🐾 討伐済み霧獣のみリンク可能（解放済：<strong>${unlockedCount} / ${totalCount}種</strong>｜強敵ほど高効率！）
+      👑 ストーリーで倒したボスだけリンク可能（解放：<strong>${unlockedBosses.length} / ${bossLinks.length}体</strong>｜後のボスほど高効率！）
     </div>
-    ${sorted.map(b => {
+    ${ordered.map(b => {
       const selected = camp.linkedBeast === b.id;
       if (!b.unlocked) {
         return `
-          <button class="select-chip" style="opacity:0.48; filter:grayscale(0.7);" onclick="setCampBeastLink('${b.id}')">
-            🔒 <strong>${escapeHtml(b.name)}</strong><br>
-            <span style="font-size:9.5px;">未討伐（討伐で ×${b.mult.toFixed(1)} 解放）</span>
+          <button class="select-chip" style="opacity:0.46; filter:grayscale(0.75);" onclick="setCampBeastLink('${b.id}')">
+            🔒 <strong>BOSS #${b.bossNum}（未撃破）</strong><br>
+            <span style="font-size:9.5px;">ストーリー撃破で ×${b.mult.toFixed(1)} 解放</span>
           </button>
         `;
       }
@@ -248,14 +223,14 @@ function setCampBeastLink(beastId) {
   if (!target) return;
   if (!target.unlocked) {
     playSfx("tap");
-    showToast(`🔒 『${target.name}』を物語や討伐で撃破すると生体リンクが解放されます！`);
+    showToast("🔒 ストーリーを進めてこのボスを撃破すると生体リンクが解放されます！");
     return;
   }
   getCampSave().linkedBeast = beastId;
   saveGame();
   playSfx("switch");
   renderCampView();
-  showToast(`🐾 生体リンクを『${target.name}』（×${target.mult.toFixed(1)}）へ切り替えました！`);
+  showToast(`👑 生体リンクを『${target.name}』（×${target.mult.toFixed(1)}）へ切り替えました！`);
 }
 
 function renderCraftView() {
