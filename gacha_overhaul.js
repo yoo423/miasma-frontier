@@ -1,5 +1,5 @@
 // =========================================================
-// 🛰️ ステップ4改：重厚ロング軌道降下演出 ＆ 結果画面からの詳細確認機能
+// 🛰️ スカウト演出完全版：軌道降下バリエーション・1枚ずつ公開・昇格演出・専用SE
 // =========================================================
 let goCurrentTab = "pickup"; // "pickup" | "rerun" | "standard" | "card_pack"
 let goIsPulling = false;
@@ -324,7 +324,30 @@ function goBuyCardTickets(qty) {
   showToast(`🎟️ 戦術パック券を ${qty}枚 購入しました！`);
 }
 
-// ---------- 🔊 重厚・4段階 軌道降下＆波形解析SE ----------
+// =========================================================
+// 🔊 専用サウンド合成エンジン（降下・ブラックアウト・開封・昇格割れ・SSRファンファーレ）
+// =========================================================
+function goPlayNoiseBurst(ctx, startTime, duration, volume, highpassHz = 1200) {
+  const sampleRate = ctx.sampleRate;
+  const len = Math.max(1, Math.floor(sampleRate * duration));
+  const buf = ctx.createBuffer(1, len, sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) {
+    data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 1.5);
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  const flt = ctx.createBiquadFilter();
+  flt.type = "highpass";
+  flt.frequency.setValueAtTime(highpassHz, startTime);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(volume, startTime);
+  gain.gain.exponentialRampToValueAtTime(0.0008, startTime + duration);
+  src.connect(flt); flt.connect(gain); gain.connect(ctx.destination);
+  src.start(startTime);
+  src.stop(startTime + duration + 0.02);
+}
+
 function goPlayDropSfx(phase, rarity = "R") {
   if (typeof state !== "undefined" && state && state.soundOn === false) return;
   try {
@@ -336,104 +359,197 @@ function goPlayDropSfx(phase, rarity = "R") {
     const now = ctx.currentTime;
 
     if (phase === "prepare") {
-      // 照準ロック＆軌道端末起動ビープ＋低音チャージ
       [440, 587.3, 880].forEach((f, idx) => {
-        const o = ctx.createOscillator();
-        const g = ctx.createGain();
-        const t = now + idx * 0.22;
-        o.type = "triangle";
-        o.frequency.setValueAtTime(f, t);
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        const t = now + idx * 0.2;
+        o.type = "triangle"; o.frequency.setValueAtTime(f, t);
         g.gain.setValueAtTime(0.001, t);
         g.gain.linearRampToValueAtTime(0.06, t + 0.02);
-        g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.17);
         o.connect(g); g.connect(ctx.destination);
-        o.start(t); o.stop(t + 0.2);
+        o.start(t); o.stop(t + 0.19);
       });
-      const hum = ctx.createOscillator();
-      const hg = ctx.createGain();
+      const hum = ctx.createOscillator(), hg = ctx.createGain();
       hum.type = "sine";
-      hum.frequency.setValueAtTime(55, now);
-      hum.frequency.linearRampToValueAtTime(110, now + 1.05);
+      hum.frequency.setValueAtTime(52, now);
+      hum.frequency.linearRampToValueAtTime(115, now + 0.95);
       hg.gain.setValueAtTime(0.001, now);
-      hg.gain.linearRampToValueAtTime(0.16, now + 0.8);
-      hg.gain.exponentialRampToValueAtTime(0.001, now + 1.15);
+      hg.gain.linearRampToValueAtTime(0.15, now + 0.7);
+      hg.gain.exponentialRampToValueAtTime(0.001, now + 1.0);
       hum.connect(hg); hg.connect(ctx.destination);
-      hum.start(now); hum.stop(now + 1.18);
-    } else if (phase === "descend") {
-      // 大気圏突入・重厚タービン降下音（1.75秒）
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sawtooth";
-      osc.frequency.setValueAtTime(240, now);
-      osc.frequency.exponentialRampToValueAtTime(42, now + 1.75);
-      const flt = ctx.createBiquadFilter();
-      flt.type = "lowpass";
-      flt.frequency.setValueAtTime(720, now);
-      flt.frequency.exponentialRampToValueAtTime(180, now + 1.75);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.16, now + 0.35);
-      gain.gain.linearRampToValueAtTime(0.22, now + 1.45);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 1.8);
-      osc.connect(flt); flt.connect(gain); gain.connect(ctx.destination);
-      osc.start(now); osc.stop(now + 1.85);
-    } else if (phase === "scan") {
-      // 着弾後の波形解析スキャン電子音
-      [330, 392, 494, 587, 659].forEach((f, idx) => {
-        const o = ctx.createOscillator();
-        const g = ctx.createGain();
-        const t = now + idx * 0.12;
-        o.type = "sine";
-        o.frequency.setValueAtTime(f, t);
-        g.gain.setValueAtTime(0.055, t);
-        g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
-        o.connect(g); g.connect(ctx.destination);
-        o.start(t); o.stop(t + 0.12);
-      });
-    } else if (phase === "override") {
-      // 昇格オーバーライド緊急警報音
-      [520, 780, 520, 1040, 1320].forEach((f, i) => {
-        const o = ctx.createOscillator();
-        const g = ctx.createGain();
-        const t = now + i * 0.095;
-        o.type = "square";
-        o.frequency.setValueAtTime(f, t);
-        g.gain.setValueAtTime(0.085, t);
+      hum.start(now); hum.stop(now + 1.05);
+
+    } else if (phase === "blackout") {
+      // 暗転・緊急通信割り込み音（重低音ドロップ＋高周波警告パルス）
+      const sub = ctx.createOscillator(), sg = ctx.createGain();
+      sub.type = "sine";
+      sub.frequency.setValueAtTime(92, now);
+      sub.frequency.exponentialRampToValueAtTime(24, now + 0.85);
+      sg.gain.setValueAtTime(0.45, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+      sub.connect(sg); sg.connect(ctx.destination);
+      sub.start(now); sub.stop(now + 0.92);
+
+      [987.77, 1318.5, 987.77, 1479.98].forEach((f, i) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        const t = now + 0.25 + i * 0.16;
+        o.type = "square"; o.frequency.setValueAtTime(f, t);
+        g.gain.setValueAtTime(0.065, t);
         g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
         o.connect(g); g.connect(ctx.destination);
         o.start(t); o.stop(t + 0.15);
       });
+
+    } else if (phase === "descend") {
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(250, now);
+      osc.frequency.exponentialRampToValueAtTime(40, now + 1.5);
+      const flt = ctx.createBiquadFilter();
+      flt.type = "lowpass";
+      flt.frequency.setValueAtTime(760, now);
+      flt.frequency.exponentialRampToValueAtTime(170, now + 1.5);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.16, now + 0.3);
+      gain.gain.linearRampToValueAtTime(0.22, now + 1.25);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 1.55);
+      osc.connect(flt); flt.connect(gain); gain.connect(ctx.destination);
+      osc.start(now); osc.stop(now + 1.6);
+      goPlayNoiseBurst(ctx, now + 0.1, 1.3, 0.055, 650);
+
+    } else if (phase === "scan") {
+      [330, 392, 494, 587, 659].forEach((f, idx) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        const t = now + idx * 0.1;
+        o.type = "sine"; o.frequency.setValueAtTime(f, t);
+        g.gain.setValueAtTime(0.055, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(t); o.stop(t + 0.11);
+      });
+
+    } else if (phase === "crack") {
+      // 昇格演出：ガラス割れ＆高圧ノイズ＋上昇スイープ
+      goPlayNoiseBurst(ctx, now, 0.24, 0.22, 2200);
+      goPlayNoiseBurst(ctx, now + 0.09, 0.28, 0.18, 3400);
+      [1864, 2489, 3135, 3951].forEach((f, i) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        const t = now + i * 0.032;
+        o.type = "triangle"; o.frequency.setValueAtTime(f, t);
+        g.gain.setValueAtTime(0.08, t);
+        g.gain.exponentialRampToValueAtTime(0.0008, t + 0.16);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(t); o.stop(t + 0.18);
+      });
+      const rise = ctx.createOscillator(), rg = ctx.createGain();
+      rise.type = "sawtooth";
+      rise.frequency.setValueAtTime(180, now + 0.15);
+      rise.frequency.exponentialRampToValueAtTime(rarity === "SSR" ? 1320 : 880, now + 0.62);
+      rg.gain.setValueAtTime(0.001, now + 0.15);
+      rg.gain.linearRampToValueAtTime(0.11, now + 0.55);
+      rg.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
+      rise.connect(rg); rg.connect(ctx.destination);
+      rise.start(now + 0.15); rise.stop(now + 0.7);
+
+    } else if (phase === "override") {
+      [523.25, 783.99, 523.25, 1046.5, 1318.51, 1567.98].forEach((f, i) => {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        const t = now + i * 0.085;
+        o.type = "square"; o.frequency.setValueAtTime(f, t);
+        g.gain.setValueAtTime(0.08, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(t); o.stop(t + 0.14);
+      });
+
+    } else if (phase === "card_open") {
+      // 1枚ずつの開封音（N / R / SR / SSRで音色と煌めきを差別化）
+      if (rarity === "N") {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = "sine";
+        o.frequency.setValueAtTime(340, now);
+        o.frequency.exponentialRampToValueAtTime(510, now + 0.11);
+        g.gain.setValueAtTime(0.075, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(now); o.stop(now + 0.15);
+      } else if (rarity === "R") {
+        [392, 523.25, 659.25].forEach((f, i) => {
+          const o = ctx.createOscillator(), g = ctx.createGain();
+          const t = now + i * 0.04;
+          o.type = "triangle"; o.frequency.setValueAtTime(f, t);
+          g.gain.setValueAtTime(0.075, t);
+          g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+          o.connect(g); g.connect(ctx.destination);
+          o.start(t); o.stop(t + 0.22);
+        });
+      } else if (rarity === "SR") {
+        // 紫結晶の煌めき和音
+        [392, 493.88, 587.33, 783.99, 987.77].forEach((f, i) => {
+          const o = ctx.createOscillator(), g = ctx.createGain();
+          const t = now + i * 0.048;
+          o.type = "triangle"; o.frequency.setValueAtTime(f, t);
+          g.gain.setValueAtTime(0.09, t);
+          g.gain.exponentialRampToValueAtTime(0.0008, t + 0.42);
+          o.connect(g); g.connect(ctx.destination);
+          o.start(t); o.stop(t + 0.45);
+        });
+      } else {
+        // SSR 重厚衝撃＋荘厳ファンファーレ
+        const sub = ctx.createOscillator(), sg = ctx.createGain();
+        sub.type = "sine";
+        sub.frequency.setValueAtTime(150, now);
+        sub.frequency.exponentialRampToValueAtTime(28, now + 0.85);
+        sg.gain.setValueAtTime(0.46, now);
+        sg.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+        sub.connect(sg); sg.connect(ctx.destination);
+        sub.start(now); sub.stop(now + 0.92);
+
+        const notes = [293.66, 440, 587.33, 739.99, 880, 1174.66, 1479.98];
+        notes.forEach((f, i) => {
+          const o = ctx.createOscillator(), g = ctx.createGain();
+          const t = now + 0.04 + i * 0.06;
+          o.type = i % 2 === 0 ? "triangle" : "sine";
+          o.frequency.setValueAtTime(f, t);
+          g.gain.setValueAtTime(0.001, t);
+          g.gain.linearRampToValueAtTime(0.11, t + 0.025);
+          g.gain.exponentialRampToValueAtTime(0.0005, t + 0.95);
+          o.connect(g); g.connect(ctx.destination);
+          o.start(t); o.stop(t + 1.0);
+        });
+      }
+
     } else if (phase === "impact") {
-      // 重低音着弾＆レア度和音
-      const sub = ctx.createOscillator();
-      const sg = ctx.createGain();
+      const sub = ctx.createOscillator(), sg = ctx.createGain();
       sub.type = "sine";
       sub.frequency.setValueAtTime(rarity === "SSR" ? 145 : 102, now);
-      sub.frequency.exponentialRampToValueAtTime(26, now + (rarity === "SSR" ? 0.92 : 0.48));
+      sub.frequency.exponentialRampToValueAtTime(26, now + (rarity === "SSR" ? 0.9 : 0.45));
       sg.gain.setValueAtTime(0.48, now);
-      sg.gain.exponentialRampToValueAtTime(0.001, now + (rarity === "SSR" ? 0.96 : 0.52));
+      sg.gain.exponentialRampToValueAtTime(0.001, now + (rarity === "SSR" ? 0.95 : 0.5));
       sub.connect(sg); sg.connect(ctx.destination);
-      sub.start(now); sub.stop(now + 1.0);
+      sub.start(now); sub.stop(now + 0.98);
 
       const chord = rarity === "SSR"
         ? [293.66, 440, 587.33, 880, 1174.66]
         : (rarity === "SR" ? [261.63, 392, 523.25, 659.25] : [220, 329.63]);
       chord.forEach((f, idx) => {
-        const o = ctx.createOscillator();
-        const g = ctx.createGain();
-        const t0 = now + idx * 0.065;
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        const t0 = now + idx * 0.06;
         o.type = rarity === "SSR" ? "triangle" : "sine";
         o.frequency.setValueAtTime(f, t0);
         g.gain.setValueAtTime(0.001, t0);
         g.gain.linearRampToValueAtTime(rarity === "SSR" ? 0.1 : 0.065, t0 + 0.02);
-        g.gain.exponentialRampToValueAtTime(0.0005, t0 + (rarity === "SSR" ? 0.78 : 0.36));
+        g.gain.exponentialRampToValueAtTime(0.0005, t0 + (rarity === "SSR" ? 0.78 : 0.35));
         o.connect(g); g.connect(ctx.destination);
-        o.start(t0); o.stop(t0 + 0.82);
+        o.start(t0); o.stop(t0 + 0.8);
       });
     }
   } catch (_) {}
 }
 
-// ---------- 🛰️ ロング軌道ポッド降下シネマティック（4段階・約4.6〜5.8秒） ----------
+// =========================================================
+// 🛰️ 軌道降下シネマティック ＋ 1枚ずつ公開 ＋ 昇格演出
+// =========================================================
 function goClearDropTimers() {
   goDropTimers.forEach(t => clearTimeout(t));
   goDropTimers = [];
@@ -450,23 +566,109 @@ function goEnsureDropOverlay() {
   return ov;
 }
 
+// 各1枚ごとの昇格演出パターンを事前抽選
+function goPlanIndividualPromotions(results, dropWasGolden) {
+  let hasFakeSsr = false;
+  return results.map(entry => {
+    const r = entry.rarity;
+    if (r === "SSR") {
+      // 降下時に金を見せていないときは高確率で個別逆転昇格（R→SSR超大逆転 or SR→SSR逆転）
+      const roll = Math.random();
+      if (!dropWasGolden && roll < 0.38) {
+        hasFakeSsr = true;
+        return { ...entry, promoFrom: "R", promoMode: "mega_override" }; // 🌈 青→虹超大逆転
+      }
+      if (roll < (dropWasGolden ? 0.28 : 0.82)) {
+        hasFakeSsr = true;
+        return { ...entry, promoFrom: "SR", promoMode: "sr_to_ssr" }; // 👑 紫→金逆転昇格
+      }
+      return { ...entry, promoFrom: null, promoMode: entry.isPickupHit ? "pickup_direct" : "ssr_direct" };
+    }
+    if (r === "SR") {
+      // SRの30%で「R(青)→SR(紫)」の昇格演出
+      if (Math.random() < 0.32) {
+        return { ...entry, promoFrom: "R", promoMode: "r_to_sr" };
+      }
+    }
+    return { ...entry, promoFrom: null, promoMode: null };
+  });
+}
+
 function goPlayOrbitalDropSequence(results, protocolName) {
   goClearDropTimers();
   goIsPulling = true;
 
   const hasSSR = results.some(r => r.rarity === "SSR");
+  const hasPickup = results.some(r => r.isPickupHit);
   const hasSR = results.some(r => r.rarity === "SR");
   const topRarity = hasSSR ? "SSR" : (hasSR ? "SR" : "R");
-  const doOverride = hasSSR && Math.random() < 0.42; // 42%で紫→金の昇格演出
 
-  const ssrQueue = results.filter(r => r.rarity === "SSR");
-  goActiveSeq = { results, protocolName, topRarity, ssrQueue, ssrIdx: 0, phase: "drop" };
+  // 降下演出のバリエーション抽選
+  // "blackout_pu" : 暗転通信割り込み（PU/SSR激熱確定）
+  // "override_pod": 紫着弾→金オーバーライド（SSR確定）
+  // "gold_direct" : 黄金軌道（SSR確定）
+  // "stealth_ssr" : あえて蒼／紫のまま降下し、1枚ずつ開封時に逆転昇格させるドキドキ仕様
+  // "purple_high" : 紫雷高出力（SR以上）
+  // "blue_std"    : 標準蒼軌道
+  let dropStyle = "blue_std";
+  if (hasSSR) {
+    const rv = Math.random();
+    if (hasPickup && rv < 0.34) dropStyle = "blackout_pu";
+    else if (rv < 0.58) dropStyle = "override_pod";
+    else if (rv < 0.80) dropStyle = "stealth_ssr";
+    else dropStyle = "gold_direct";
+  } else if (hasSR) {
+    dropStyle = Math.random() < 0.65 ? "purple_high" : "blue_std";
+  }
 
-  const revealColor = doOverride ? "#b565ff" : (topRarity === "SSR" ? "#f3cf00" : (topRarity === "SR" ? "#b565ff" : "#38a3ff"));
+  const dropShowedGold = dropStyle === "gold_direct" || dropStyle === "override_pod" || dropStyle === "blackout_pu";
+  const plannedResults = goPlanIndividualPromotions(results, dropShowedGold);
+
+  goActiveSeq = {
+    results: plannedResults,
+    protocolName,
+    topRarity,
+    dropStyle,
+    revealIdx: 0,
+    revealLocked: false,
+    phase: "drop"
+  };
+
   const ov = goEnsureDropOverlay();
-  // Phase 1 はニュートラルな戦術シアンで照準ロック（着弾まで色が読めないドキドキ感）
-  ov.style.setProperty("--go-sig", "#18e0a8");
   ov.className = "go-drop-overlay active";
+
+  // バリエーションA：暗転ブラックアウト緊急通信割り込み（限定PU/SSR激熱確定！）
+  if (dropStyle === "blackout_pu") {
+    ov.style.setProperty("--go-sig", "#f3cf00");
+    ov.innerHTML = `
+      <div class="go-blackout-screen">
+        <button class="go-skip-btn" onclick="goSkipToResults()">SKIP ⏭</button>
+        <div class="go-bo-warn">⚠ EMERGENCY INTERCEPT // PRIORITY 0</div>
+        <div class="go-bo-title">高純度アーク信号・異常検知</div>
+        <div class="go-bo-sub">ORBITAL SEAL BROKEN — CLASS SSR CONFIRMED</div>
+        <div class="go-bo-line"></div>
+      </div>
+    `;
+    goPlayDropSfx("blackout", "SSR");
+    goDropTimers.push(setTimeout(() => goRunOrbitalPodDrop("gold_direct"), 1750));
+    return;
+  }
+
+  goRunOrbitalPodDrop(dropStyle);
+}
+
+function goRunOrbitalPodDrop(dropStyle) {
+  if (!goActiveSeq) return;
+  const ov = goEnsureDropOverlay();
+  const { protocolName, topRarity } = goActiveSeq;
+
+  const isOverride = dropStyle === "override_pod";
+  const isGold = dropStyle === "gold_direct";
+  const isPurple = dropStyle === "purple_high" || dropStyle === "override_pod" || (dropStyle === "stealth_ssr" && Math.random() < 0.5);
+  const revealColor = isGold ? "#f3cf00" : (isPurple ? "#b565ff" : "#38a3ff");
+
+  ov.style.setProperty("--go-sig", isGold ? "#f3cf00" : "#18e0a8");
+  ov.className = `go-drop-overlay active ${isGold ? "go-gold-trail" : (isPurple ? "go-purple-trail" : "")}`;
 
   ov.innerHTML = `
     <div class="ef-cine-grid"></div>
@@ -493,20 +695,20 @@ function goPlayOrbitalDropSequence(results, protocolName) {
 
       <div id="go-signal-plate" class="go-signal-plate">
         <div id="go-sig-code" class="go-sig-code">PHASE 01 // ORBITAL CALIBRATION</div>
-        <div id="go-sig-main" class="go-sig-main">TARGET LOCKING...</div>
+        <div id="go-sig-main" class="go-sig-main">${isGold ? "HIGH-OUTPUT LOCKED!!" : "TARGET LOCKING..."}</div>
         <div class="go-scan-bar"><div id="go-scan-fill" class="go-scan-fill"></div></div>
       </div>
     </div>
   `;
 
-  // Phase 1（0.0s〜1.1s）：照準ロック＆軌道端末起動
+  // Phase 1（0.0s〜0.9s）
   goPlayDropSfx("prepare", topRarity);
   goDropTimers.push(setTimeout(() => {
     const fill = document.getElementById("go-scan-fill");
-    if (fill) fill.style.width = "32%";
-  }, 100));
+    if (fill) fill.style.width = "35%";
+  }, 80));
 
-  // Phase 2（1.1s〜2.9s）：大気圏突入＆ポッド高速降下（1.8秒）
+  // Phase 2（0.9s〜2.4s）：大気圏突入＆降下
   goDropTimers.push(setTimeout(() => {
     const pod = document.getElementById("go-pod");
     const beam = document.getElementById("go-beam");
@@ -516,8 +718,8 @@ function goPlayOrbitalDropSequence(results, protocolName) {
     if (pod) { pod.classList.remove("waiting"); pod.classList.add("descending"); }
     if (beam) beam.classList.add("ignited");
     if (sigCode) sigCode.textContent = "PHASE 02 // ATMOSPHERIC RE-ENTRY";
-    if (sigMain) sigMain.textContent = "ORBITAL DESCENT";
-    if (fill) fill.style.width = "68%";
+    if (sigMain) sigMain.textContent = isGold ? "GOLDEN DESCENT!!" : "ORBITAL DESCENT";
+    if (fill) fill.style.width = "72%";
     goPlayDropSfx("descend", topRarity);
 
     const altEl = document.getElementById("go-alt-readout");
@@ -525,11 +727,11 @@ function goPlayOrbitalDropSequence(results, protocolName) {
       goDropTimers.push(setTimeout(() => {
         const alt = Math.max(0, 12000 - i * 1200);
         if (altEl) altEl.textContent = alt === 0 ? "IMPACT // 0m" : `ALT ${alt.toLocaleString()}m`;
-      }, i * 175));
+      }, i * 145));
     }
-  }, 1100));
+  }, 900));
 
-  // Phase 3（2.9s〜4.1s）：着弾衝撃波 ＆ アーク波形スキャン（ここで初めて色が出現）
+  // Phase 3（2.4s〜）：着弾衝撃波＆波形解析 → 1枚ずつ公開フェーズへ
   goDropTimers.push(setTimeout(() => {
     const stage = document.getElementById("go-drop-stage");
     const wave1 = document.getElementById("go-shockwave");
@@ -544,127 +746,269 @@ function goPlayOrbitalDropSequence(results, protocolName) {
     if (wave2) wave2.classList.add("boom");
     if (fill) fill.style.width = "100%";
 
-    goPlayDropSfx("impact", doOverride ? "SR" : topRarity);
+    goPlayDropSfx("impact", isGold ? "SSR" : (isPurple ? "SR" : "R"));
 
-    if (doOverride) {
+    if (isOverride) {
       if (sigCode) sigCode.textContent = "PHASE 03 // ANALYZING SIGNATURE...";
       if (sigMain) sigMain.textContent = "SIGNAL CLASS // SR";
-      goDropTimers.push(setTimeout(() => goPlayDropSfx("scan", "SR"), 420));
+      goDropTimers.push(setTimeout(() => goPlayDropSfx("scan", "SR"), 320));
 
-      // Phase 4（4.1s〜5.6s）：SR信号から黄金SSRへ強制オーバーライド昇格！
       goDropTimers.push(setTimeout(() => {
         ov.style.setProperty("--go-sig", "#f3cf00");
         ov.classList.add("ssr-override");
-        if (stage) {
-          stage.classList.remove("impact-shake");
-          void stage.offsetWidth;
-          stage.classList.add("impact-shake");
-        }
-        goPlayDropSfx("override", "SSR");
+        if (stage) { stage.classList.remove("impact-shake"); void stage.offsetWidth; stage.classList.add("impact-shake"); }
+        goPlayDropSfx("crack", "SSR");
+        goDropTimers.push(setTimeout(() => goPlayDropSfx("override", "SSR"), 260));
         if (sigCode) sigCode.textContent = "⚠ SIGNAL OVERRIDE // LIMIT EXCEEDED";
         if (sigMain) sigMain.textContent = "CLASS SSR DETECTED!!";
 
-        goDropTimers.push(setTimeout(() => {
-          goPlayDropSfx("impact", "SSR");
-          goAdvanceAfterDrop();
-        }, 1400));
-      }, 1200));
+        goDropTimers.push(setTimeout(() => goStartOneByOneReveal(), 1150));
+      }, 950));
     } else {
       if (sigCode) {
-        sigCode.textContent = topRarity === "SSR"
+        sigCode.textContent = isGold
           ? "⚠ PHASE 03 // EXTREME ARC OUTPUT"
-          : (topRarity === "SR" ? "PHASE 03 // HIGH-GRADE SIGNATURE" : "PHASE 03 // STANDARD SIGNATURE");
+          : (isPurple ? "PHASE 03 // HIGH-GRADE SIGNATURE" : "PHASE 03 // STANDARD SIGNATURE");
       }
       if (sigMain) {
-        sigMain.textContent = topRarity === "SSR"
+        sigMain.textContent = isGold
           ? "CLASS SSR DETECTED!!"
-          : (topRarity === "SR" ? "CLASS SR CONFIRMED" : "POD TOUCHDOWN");
+          : (isPurple ? "CLASS SR CONFIRMED" : "POD TOUCHDOWN");
       }
-      goDropTimers.push(setTimeout(() => goPlayDropSfx("scan", topRarity), 480));
-
-      // Phase 4：ハッチ解放＆展開（SSRは長めに余韻を残す）
-      goDropTimers.push(setTimeout(() => {
-        if (sigCode) sigCode.textContent = "PHASE 04 // CONTAINMENT HATCH OPEN";
-        if (sigMain) sigMain.textContent = "DEPLOYING DATA...";
-      }, 950));
-
-      goDropTimers.push(setTimeout(() => {
-        goAdvanceAfterDrop();
-      }, topRarity === "SSR" ? 1850 : 1550));
+      goDropTimers.push(setTimeout(() => goPlayDropSfx("scan", isGold ? "SSR" : (isPurple ? "SR" : "R")), 320));
+      goDropTimers.push(setTimeout(() => goStartOneByOneReveal(), isGold ? 1150 : 950));
     }
-  }, 2900));
+  }, 2400));
 }
 
-function goAdvanceAfterDrop() {
-  if (!goActiveSeq) return;
-  if (goActiveSeq.ssrQueue.length > 0) {
-    goActiveSeq.phase = "ssr_reveal";
-    goShowSsrSpotlight(0);
-  } else {
-    goShowResultBoard();
-  }
+// =========================================================
+// 🎴 1枚ずつ順次公開 ＆ 個別逆転昇格演出
+// =========================================================
+function goRarityColor(rar) {
+  if (rar === "SSR") return "#f3cf00";
+  if (rar === "SR")  return "#b565ff";
+  if (rar === "R")   return "#38a3ff";
+  return "#8fa0be";
 }
 
-function goShowSsrSpotlight(idx) {
+function goBuildProgressDots(total, currentIdx, results) {
+  if (total <= 1) return "";
+  return `
+    <div class="go-reveal-dots">
+      ${results.map((r, i) => {
+        const revealed = i < currentIdx;
+        const cur = i === currentIdx;
+        const cls = revealed ? `done rar-${r.rarity}` : (cur ? "current" : "");
+        return `<span class="go-rev-dot ${cls}"></span>`;
+      }).join("")}
+    </div>
+  `;
+}
+
+function goStartOneByOneReveal() {
   if (!goActiveSeq) return;
-  if (idx >= goActiveSeq.ssrQueue.length) {
+  goActiveSeq.phase = "one_by_one";
+  goShowSingleReveal(0);
+}
+
+function goShowSingleReveal(idx) {
+  goClearDropTimers();
+  if (!goActiveSeq) return;
+  const total = goActiveSeq.results.length;
+  if (idx >= total) {
     goShowResultBoard();
     return;
   }
-  goActiveSeq.ssrIdx = idx;
-  const entry = goActiveSeq.ssrQueue[idx];
+
+  goActiveSeq.revealIdx = idx;
+  const entry = goActiveSeq.results[idx];
+
+  // 昇格演出があるカードは、まず偽のレアリティ結晶（RまたはSR）を見せてから割れ→逆転昇格！
+  if (entry.promoFrom) {
+    goShowPromotionTease(idx, entry);
+  } else {
+    goRenderSingleFinalCard(idx, entry, false);
+  }
+}
+
+function goShowPromotionTease(idx, entry) {
+  goActiveSeq.revealLocked = true;
   const ov = goEnsureDropOverlay();
-  ov.style.setProperty("--go-sig", "#f3cf00");
+  const fakeRar = entry.promoFrom; // "R" or "SR"
+  const fakeCol = goRarityColor(fakeRar);
+  const isMega = entry.promoMode === "mega_override";
+  const isSsrPromo = entry.rarity === "SSR";
 
-  const isChar = entry.kind === "char";
-  const it = entry.item;
-  const el = window.MF_DATA?.ELEMENTS?.[it.element] || { icon: "✨", name: "煌", color: "#f3cf00" };
-  const visual = isChar
-    ? (window.MF_SPRITES?.portraitHTML ? window.MF_SPRITES.portraitHTML(it, "contain") : `<div style="font-size:74px;">${it.emoji || "👤"}</div>`)
-    : `<div class="go-ssr-card-visual el-pat-${it.element}">
-         <div style="font-size:58px;">${it.icon || "🃏"}</div>
-         <div style="font-size:13px; font-weight:900; margin-top:6px;">${goEsc(it.name)}</div>
-         <div style="font-size:11px; margin-top:4px; opacity:0.92;">${goEsc(it.summary || "")}</div>
-       </div>`;
-
-  const voice = isChar && Array.isArray(it.voiceLines) && it.voiceLines.length
-    ? `「${goEsc(it.voiceLines[0])}」`
-    : (isChar ? "「第7小隊へ合流します。指揮をお任せください。」" : goEsc(it.desc || ""));
+  ov.style.setProperty("--go-sig", fakeCol);
+  ov.className = "go-drop-overlay active";
 
   ov.innerHTML = `
     <div class="ef-cine-grid"></div>
     <div class="ef-cine-scan"></div>
-    <div class="ef-cine-flash"></div>
     <div class="ef-cine-hazard top"></div>
     <div class="ef-cine-hazard bottom"></div>
     <button class="go-skip-btn" onclick="goSkipToResults()">SKIP ⏭</button>
 
-    <div class="ef-cine-stage" onclick="goShowSsrSpotlight(${idx + 1})" style="cursor:pointer;">
+    <div class="go-promo-stage" id="go-promo-stage" onclick="goForceFinishPromotion(${idx})">
       <div class="ef-cine-hud-top">
-        <span class="ef-code">${isChar ? "OPERATOR DEPLOYED // SSR" : "ARCHIVE UNLOCKED // SSR"}</span>
-        <span class="ef-code">${idx + 1} / ${goActiveSeq.ssrQueue.length}</span>
+        <span class="ef-code">// DECODING SIGNAL ${idx + 1} / ${goActiveSeq.results.length}</span>
+        <span class="ef-code" id="go-promo-tag">CLASS ${fakeRar}</span>
+      </div>
+      ${goBuildProgressDots(goActiveSeq.results.length, idx, goActiveSeq.results)}
+
+      <div class="go-crystal-wrap" id="go-crystal-wrap">
+        <div class="go-crystal-core rar-${fakeRar}" id="go-crystal-core">
+          <span class="go-crystal-rar">${fakeRar}</span>
+        </div>
+        <div class="go-crack-lines" id="go-crack-lines"></div>
       </div>
 
-      <div class="ef-cine-ring" style="opacity:0.65;"></div>
+      <div class="go-promo-msg" id="go-promo-msg">DECODING UNIT DATA...</div>
+    </div>
+  `;
+
+  goPlayDropSfx("card_open", fakeRar);
+
+  // 0.65秒後：ノイズ＆ひび割れ発生 → 昇格発動！
+  goDropTimers.push(setTimeout(() => {
+    const stage = document.getElementById("go-promo-stage");
+    const core = document.getElementById("go-crystal-core");
+    const cracks = document.getElementById("go-crack-lines");
+    const msg = document.getElementById("go-promo-msg");
+    const tag = document.getElementById("go-promo-tag");
+
+    ov.style.setProperty("--go-sig", isMega ? "#ff66cc" : goRarityColor(entry.rarity));
+    if (stage) stage.classList.add("go-promo-shake");
+    if (cracks) cracks.classList.add("shatter");
+    if (core) {
+      core.className = `go-crystal-core promo-burst rar-${entry.rarity} ${isMega ? "mega-rainbow" : ""}`;
+      core.innerHTML = `<span class="go-crystal-rar">${entry.rarity}!</span>`;
+    }
+    if (tag) tag.textContent = isMega ? "⚠ SYSTEM OVERRIDE!!" : "⚡ RANK UP!!";
+    if (msg) {
+      msg.innerHTML = isMega
+        ? `<span style="color:#f3cf00;">🌈 超大逆転！ ${fakeRar} ▶▶ SSR OVERRIDE!!</span>`
+        : (isSsrPromo
+            ? `<span style="color:#f3cf00;">👑 逆転昇格！ ${fakeRar} ▶ SSR!!</span>`
+            : `<span style="color:#d29bff;">⚡ 昇格！ ${fakeRar} ▶ SR!!</span>`);
+    }
+
+    goPlayDropSfx("crack", entry.rarity);
+    if (isMega) {
+      goDropTimers.push(setTimeout(() => goPlayDropSfx("override", "SSR"), 220));
+    }
+
+    goDropTimers.push(setTimeout(() => {
+      goActiveSeq.revealLocked = false;
+      goRenderSingleFinalCard(idx, entry, true);
+    }, isSsrPromo ? 1050 : 780));
+  }, 620));
+}
+
+function goForceFinishPromotion(idx) {
+  if (!goActiveSeq || goActiveSeq.revealIdx !== idx) return;
+  goClearDropTimers();
+  goActiveSeq.revealLocked = false;
+  goRenderSingleFinalCard(idx, goActiveSeq.results[idx], true);
+}
+
+function goRenderSingleFinalCard(idx, entry, wasPromoted) {
+  if (!goActiveSeq) return;
+  const ov = goEnsureDropOverlay();
+  const total = goActiveSeq.results.length;
+  const rar = entry.rarity;
+  const sigCol = goRarityColor(rar);
+  const isChar = entry.kind === "char";
+  const it = entry.item;
+  const el = window.MF_DATA?.ELEMENTS?.[it.element] || { icon: "✨", name: "煌", color: sigCol };
+
+  ov.style.setProperty("--go-sig", sigCol);
+  ov.className = `go-drop-overlay active go-single-rar-${rar} ${entry.promoMode === "mega_override" ? "go-mega-glow" : ""}`;
+
+  const visual = isChar
+    ? (window.MF_SPRITES?.portraitHTML ? window.MF_SPRITES.portraitHTML(it, "contain") : `<div style="font-size:74px;">${it.emoji || "👤"}</div>`)
+    : `<div class="go-ssr-card-visual el-pat-${it.element} rar-${rar}">
+         <div style="font-size:56px;">${it.icon || "🃏"}</div>
+         <div style="font-size:13.5px; font-weight:900; margin-top:6px;">${goEsc(it.name)}</div>
+         <div style="font-size:11px; margin-top:4px; opacity:0.92;">${goEsc(it.summary || "")}</div>
+       </div>`;
+
+  const voice = isChar
+    ? (Array.isArray(it.voiceLines) && it.voiceLines.length
+        ? `「${goEsc(it.voiceLines[0])}」`
+        : "「第7小隊へ合流します。よろしくお願いします。」")
+    : goEsc(it.desc || it.summary || "");
+
+  let promoBadge = "";
+  if (wasPromoted) {
+    if (entry.promoMode === "mega_override") {
+      promoBadge = `<span class="go-promo-pill mega">🌈 ${entry.promoFrom}▶SSR 超大逆転!</span>`;
+    } else if (rar === "SSR") {
+      promoBadge = `<span class="go-promo-pill gold">👑 ${entry.promoFrom}▶SSR 逆転昇格!</span>`;
+    } else {
+      promoBadge = `<span class="go-promo-pill purple">⚡ ${entry.promoFrom}▶SR 昇格!</span>`;
+    }
+  }
+
+  const rarBg = rar === "SSR" ? "#f3cf00" : (rar === "SR" ? "#b565ff" : (rar === "R" ? "#38a3ff" : "#7c8aa6"));
+  const rarFg = rar === "SSR" ? "#111" : "#fff";
+  const nextHint = idx + 1 < total
+    ? `TAP FOR NEXT (${idx + 1}/${total}) // タップで次へ`
+    : "TAP FOR SUMMARY // タップで結果一覧へ";
+
+  ov.innerHTML = `
+    <div class="ef-cine-grid"></div>
+    <div class="ef-cine-scan"></div>
+    ${(rar === "SSR" || rar === "SR" || wasPromoted) ? `<div class="ef-cine-flash"></div>` : ""}
+    <div class="ef-cine-hazard top"></div>
+    <div class="ef-cine-hazard bottom"></div>
+    <button class="go-skip-btn" onclick="goSkipToResults()">SKIP ⏭</button>
+
+    <div class="ef-cine-stage go-single-enter" onclick="goNextSingleReveal()" style="cursor:pointer;">
+      <div class="ef-cine-hud-top">
+        <span class="ef-code">${isChar ? "OPERATOR DEPLOYED" : "TACTICAL ARCHIVE"} // ${rar}</span>
+        <span class="ef-code">${idx + 1} / ${total}</span>
+      </div>
+      ${goBuildProgressDots(total, idx, goActiveSeq.results)}
+
+      <div class="ef-cine-ring" style="opacity:${rar === "SSR" ? 0.72 : (rar === "SR" ? 0.45 : 0.2)}; border-color:${sigCol};"></div>
 
       <div class="ef-cine-portrait-wrap">
         ${visual}
       </div>
 
-      <div class="ef-cine-banner">
+      <div class="ef-cine-banner" style="border-color:${sigCol};">
         <div class="ef-cine-sub">${el.icon} ${el.name}属性 ${entry.isPickupHit ? "／ 👑 PICKUP" : ""}</div>
-        <div class="ef-cine-title" style="font-size:24px;">${goEsc(it.name)}</div>
-        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px;">
-          <span class="rank-pill" style="background:#f3cf00; color:#111;">★ SSR</span>
+        <div class="ef-cine-title" style="font-size:${rar === "SSR" ? 24 : 20}px;">${goEsc(it.name)}</div>
+        <div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:6px;">
+          <span class="rank-pill" style="background:${rarBg}; color:${rarFg};">★ ${rar}</span>
           <span class="rank-pill" style="background:#18e0a8; color:#111;">${goEsc(entry.statusTag)}</span>
+          ${promoBadge}
         </div>
         <div class="ef-cine-voice">${voice}</div>
       </div>
 
-      <div class="ef-cine-tap-hint">TAP TO CONTINUE // タップで次へ</div>
+      <div class="ef-cine-tap-hint">${nextHint}</div>
     </div>
   `;
-  goPlayDropSfx("impact", "SSR");
+
+  goPlayDropSfx("card_open", rar);
+
+  // SSR/昇格直後の誤連打防止（0.32秒だけガード）
+  goActiveSeq.revealLocked = true;
+  goDropTimers.push(setTimeout(() => {
+    if (goActiveSeq) goActiveSeq.revealLocked = false;
+  }, rar === "SSR" ? 420 : 180));
+}
+
+function goNextSingleReveal() {
+  if (!goActiveSeq || goActiveSeq.revealLocked) return;
+  goShowSingleReveal(goActiveSeq.revealIdx + 1);
+}
+
+// 既存互換エイリアス
+function goShowSsrSpotlight(idx) {
+  goShowSingleReveal(idx);
 }
 
 function goSkipToResults() {
@@ -705,11 +1049,14 @@ function goShowResultBoard() {
           const el = window.MF_DATA?.ELEMENTS?.[it.element] || { icon: "✨" };
           const media = r.kind === "char"
             ? (window.MF_SPRITES?.portraitHTML ? window.MF_SPRITES.portraitHTML(it, "icon-lg") : `<div style="font-size:32px;">${it.emoji || "👤"}</div>`)
+            : `<div class="go-res-card-ico el-pat-${it.element}">${it.icon || { icon: "✨" };
+          const media = r.kind === "char"
+            ? (window.MF_SPRITES?.portraitHTML ? window.MF_SPRITES.portraitHTML(it, "icon-lg") : `<div style="font-size:32px;">${it.emoji || "👤"}</div>`)
             : `<div class="go-res-card-ico el-pat-${it.element}">${it.icon || "🃏"}</div>`;
           return `
             <div class="go-res-tile rar-${r.rarity}" style="animation-delay:${i * 45}ms; cursor:pointer;" onclick="goOpenResultDetail(${i})">
               <div class="go-res-top">
-                <span class="go-res-rar">${r.rarity}</span>
+                <span class="go-res-rar">${r.promoFrom ? "⚡" : ""}${r.rarity}</span>
                 <span>${el.icon}</span>
               </div>
               <div class="go-res-media">${media}</div>
@@ -1093,71 +1440,13 @@ window.goExecCardScout = goExecCardScout;
 window.goBuyCardTickets = goBuyCardTickets;
 window.goOpenRatesModal = goOpenRatesModal;
 window.goShowSsrSpotlight = goShowSsrSpotlight;
+window.goNextSingleReveal = goNextSingleReveal;
+window.goForceFinishPromotion = goForceFinishPromotion;
 window.goSkipToResults = goSkipToResults;
 window.goCloseDropOverlay = goCloseDropOverlay;
 window.goOpenResultDetail = goOpenResultDetail;
 window.goCloseResultDetail = goCloseResultDetail;
 
-// =========================================================
-// 🔇 スカウト中（スカウト画面＆軌道降下演出中）はBGMを停止
-// =========================================================
-let goBgmStopped = false;
-
-function goStopBgmForScout() {
-  if (!window.MF_AUDIO) return;
-  try {
-    if (typeof window.MF_AUDIO.stopLoop === "function") window.MF_AUDIO.stopLoop();
-    if (typeof window.MF_AUDIO.stopBgm === "function") window.MF_AUDIO.stopBgm();
-    goBgmStopped = true;
-  } catch (_) {}
-}
-
-function goResumeBgmAfterScout() {
-  if (!goBgmStopped || !window.MF_AUDIO) return;
-  goBgmStopped = false;
-  try {
-    if (typeof window.MF_AUDIO.playBgm === "function") {
-      window.MF_AUDIO.playBgm("home");
-    }
-  } catch (_) {}
-}
-
-(function installGachaBgmHooks() {
-  if (typeof window.renderGachaView === "function" && !window.renderGachaView._bgmHooked) {
-    const origRender = window.renderGachaView;
-    window.renderGachaView = function() {
-      const r = origRender.apply(this, arguments);
-      if (document.getElementById("view-gacha")?.classList.contains("active")) {
-        goStopBgmForScout();
-      }
-      return r;
-    };
-    window.renderGachaView._bgmHooked = true;
-  }
-
-  if (typeof goPlayOrbitalDropSequence === "function" && !goPlayOrbitalDropSequence._bgmHooked) {
-    const origDrop = goPlayOrbitalDropSequence;
-    goPlayOrbitalDropSequence = function() {
-      goStopBgmForScout();
-      return origDrop.apply(this, arguments);
-    };
-    goPlayOrbitalDropSequence._bgmHooked = true;
-  }
-
-  if (typeof window.switchView === "function" && !window.switchView._goBgmHooked) {
-    const origSwitch = window.switchView;
-    window.switchView = function(viewId) {
-      const r = origSwitch.apply(this, arguments);
-      if (viewId === "gacha") {
-        goStopBgmForScout();
-      } else if (goBgmStopped) {
-        goResumeBgmAfterScout();
-      }
-      return r;
-    };
-    window.switchView._goBgmHooked = true;
-  }
-})();
 // =========================================================
 // 🎵 スカウト専用BGM ＆ 演出中（ガチャ・レベルアップ等）のBGM自動停止
 // =========================================================
@@ -1170,7 +1459,6 @@ function goStopBgmNow() {
   try {
     if (typeof a.stopLoop === "function") a.stopLoop();
     if (typeof a.stopBgm === "function") a.stopBgm();
-    // 同じ曲を再開したときに「再生中」扱いにならないようリセット
     if ("currentTrack" in a) a.currentTrack = null;
     if ("currentBgm" in a) a.currentBgm = null;
   } catch (_) {}
@@ -1180,9 +1468,7 @@ function goPlayBgmSafe(track) {
   const a = window.MF_AUDIO;
   if (!a || typeof a.playBgm !== "function") return;
   if (typeof state !== "undefined" && state && state.soundOn === false) return;
-  try {
-    a.playBgm(track);
-  } catch (_) {}
+  try { a.playBgm(track); } catch (_) {}
 }
 
 function goGetCurrentTrackSafe() {
@@ -1210,7 +1496,6 @@ function goResumeBgmAfterEnhancement() {
 }
 
 (function installGachaAndCutinBgmHooks() {
-  // 1. スカウト画面表示時は専用BGM（gacha）を流す（引く演出中は流さない）
   if (typeof window.renderGachaView === "function" && !window.renderGachaView._bgmV2Hooked) {
     const origRender = window.renderGachaView;
     window.renderGachaView = function() {
@@ -1223,7 +1508,6 @@ function goResumeBgmAfterEnhancement() {
     window.renderGachaView._bgmV2Hooked = true;
   }
 
-  // 2. ガチャを引く演出開始時にBGMを完全停止
   if (typeof goPlayOrbitalDropSequence === "function" && !goPlayOrbitalDropSequence._bgmV2Hooked) {
     const origDrop = goPlayOrbitalDropSequence;
     goPlayOrbitalDropSequence = function() {
@@ -1233,7 +1517,6 @@ function goResumeBgmAfterEnhancement() {
     goPlayOrbitalDropSequence._bgmV2Hooked = true;
   }
 
-  // 3. ガチャ結果画面を閉じてスカウト画面へ戻ったらスカウトBGMを再開
   if (typeof window.goCloseDropOverlay === "function" && !window.goCloseDropOverlay._bgmV2Hooked) {
     const origClose = window.goCloseDropOverlay;
     window.goCloseDropOverlay = function() {
@@ -1246,7 +1529,6 @@ function goResumeBgmAfterEnhancement() {
     window.goCloseDropOverlay._bgmV2Hooked = true;
   }
 
-  // 4. 画面切替時：スカウトへ入ったら gacha、スカウトから出たら home へ戻す
   if (typeof window.switchView === "function" && !window.switchView._goBgmV2Hooked) {
     const origSwitch = window.switchView;
     window.switchView = function(viewId) {
@@ -1262,7 +1544,6 @@ function goResumeBgmAfterEnhancement() {
     window.switchView._goBgmV2Hooked = true;
   }
 
-  // 5. レベルアップ・昇格・限界突破カットイン（cinematics.js）中はBGM停止 → 終了で復帰
   if (typeof window.triggerEnhancementCinematic === "function" && !window.triggerEnhancementCinematic._bgmV2Hooked) {
     const origTrig = window.triggerEnhancementCinematic;
     window.triggerEnhancementCinematic = function() {
@@ -1282,7 +1563,6 @@ function goResumeBgmAfterEnhancement() {
     window.closeEnhancementCinematic._bgmV2Hooked = true;
   }
 
-  // オーバーレイ要素（#ef-cine-overlay）の開閉も念のため監視して漏れを防止
   const watchCineOverlay = () => {
     const obs = new MutationObserver(() => {
       const ov = document.getElementById("ef-cine-overlay");
