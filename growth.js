@@ -48,50 +48,114 @@ function getCharStats(charId) {
   };
 }
 
+// 編成中のキャラ（1枠目〜4枠目）を必ず一番上から順番に並べ、その下に控えをレア度＆Lv順で表示
 function getSortedOwnedIds() {
   const rarityOrder = { SSR: 0, SR: 1, R: 2, N: 3 };
-  return [...state.ownedChars].sort((a, b) => {
+  const party = state?.party || [];
+  return [...(state?.ownedChars || [])].sort((a, b) => {
+    const pa = party.indexOf(a);
+    const pb = party.indexOf(b);
+    if (pa >= 0 && pb >= 0) return pa - pb;
+    if (pa >= 0) return -1;
+    if (pb >= 0) return 1;
     if (a === "protagonist") return -1;
     if (b === "protagonist") return 1;
     const ca = getCharProfile(a), cb = getCharProfile(b);
-    return (rarityOrder[ca.rarity] ?? 9) - (rarityOrder[cb.rarity] ?? 9);
+    const rDiff = (rarityOrder[ca.rarity] ?? 9) - (rarityOrder[cb.rarity] ?? 9);
+    if (rDiff !== 0) return rDiff;
+    return (state.charLevels?.[cb.id] || 1) - (state.charLevels?.[ca.id] || 1);
   });
 }
 
 function renderPartyEditor() {
   const box = document.getElementById("sq-party-editor");
-  box.innerHTML = state.party.map((id, idx) => {
+  if (!box) return;
+  const party = state.party || [];
+
+  // 上部の操作ガイドバー（編成方法をわかりやすく常時表示）
+  let guide = document.getElementById("sq-party-guide");
+  if (!guide) {
+    guide = document.createElement("div");
+    guide.id = "sq-party-guide";
+    box.parentNode.insertBefore(guide, box);
+  }
+
+  const res = window.MF_COMMANDER?.calcResonance ? window.MF_COMMANDER.calcResonance(party) : { active: [] };
+  const resText = res.active.length
+    ? `⚡ 共鳴中：${res.active.map(r => r.icon + r.name).join("・")}`
+    : "⚡ 同属性2人 or 4属性で共鳴発動";
+
+  guide.innerHTML = `
+    <div style="background:var(--surface-sub); border:1.5px solid ${editingSlotIndex !== null ? "#ff7b39" : "var(--border)"}; border-radius:10px; padding:7px 9px; margin-bottom:7px; text-align:left;">
+      <div class="top-row" style="gap:6px;">
+        <strong style="font-size:11px; color:${editingSlotIndex !== null ? "#ff7b39" : "var(--ink)"};">
+          ${editingSlotIndex !== null
+            ? `👇 枠${editingSlotIndex + 1}に入れる隊員を下のリストから選んでください`
+            : "💡 編成方法：下の隊員の『＋編成』ボタン、または上の枠をタップ！"}
+        </strong>
+        ${editingSlotIndex !== null
+          ? `<button class="btn-xs" onclick="editingSlotIndex=null; renderPartyEditor(); enhanceSquadRosterList();">キャンセル</button>`
+          : (typeof cfOpenPresetModal === "function" ? `<button class="btn-xs btn-primary" onclick="cfOpenPresetModal()">プリセット</button>` : "")}
+      </div>
+      <div style="font-size:10px; color:var(--muted); margin-top:3px; font-weight:800;">${resText}</div>
+    </div>
+  `;
+
+  box.innerHTML = [0, 1, 2, 3].map(idx => {
+    const id = party[idx];
+    const isEditing = editingSlotIndex === idx;
+    if (!id) {
+      return `
+        <div class="party-slot ${isEditing ? "selected" : ""}"
+             style="${isEditing ? "background:var(--accent); color:#121318;" : "border-style:dashed; opacity:0.85;"}"
+             onclick="openSlotPicker(${idx})">
+          <span class="slot-icon">➕</span>
+          <div style="font-size:10.5px; font-weight:900;">枠${idx + 1} 空き</div>
+          <div style="font-size:9px; margin-top:2px;">タップで編成</div>
+        </div>
+      `;
+    }
     const m = getCharProfile(id);
     const el = window.MF_DATA.ELEMENTS[m.element];
     const lv = state.charLevels[id] || 1;
-    const isEditing = editingSlotIndex === idx;
+    const iconHtml = window.MF_SPRITES?.portraitHTML
+      ? `<div style="width:40px; height:40px; margin:0 auto 2px; border-radius:8px; overflow:hidden;">${window.MF_SPRITES.portraitHTML(m, "icon")}</div>`
+      : `<span class="slot-icon">${m.emoji}</span>`;
     return `
       <div class="party-slot ${isEditing ? "selected" : ""}"
-           style="${isEditing ? "background:var(--accent); color:#121318;" : ""}"
+           style="${isEditing ? "background:var(--accent); color:#121318; box-shadow:0 0 0 2px #ff7b39;" : ""}"
            onclick="openSlotPicker(${idx})">
-        <span class="slot-icon">${m.emoji}</span>
-        <div style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(m.name)}</div>
-        <div style="font-size:10px; opacity:0.85;">${el.icon} Lv.${lv}</div>
-        <div style="font-size:9px; margin-top:2px; font-weight:900;">${idx === 0 ? "★リーダー" : "タップ変更"}</div>
+        <div style="font-size:8.5px; font-weight:900; margin-bottom:2px; color:${isEditing ? "#121318" : (idx === 0 ? "#ff9f1c" : "var(--accent)")};">
+          ${idx === 0 ? "👑 1枠・リーダー" : `⚔️ ${idx + 1}枠目`}
+        </div>
+        ${iconHtml}
+        <div style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:900; font-size:11px;">${escapeHtml(m.name)}</div>
+        <div style="font-size:9.5px; opacity:0.9;">${el.icon} Lv.${lv}</div>
+        <div style="font-size:8.5px; margin-top:2px; font-weight:900; opacity:0.85;">${isEditing ? "選択中▼" : "🔄 変更"}</div>
       </div>
     `;
   }).join("");
 
   const picker = document.getElementById("sq-slot-picker");
+  if (!picker) return;
   if (editingSlotIndex === null) { picker.style.display = "none"; return; }
   picker.style.display = "block";
-  const candidates = state.ownedChars.filter(id => !state.party.includes(id) || state.party[editingSlotIndex] === id);
+  const candidates = getSortedOwnedIds().filter(id => !party.includes(id) || party[editingSlotIndex] === id);
   picker.innerHTML = `
-    <div style="font-size:11px; font-weight:900; margin-bottom:6px;">枠${editingSlotIndex + 1}に編成する隊員を選択：</div>
+    <div class="top-row" style="margin-bottom:6px;">
+      <strong style="font-size:11.5px;">🔄 枠${editingSlotIndex + 1}に編成する隊員を選択：</strong>
+      <button class="btn-xs" onclick="editingSlotIndex=null; renderPartyEditor(); enhanceSquadRosterList();">閉じる</button>
+    </div>
     <div class="chip-grid">
       ${candidates.map(id => {
         const c = getCharProfile(id);
         const el = window.MF_DATA.ELEMENTS[c.element];
+        const isCur = party[editingSlotIndex] === id;
         return `
-          <button class="select-chip ${state.party[editingSlotIndex] === id ? "selected" : ""}"
+          <button class="select-chip ${isCur ? "selected" : ""}"
                   onclick="assignPartySlot(${editingSlotIndex}, '${id}')">
             ${c.emoji} <strong>${escapeHtml(c.name)}</strong> (${c.rarity})<br>
-            <span style="font-size:10px;">${el.icon}${el.name} / Lv.${state.charLevels[id] || 1}</span>
+            <span style="font-size:10px;">${el.icon}${el.name} / Lv.${state.charLevels[id] || 1} ${isCur ? "・編成中" : ""}</span>
           </button>
         `;
       }).join("")}
@@ -103,16 +167,220 @@ function openSlotPicker(idx) {
   playSfx("tap");
   editingSlotIndex = editingSlotIndex === idx ? null : idx;
   renderPartyEditor();
+  enhanceSquadRosterList();
 }
 
 function assignPartySlot(slotIdx, charId) {
-  state.party[slotIdx] = charId;
+  state.party = state.party || [];
+  const existIdx = state.party.indexOf(charId);
+  if (existIdx >= 0 && existIdx !== slotIdx) {
+    // すでに別枠にいる場合はスワップ（入れ替え）
+    const prev = state.party[slotIdx];
+    state.party[slotIdx] = charId;
+    if (prev) state.party[existIdx] = prev;
+  } else {
+    state.party[slotIdx] = charId;
+  }
+  state.party = state.party.filter(Boolean).slice(0, 4);
   editingSlotIndex = null;
   saveGame();
   playSfx("switch");
-  renderSquadView();
-  showToast(`${getCharProfile(charId).name} を編成しました！`);
+  if (typeof renderSquadView === "function") renderSquadView();
+  else renderPartyEditor();
+  showToast(`⚔️ ${getCharProfile(charId).name} を枠${slotIdx + 1}に編成しました！`);
 }
+
+function removePartyMemberById(charId) {
+  state.party = state.party || [];
+  if (state.party.length <= 1) {
+    playSfx("tap");
+    showToast("小隊には最低1名の編成が必要です");
+    return;
+  }
+  state.party = state.party.filter(id => id !== charId);
+  editingSlotIndex = null;
+  saveGame();
+  playSfx("tap");
+  if (typeof renderSquadView === "function") renderSquadView();
+  else renderPartyEditor();
+  showToast(`${getCharProfile(charId).name} を小隊から外しました`);
+}
+
+function quickAssignOrSwapChar(charId) {
+  state.party = state.party || [];
+  if (editingSlotIndex !== null) {
+    assignPartySlot(editingSlotIndex, charId);
+    return;
+  }
+  if (state.party.length < 4 && !state.party.includes(charId)) {
+    assignPartySlot(state.party.length, charId);
+    return;
+  }
+  // 4人編成済みの場合は、どの枠と入れ替えるか1タップで選べるモーダルを表示
+  openQuickSwapModal(charId);
+}
+
+function openQuickSwapModal(charId) {
+  const ch = getCharProfile(charId);
+  const el = window.MF_DATA.ELEMENTS[ch.element];
+  let modal = document.getElementById("modal-sq-quick-swap");
+  if (!modal) {
+    modal = document.createElement("div");
+    modal.id = "modal-sq-quick-swap";
+    modal.className = "modal-overlay";
+    modal.style.zIndex = "1580";
+    modal.onclick = () => modal.classList.remove("active");
+    document.body.appendChild(modal);
+  }
+
+  modal.innerHTML = `
+    <div class="modal-box" onclick="event.stopPropagation()">
+      <div class="top-row" style="margin-bottom:8px;">
+        <strong style="font-size:14px;">🔄 どの枠と入れ替えますか？</strong>
+        <button class="btn-xs" onclick="document.getElementById('modal-sq-quick-swap').classList.remove('active')">閉じる ✕</button>
+      </div>
+      <div style="font-size:11.5px; background:var(--surface-sub); border-radius:9px; padding:7px 9px; margin-bottom:9px; text-align:left;">
+        編成する隊員：<strong>${el.icon} ${escapeHtml(ch.name)}</strong>（Lv.${state.charLevels[charId] || 1}）
+      </div>
+      <div style="display:flex; flex-direction:column; gap:6px;">
+        ${(state.party || []).map((pid, idx) => {
+          const pm = getCharProfile(pid);
+          const pel = window.MF_DATA.ELEMENTS[pm.element];
+          const isSame = pid === charId;
+          return `
+            <button class="btn-primary" style="display:flex; justify-content:space-between; align-items:center; padding:10px 12px; font-size:12px;"
+                    ${isSame ? "disabled" : ""}
+                    onclick="document.getElementById('modal-sq-quick-swap').classList.remove('active'); assignPartySlot(${idx}, '${charId}');">
+              <span>${idx === 0 ? "👑 1枠・リーダー" : `⚔️ ${idx + 1}枠目`}：${pel.icon} ${escapeHtml(pm.name)}（Lv.${state.charLevels[pid] || 1}）</span>
+              <span style="font-size:10.5px;">${isSame ? "現在ここ" : "入れ替える ▶"}</span>
+            </button>
+          `;
+        }).join("")}
+      </div>
+    </div>
+  `;
+  modal.classList.add("active");
+  playSfx("tap");
+}
+
+// 隊員一覧（#sq-roster-list）を「編成中（1〜4枠）→ 控え」の順に並び替え＆各カードに1タップ編成ボタンを追加
+function enhanceSquadRosterList() {
+  const roster = document.getElementById("sq-roster-list");
+  if (!roster) return;
+
+  // 既存の区切り見出しを除去
+  roster.querySelectorAll(".sq-roster-divider").forEach(el => el.remove());
+
+  const cards = Array.from(roster.children).filter(el => el.nodeType === 1);
+  if (!cards.length) return;
+
+  const party = state?.party || [];
+  const sortedIds = getSortedOwnedIds();
+
+  const items = cards.map(card => {
+    const oc = card.getAttribute("onclick") || "";
+    const html = card.innerHTML || "";
+    const m = oc.match(/openCharDetail\(\s*['"]([^'"]+)['"]\s*\)/) || html.match(/openCharDetail\(\s*['"]([^'"]+)['"]\s*\)/);
+    const charId = card.dataset.charId || (m ? m[1] : "");
+    if (charId) card.dataset.charId = charId;
+    const pIdx = party.indexOf(charId);
+    const sIdx = sortedIds.indexOf(charId);
+    return { card, charId, pIdx, sIdx: sIdx >= 0 ? sIdx : 999 };
+  });
+
+  // 編成中（枠1〜4順）が必ず一番上、その後に控え
+  items.sort((a, b) => {
+    if (a.pIdx >= 0 && b.pIdx >= 0) return a.pIdx - b.pIdx;
+    if (a.pIdx >= 0) return -1;
+    if (b.pIdx >= 0) return 1;
+    return a.sIdx - b.sIdx;
+  });
+
+  const makeDivider = (label) => {
+    const d = document.createElement("div");
+    d.className = "sq-roster-divider";
+    d.style.cssText = "grid-column:1 / -1; font-size:11px; font-weight:900; color:var(--accent); text-align:left; padding:5px 2px 2px; border-bottom:1.5px solid var(--border); margin-bottom:3px;";
+    d.textContent = label;
+    return d;
+  };
+
+  let addedPartyHdr = false;
+  let addedBenchHdr = false;
+
+  items.forEach(({ card, charId, pIdx }) => {
+    if (pIdx >= 0 && !addedPartyHdr) {
+      roster.appendChild(makeDivider(`⚔️ 編成中の小隊メンバー（${party.length} / 4枠）`));
+      addedPartyHdr = true;
+    } else if (pIdx < 0 && !addedBenchHdr) {
+      roster.appendChild(makeDivider("📋 控えの隊員（『＋編成』で小隊へ／カードタップで育成・詳細）"));
+      addedBenchHdr = true;
+    }
+
+    // 編成中カードを目立たせる枠線
+    if (pIdx >= 0) {
+      card.style.borderColor = pIdx === 0 ? "#ff9f1c" : "#18b88a";
+      card.style.boxShadow = pIdx === 0 ? "0 0 0 1.5px rgba(255,159,28,0.45)" : "0 0 0 1.5px rgba(24,184,138,0.35)";
+    } else {
+      card.style.borderColor = "";
+      card.style.boxShadow = "";
+    }
+
+    // 各カード下部にわかりやすい編成操作バーを配置
+    card.querySelectorAll(".sq-quick-bar").forEach(b => b.remove());
+    if (charId) {
+      const bar = document.createElement("div");
+      bar.className = "sq-quick-bar";
+      bar.style.cssText = "display:flex; justify-content:space-between; align-items:center; gap:5px; margin-top:7px; padding-top:6px; border-top:1px dashed var(--border);";
+      bar.onclick = (e) => e.stopPropagation();
+
+      if (pIdx >= 0) {
+        const slotLbl = pIdx === 0 ? "👑 1枠目・リーダー" : `⚔️ ${pIdx + 1}枠目 編成中`;
+        bar.innerHTML = `
+          <span class="tag" style="background:${pIdx === 0 ? "#ff9f1c" : "#18b88a"}; color:#fff; font-size:9.5px;">${slotLbl}</span>
+          <div style="display:flex; gap:4px;">
+            <button class="btn-xs" style="font-size:10px; padding:4px 7px;" onclick="event.stopPropagation(); openQuickSwapModal('${charId}')">🔄 枠移動</button>
+            ${party.length > 1 ? `<button class="btn-xs" style="font-size:10px; padding:4px 7px;" onclick="event.stopPropagation(); removePartyMemberById('${charId}')">✕ 外す</button>` : ""}
+            <button class="btn-xs btn-primary" style="font-size:10px; padding:4px 8px;" onclick="event.stopPropagation(); openCharDetail('${charId}')">育成 ▶</button>
+          </div>
+        `;
+      } else {
+        const assignLbl = editingSlotIndex !== null
+          ? `✨ 枠${editingSlotIndex + 1}に入れる`
+          : (party.length < 4 ? "＋ 小隊に入れる" : "＋ 小隊へ編成");
+        bar.innerHTML = `
+          <button class="btn-xs ${editingSlotIndex !== null ? "btn-accent2" : "btn-primary"}" style="flex:1; font-size:10.5px; padding:5px 8px;" onclick="event.stopPropagation(); quickAssignOrSwapChar('${charId}')">
+            ${assignLbl}
+          </button>
+          <button class="btn-xs" style="font-size:10px; padding:5px 8px;" onclick="event.stopPropagation(); openCharDetail('${charId}')">育成・詳細 ▶</button>
+        `;
+      }
+      card.appendChild(bar);
+    }
+
+    roster.appendChild(card);
+  });
+}
+
+(function hookSquadViewEnhancer() {
+  const attach = () => {
+    if (typeof window.renderSquadView === "function" && !window.renderSquadView._sqEnhanced) {
+      const orig = window.renderSquadView;
+      window.renderSquadView = function() {
+        const r = orig.apply(this, arguments);
+        enhanceSquadRosterList();
+        return r;
+      };
+      window.renderSquadView._sqEnhanced = true;
+    }
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => setTimeout(attach, 80));
+  else setTimeout(attach, 80);
+})();
+
+window.quickAssignOrSwapChar = quickAssignOrSwapChar;
+window.removePartyMemberById = removePartyMemberById;
+window.openQuickSwapModal = openQuickSwapModal;
+window.enhanceSquadRosterList = enhanceSquadRosterList;
 
 function openCharDetail(charId) {
   selectedDetailCharId = charId;
