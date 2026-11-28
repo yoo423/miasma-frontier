@@ -2161,3 +2161,197 @@ body.theme-tactical .cf-extra-btn {
   grid-template-columns: repeat(3, 1fr) !important;
   gap: 5px !important;
 }
+/* =========================================================
+   🛰️ スカウト1枚ずつ演出・昇格ひび割れ・ブラックアウト通信割り込み
+   ========================================================= */
+.go-blackout-screen {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(circle at center, #1b1408 0%, #050608 72%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  animation: goBlackoutPulse 0.45s ease-out;
+}
+.go-bo-warn {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #ff4d5a;
+  margin-bottom: 10px;
+  animation: goBlinkWarn 0.35s infinite alternate;
+}
+.go-bo-title {
+  font-size: 22px;
+  font-weight: 900;
+  color: #f3cf00;
+  text-shadow: 0 0 22px rgba(243, 207, 0, 0.75);
+  margin-bottom: 8px;
+}
+.go-bo-sub {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #fff6c2;
+}
+.go-bo-line {
+  width: 82%;
+  max-width: 320px;
+  height: 3px;
+  margin-top: 16px;
+  background: linear-gradient(90deg, transparent, #f3cf00, #fff, #f3cf00, transparent);
+  box-shadow: 0 0 16px #f3cf00;
+}
+
+.go-reveal-dots {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+  margin: 4px 0 6px;
+  position: relative;
+  z-index: 4;
+}
+.go-rev-dot {
+  width: 14px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  transition: all 0.2s ease;
+}
+.go-rev-dot.current {
+  width: 22px;
+  background: #fff;
+  box-shadow: 0 0 8px #fff;
+}
+.go-rev-dot.done.rar-N   { background: #8fa0be; }
+.go-rev-dot.done.rar-R   { background: #38a3ff; }
+.go-rev-dot.done.rar-SR  { background: #b565ff; }
+.go-rev-dot.done.rar-SSR { background: #f3cf00; box-shadow: 0 0 8px #f3cf00; }
+
+.go-promo-stage {
+  position: relative;
+  z-index: 3;
+  width: 100%;
+  max-width: 440px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 58px 16px 36px;
+  cursor: pointer;
+}
+.go-crystal-wrap {
+  position: relative;
+  width: 170px;
+  height: 170px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.go-crystal-core {
+  width: 122px;
+  height: 122px;
+  transform: rotate(45deg);
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 3px solid #fff;
+  transition: all 0.22s ease;
+}
+.go-crystal-core.rar-R {
+  background: linear-gradient(135deg, #164e8c, #38a3ff);
+  box-shadow: 0 0 32px rgba(56, 163, 255, 0.75);
+}
+.go-crystal-core.rar-SR {
+  background: linear-gradient(135deg, #521d8f, #b565ff);
+  box-shadow: 0 0 36px rgba(181, 101, 255, 0.8);
+}
+.go-crystal-core.rar-SSR {
+  background: linear-gradient(135deg, #b87b00, #f3cf00, #fff6b3);
+  box-shadow: 0 0 54px rgba(243, 207, 0, 0.95);
+}
+.go-crystal-core.mega-rainbow {
+  background: linear-gradient(135deg, #ff4d94, #f3cf00, #38a3ff, #c77dff);
+  box-shadow: 0 0 60px rgba(255, 102, 204, 0.95), 0 0 32px rgba(243, 207, 0, 0.9);
+}
+.go-crystal-core.promo-burst {
+  transform: rotate(45deg) scale(1.24);
+}
+.go-crystal-rar {
+  transform: rotate(-45deg);
+  font-size: 32px;
+  font-weight: 900;
+  color: #fff;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
+}
+.go-crack-lines {
+  position: absolute;
+  inset: -14px;
+  pointer-events: none;
+  opacity: 0;
+}
+.go-crack-lines.shatter {
+  opacity: 1;
+  background:
+    linear-gradient(28deg, transparent 48%, #fff 49.5%, #fff 50.5%, transparent 52%),
+    linear-gradient(-38deg, transparent 48%, #f3cf00 49.5%, #f3cf00 50.5%, transparent 52%),
+    linear-gradient(76deg, transparent 48.5%, #fff 49.5%, #fff 50.5%, transparent 51.5%);
+  animation: goCrackFlash 0.45s ease-out;
+}
+.go-promo-msg {
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #e6eeff;
+  text-align: center;
+  min-height: 28px;
+}
+.go-promo-shake {
+  animation: goPromoShake 0.42s ease-out;
+}
+.go-single-enter {
+  animation: goSinglePop 0.24s ease-out;
+}
+.go-promo-pill {
+  font-size: 10px;
+  font-weight: 900;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.go-promo-pill.purple { background: #b565ff; color: #fff; }
+.go-promo-pill.gold   { background: linear-gradient(90deg, #f3cf00, #ff9f1c); color: #111; }
+.go-promo-pill.mega   { background: linear-gradient(90deg, #ff4d94, #f3cf00, #38a3ff); color: #fff; }
+.go-mega-glow {
+  box-shadow: inset 0 0 60px rgba(255, 102, 204, 0.45), inset 0 0 40px rgba(243, 207, 0, 0.4);
+}
+
+@keyframes goBlackoutPulse {
+  0% { opacity: 0; transform: scale(1.06); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes goBlinkWarn {
+  0% { opacity: 0.45; }
+  100% { opacity: 1; }
+}
+@keyframes goCrackFlash {
+  0% { opacity: 1; transform: scale(0.75); }
+  60% { opacity: 1; transform: scale(1.18); }
+  100% { opacity: 0; transform: scale(1.32); }
+}
+@keyframes goPromoShake {
+  0%, 100% { transform: translate(0, 0); }
+  20% { transform: translate(-8px, 5px); }
+  40% { transform: translate(8px, -6px); }
+  60% { transform: translate(-6px, -4px); }
+  80% { transform: translate(5px, 4px); }
+}
+@keyframes goSinglePop {
+  0% { opacity: 0; transform: scale(0.95); }
+  100% { opacity: 1; transform: scale(1); }
+}
