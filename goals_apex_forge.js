@@ -566,3 +566,108 @@ window.MF_APEX_FORGE = {
   LEGEND_CARDS: GAF_LEGEND_CARDS,
   ULTIMATE_WEAPONS: GAF_ULTIMATE_WEAPONS
 };
+
+// =========================================================
+// 🌌 超極・覚醒 条件アップデート（絆Lv.20 ＋ 終焉3体・12T以内・部位破壊・手動撃破）
+// =========================================================
+(function upgradeSuperApexConditions() {
+  function gafGetBondLvSafe(charId) {
+    if (typeof boGetLevel === "function") return boGetLevel(charId);
+    const pt = gafGetCharBondPt(charId);
+    if (pt >= 1280) return 20;
+    if (pt >= 100) return 5;
+    return 1;
+  }
+
+  const origEnsure = gafEnsureState;
+  gafEnsureState = function() {
+    const s = origEnsure.apply(this, arguments);
+    if (s && s.apex) {
+      s.apex.endMasterTrial = s.apex.endMasterTrial || {}; // { charId: [enemyId, ...] }
+    }
+    return s;
+  };
+
+  gafCheckApexConditions = function(charId) {
+    const s = gafEnsureState();
+    const ch = typeof getCharProfile === "function" ? getCharProfile(charId) : null;
+    if (!s || !ch) return null;
+
+    const lv = Number(state.charLevels?.[charId] || 1);
+    const rank = Number(state.charRanks?.[charId] || 0);
+    const dupe = Number(state.charDupes?.[charId] || 0);
+    const treeStage = Number(state.skillTrees?.[charId] || 0);
+    const treeMax = (window.MF_DATA?.SKILL_TREE_NODES || []).length || 4;
+    const isProtag = !!ch.isProtagonist;
+    const bondLv = gafGetBondLvSafe(charId);
+    const bondOk5 = isProtag ? Number(state.playerRank || 1) >= 20 : (bondLv >= 5 || gafGetCharBondPt(charId) >= 100);
+
+    const apexChecks = [
+      { label: "レベル Lv.100（昇格ランク4 MAX）", ok: lv >= 100 && rank >= 4, cur: `Lv.${lv} / R${rank}` },
+      { label: `スキルツリー全ノード解放（${treeMax}/${treeMax}）`, ok: treeStage >= treeMax, cur: `${treeStage}/${treeMax}` },
+      { label: isProtag ? "開拓ランク Lv.20 以上（主人公特別条件）" : "絆Lv.5（100Pt）達成", ok: bondOk5, cur: isProtag ? `Rank.${state.playerRank || 1}` : `絆Lv.${bondLv}` },
+      { label: "極の試練：この隊員を編成して★★★災厄以上を手動撃破", ok: !!s.apex.calamityTrial[charId], cur: s.apex.calamityTrial[charId] ? "達成済" : "未達成" }
+    ];
+
+    const isSSR = ch.rarity === "SSR";
+    const masteredList = Array.isArray(s.apex.endMasterTrial?.[charId]) ? s.apex.endMasterTrial[charId] : [];
+    const superChecks = isSSR ? [
+      { label: "👑 極・覚醒を解放済み", ok: !!s.apex.unlocked[charId], cur: s.apex.unlocked[charId] ? "達成済" : "未解放" },
+      { label: "限界突破 完凸（凸 +5 / 5）", ok: dupe >= 5, cur: `凸 +${dupe}/5` },
+      { label: "💞 絆レベル Lv.20（MAX）到達", ok: bondLv >= 20, cur: `絆Lv.${bondLv}/20` },
+      { label: "超極の試練：この隊員を編成して★★★★終焉を手動撃破", ok: !!s.apex.endTrial[charId], cur: s.apex.endTrial[charId] ? "達成済" : "未達成" },
+      { label: "🔥【超絶試練】異なる3体の★★★★終焉ボスを『手動・12T以内・部位破壊あり』で撃破", ok: masteredList.length >= 3, cur: `${Math.min(3, masteredList.length)} / 3体` }
+    ] : [];
+
+    return {
+      ch,
+      isSSR,
+      tier: gafGetCharApexTier(charId),
+      apexChecks,
+      canApex: !s.apex.unlocked[charId] && apexChecks.every(c => c.ok),
+      superChecks,
+      canSuper: isSSR && !s.apex.superUnlocked[charId] && superChecks.every(c => c.ok)
+    };
+  };
+
+  // バトル勝利時に「異なる★★★★終焉ボスを12T以内・部位破壊あり・手動撃破」を記録
+  if (typeof window.finishBattle === "function" && !window.finishBattle._gafMasterHooked) {
+    const origFinish = window.finishBattle;
+    window.finishBattle = function(isWin) {
+      const snap = (isWin && typeof btl !== "undefined" && btl && !btl.finished)
+        ? {
+            tierId: Number(btl.tierId || 0),
+            isManual: !btl.usedAuto,
+            isHunt: !!(btl.ctx?.isTieredHunt || !btl.ctx),
+            turns: Number(btl.turn ?? btl.turns ?? 1),
+            partBreaks: Math.max(
+              Number(btl.stats?.partBreaks || 0),
+              (btl.parts || []).filter(p => p && (p.broken || Number(p.hp) <= 0)).length
+            ),
+            enemyId: String(btl.enemy?.id || btl.enemyId || btl.id || "boss"),
+            partyIds: [...(state?.party || [])]
+          }
+        : null;
+      const r = origFinish.apply(this, arguments);
+      if (snap && snap.isHunt && snap.isManual && snap.tierId >= 4 && snap.turns <= 12 && snap.partBreaks >= 1) {
+        const s = gafEnsureState();
+        if (s) {
+          let updated = false;
+          snap.partyIds.forEach(id => {
+            s.apex.endMasterTrial[id] = Array.isArray(s.apex.endMasterTrial[id]) ? s.apex.endMasterTrial[id] : [];
+            if (!s.apex.endMasterTrial[id].includes(snap.enemyId)) {
+              s.apex.endMasterTrial[id].push(snap.enemyId);
+              updated = true;
+            }
+          });
+          if (updated) {
+            saveGame();
+            setTimeout(() => showToast("🔥 超極・超絶試練進捗！異なる★★★★終焉ボスを12T以内＆部位破壊で手動撃破！"), 900);
+          }
+        }
+      }
+      return r;
+    };
+    window.finishBattle._gafMasterHooked = true;
+  }
+})();
