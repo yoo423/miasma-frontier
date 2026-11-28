@@ -1981,3 +1981,72 @@ body.theme-tactical .cf-extra-btn {
   background: linear-gradient(135deg, #241038 0%, #102a4c 48%, #3a2308 100%) !important;
   box-shadow: 0 0 28px rgba(243, 207, 0, 0.65), 0 0 42px rgba(199, 125, 255, 0.45) !important;
 }
+/* =========================================================
+   🎫 月次開拓パス ＆ IDカード月次エンブレム
+   ========================================================= */
+.gsp-hero {
+  border-radius: 12px;
+  padding: 11px 10px;
+  color: #fff;
+  background: linear-gradient(135deg, #1b2848 0%, #2b1d4a 60%, #442718 100%);
+  border: 1.5px solid rgba(243, 207, 0, 0.55);
+}
+.gsp-mission-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.gsp-mission-row.ready { border-color: #f3cf00; }
+.gsp-mission-row.done { opacity: 0.65; }
+
+.gsp-tier-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
+}
+.gsp-tier-row.is-hl {
+  border-color: rgba(243, 207, 0, 0.6);
+  background: rgba(243, 207, 0, 0.08);
+}
+.gsp-tier-row.is-ready {
+  border-color: #f3cf00;
+  box-shadow: 0 0 8px rgba(243, 207, 0, 0.25);
+}
+.gsp-tier-row.is-claimed { opacity: 0.72; }
+
+.gsp-lv-pill {
+  flex-shrink: 0;
+  min-width: 40px;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 3px 5px;
+  border-radius: 6px;
+  background: rgba(56, 163, 255, 0.18);
+  color: var(--ink);
+}
+.gsp-id-emblem-row {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.gsp-id-emblem-chip {
+  font-size: 9px;
+  font-weight: 900;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(243, 207, 0, 0.28), rgba(56, 163, 255, 0.28));
+  border: 1px solid rgba(243, 207, 0, 0.75);
+  color: #fff6c2;
+}
