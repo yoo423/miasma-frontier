@@ -78,7 +78,7 @@ function startAssetPreload() {
   // 最大6秒の安全タイムアウト付き（低速回線でもフリーズしない）
   preloadPromise = Promise.race([
     Promise.all(tasks),
-    new Promise(res => setTimeout(res, 10000))
+    new Promise(res => setTimeout(res, 6000))
   ]).finally(() => {
     preloadState.done = preloadState.total;
     preloadState.finished = true;
