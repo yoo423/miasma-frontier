@@ -22,6 +22,7 @@ let battleSpeed = 1;
 let prevThemeBeforeBattle = "camp";
 let btlUidSeq = 1;
 let currentHuntTier = 0;
+let activeGrowthQuestId = null;
 
 // 5段階難易度（通常 → 強敵 → 極限 → 災厄 → 終焉）
 const HUNT_TIERS = [
@@ -31,6 +32,70 @@ const HUNT_TIERS = [
   { id: 3, label: "🩸 ★★★災厄",     short: "災厄", lvAdd: 42, lvCap: 78, lvFloor: 58, hpMult: 2.65, atkMult: 1.76, rwMult: 5.5, extraTk: 3, firstGems: 640,  firstTk: 6,  firstCrest: 10 },
   { id: 4, label: "👑 ★★★★終焉",    short: "終焉", lvAdd: 54, lvCap: 82, lvFloor: 76, hpMult: 3.75, atkMult: 2.12, rwMult: 8.0, extraTk: 5, firstGems: 1000, firstTk: 10, firstCrest: 25 }
 ];
+
+// =========================================================
+// 👑 ストーリーボス判定＆自動拡張・進行度スケーリング
+// （今後 data.js にボスを追加すると討伐・キャンプへ自動で追加）
+// =========================================================
+const KNOWN_STORY_BOSS_IDS = new Set([
+  "moss_behemoth", "radiant_behemoth",
+  "thunder_wyvern", "radiant_wyvern",
+  "glacial_mammoth", "radiant_mammoth",
+  "magma_salamander", "radiant_salamander",
+  "abyss_kraken", "radiant_kraken",
+  "spire_seraph", "radiant_zero"
+]);
+
+function isStoryBossEnemy(en) {
+  if (!en || !en.id) return false;
+  if (KNOWN_STORY_BOSS_IDS.has(en.id)) return true;
+  if (en.isBoss || en.isRadiant) return true;
+  if (Array.isArray(en.parts) && en.parts.length >= 2) return true;
+  if (en.image) return true;
+  if (window.MF_RESOLVED_IMG_SRC && window.MF_RESOLVED_IMG_SRC[`assets/${en.id}`]) return true;
+  return false;
+}
+
+function getStoryBossEnemies() {
+  return (window.MF_DATA?.ENEMIES || []).filter(isStoryBossEnemy);
+}
+
+function getStoryBossIndex(enemyId) {
+  return getStoryBossEnemies().findIndex(e => e.id === enemyId);
+}
+
+function isStoryBossDefeated(enemyId) {
+  if (!enemyId) return false;
+  // 1. 討伐記録（ストーリー決戦勝利時にも自動カウント）
+  try {
+    if (typeof getHuntEntry === "function" && (getHuntEntry(enemyId)?.kills || 0) > 0) return true;
+  } catch (_) {}
+  const log = state?.huntLog || state?.bestiary || {};
+  if ((log[enemyId]?.kills || 0) > 0) return true;
+
+  // 2. クリア済みストーリー話の battleEnemyId からも自動照合
+  const cleared = state?.clearedStories || [];
+  if (cleared.length > 0) {
+    for (let ch = 1; ch <= 12; ch++) {
+      const eps = [
+        ...(window[`MF_STORY_CH${ch}_A`] || []),
+        ...(window[`MF_STORY_CH${ch}_B`] || []),
+        ...(window[`MF_STORY_CH${ch}`] || [])
+      ];
+      if (eps.some(ep => ep && ep.battleEnemyId === enemyId && cleared.includes(ep.id))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+window.MF_STORY_BOSS_HELPER = {
+  isStoryBossEnemy,
+  getStoryBossEnemies,
+  getStoryBossIndex,
+  isStoryBossDefeated
+};
 
 function getStepDelay(baseMs) { return battleSpeed === 2 ? Math.round(baseMs * 0.5) : baseMs; }
 
@@ -54,12 +119,19 @@ function getCraftAtkMultiplier(extraPct = 0) {
 
 function getEnemyBaseLevel(en) {
   if (!en) return 5;
+  const bossIdx = getStoryBossIndex(en.id);
+  if (bossIdx >= 0) {
+    // ストーリーボスは追加順（進行度）に応じて確実にだんだん強くなる
+    const progressiveLv = 16 + bossIdx * 6;
+    const dataLv = en.isRadiant
+      ? Math.max(38, Math.round((en.recPower || 2100) / 48))
+      : Math.max(16, Math.round((en.recPower || 1000) / 50));
+    return Math.min(82, Math.max(progressiveLv, dataLv));
+  }
   const list = window.MF_DATA?.ENEMIES || [];
   const idx = list.findIndex(x => x.id === en.id);
   if (idx === 0) return 3;
   if (idx === 1) return 7;
-  if (en.isRadiant) return Math.max(42, Math.round((en.recPower || 2100) / 48));
-  if ((en.parts || []).length >= 2) return Math.max(22, Math.round((en.recPower || 1200) / 50));
   return Math.max(10, Math.round((en.recPower || 550) / 52));
 }
 
@@ -114,12 +186,18 @@ function setHuntTier(tierId) {
 
 function startTieredHunt(enemyId) {
   const tier = HUNT_TIERS[currentHuntTier] || HUNT_TIERS[0];
+  const bossIdx = Math.max(0, getStoryBossIndex(enemyId));
+  // 後の章のボスほど段階的に強化＆報酬アップ
+  const progHp = 1 + bossIdx * 0.14;
+  const progAtk = 1 + bossIdx * 0.07;
+  const progRw = 1 + bossIdx * 0.12;
+
   startBattle(enemyId, {
     isTieredHunt: true,
     huntTier: tier.id,
-    hpMult: tier.hpMult,
-    atkMult: tier.atkMult,
-    rwMult: tier.rwMult,
+    hpMult: +(tier.hpMult * progHp).toFixed(2),
+    atkMult: +(tier.atkMult * progAtk).toFixed(2),
+    rwMult: +(tier.rwMult * progRw).toFixed(2),
     extraTickets: tier.extraTk,
     lvAdd: tier.lvAdd,
     lvCap: tier.lvCap,
@@ -162,18 +240,20 @@ function renderBattleView() {
   const listEl = document.getElementById("btl-enemy-list");
   if (!listEl) return;
   const avgLv = getCurrentPartyAvgLv();
-  const allEnemies = window.MF_DATA.ENEMIES || [];
-  const unlocked = allEnemies.filter(en => (typeof getHuntEntry === "function" ? getHuntEntry(en.id).kills : 0) > 0);
+
+  // ストーリーボス（画像付き主霧獣・融光種）のみ対象＆ストーリー撃破後に解放
+  const allBosses = getStoryBossEnemies();
+  const unlocked = allBosses.filter(en => isStoryBossDefeated(en.id));
 
   if (unlocked.length === 0) {
     listEl.innerHTML = `
       <div class="card" style="text-align:center; padding:22px 12px; background:var(--surface-sub);">
-        <div style="font-size:44px; margin-bottom:6px;">📖</div>
-        <strong style="font-size:14px;">まだ調査済みの霧獣がいません</strong>
+        <div style="font-size:44px; margin-bottom:6px;">👑</div>
+        <strong style="font-size:14px;">まだ解放されたストーリーボスがいません</strong>
         <p style="font-size:11.5px; color:var(--muted); margin:6px 0 12px; line-height:1.5;">
-          物語や開拓マップで倒した霧獣だけが、ここに討伐ターゲットとして追加されます！<br>まずは上の「📘 育成クエスト」や「📖 物語」へ出撃しよう！
+          物語で各章のボス（主霧獣・融光種）を撃破すると、ここに討伐ターゲットとして自動追加されます！<br>まずは「📖 物語」や「📘 育成クエスト」から進めよう！
         </p>
-        <button class="btn-accent2" style="width:100%;" onclick="switchView('story')">📖 物語を進めて霧獣に挑む ▶</button>
+        <button class="btn-accent2" style="width:100%;" onclick="switchView('story')">📖 物語を進めてボスに挑む ▶</button>
       </div>
     `;
     return;
@@ -197,25 +277,27 @@ function renderBattleView() {
       `).join("")}
     </div>
     <div style="font-size:10.5px; font-weight:900; color:var(--muted); margin:6px 0 8px;">
-      小隊平均Lv.<strong>${avgLv}</strong> ｜ ${tier.label} 未制覇：<strong>${remainFirstCnt}/${unlocked.length}体</strong> ｜ 開拓バフ <strong>+${pioneer.statBonusPct}%</strong>
+      解放ボス <strong>${unlocked.length}/${allBosses.length}体</strong> ｜ 小隊平均Lv.<strong>${avgLv}</strong> ｜ ${tier.label} 未制覇：<strong>${remainFirstCnt}/${unlocked.length}</strong>
     </div>
   `;
 
   listEl.innerHTML = tierBar + unlocked.map(en => {
+    const bossIdx = Math.max(0, getStoryBossIndex(en.id));
+    const progRw = 1 + bossIdx * 0.12;
     const log = typeof getHuntEntry === "function" ? getHuntEntry(en.id) : { kills: 0 };
     const reqLv = getTierReqLevel(en, tier);
     const diff = reqLv - avgLv;
     const warn = diff >= 5
       ? `<span style="color:#ff4d5a;">☠️ 危険（適正Lv.${reqLv}）</span>`
       : (diff > 0 ? `<span style="color:#ff9f1c;">⚠️ 強敵（適正Lv.${reqLv}）</span>` : `<span style="color:#18b88a;">✅ 適正Lv.${reqLv}</span>`);
-    const partsLabel = en.parts.length ? `💥 部位：${en.parts.map(p => p.name).join("・")}` : "通常・精鋭ターゲット";
+    const partsLabel = en.parts.length ? `💥 部位：${en.parts.map(p => p.name).join("・")}` : "👑 ストーリーボス";
     const clearedFirst = isTierFirstCleared(en.id, tier.id);
     const firstBadge = clearedFirst
       ? `<span class="tag" style="background:#18b88a; color:#fff; font-size:9px;">✓${tier.short}制覇</span>`
       : `<span class="tag" style="background:#f3cf00; color:#111; font-size:9px;">🎁初回 💎+${tier.firstGems} / 🎟️+${tier.firstTk}${tier.firstCrest ? ` / 💠+${tier.firstCrest}` : ""}</span>`;
     const borderCls = tier.id === 4 ? "border-color:#ff4d5a;" : (tier.id === 3 || en.isRadiant ? "border-color:#f3cf00;" : "");
     const thumb = window.MF_SPRITES.enemyHTML ? window.MF_SPRITES.enemyHTML(en, "thumb") : "";
-    const estCredits = Math.round((en.rewards.credits || 1000) * tier.rwMult * pioneer.creditMult);
+    const estCredits = Math.round((en.rewards.credits || 1000) * tier.rwMult * progRw * pioneer.creditMult);
     const estTk = (en.rewards.tickets || 1) + tier.extraTk;
 
     return `
@@ -223,7 +305,10 @@ function renderBattleView() {
         <div style="display:flex; gap:9px; align-items:center;">
           ${thumb}
           <div style="flex:1; min-width:0;">
-            <div class="top-row"><strong style="font-size:12.5px;">${escapeHtml(en.name)}</strong><span class="rank-pill">${en.rank}</span></div>
+            <div class="top-row">
+              <strong style="font-size:12.5px;">${escapeHtml(en.name)}</strong>
+              <span class="rank-pill">BOSS #${bossIdx + 1}</span>
+            </div>
             <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap; margin:3px 0;">
               <span class="tag">討伐 ${log.kills}</span>
               <span style="font-size:10px; font-weight:900;">${warn}</span>
@@ -238,7 +323,11 @@ function renderBattleView() {
         </div>
       </div>
     `;
-  }).join("");
+  }).join("") + (unlocked.length < allBosses.length ? `
+    <div style="font-size:10.5px; color:var(--muted); text-align:center; padding:6px 4px;">
+      🔒 物語を進めて新たなボスを倒すと、さらに強力なターゲットが自動で解放されます
+    </div>
+  ` : "");
 
   if (window.MF_REWARD_HUB?.renderEntryBanners) window.MF_REWARD_HUB.renderEntryBanners();
 }
@@ -410,6 +499,7 @@ function startBattle(enemyId, opts = null) {
 
   btl = {
     ctx: opts, enemy: template, rawEnemy: baseTemplate, isBoss, isRaid, canAuto, tierId,
+    growthQuestId: activeGrowthQuestId || opts?.growthQuestId || null,
     pioneer,
     raidMaxTurns: opts?.raidMaxTurns || 5,
     totalDamageDealt: 0,
@@ -425,10 +515,10 @@ function startBattle(enemyId, opts = null) {
     drawPile: shuffleCards(rawDeck), discardPile: [], hand: [], queue: [],
     intent: pickNextEnemyIntent(1, null, template, false, tierId),
     log: [introMsg],
-    // 実績・週替わりチャレンジ用トラッキング
     stats: { reactions: 0, chains3: 0, partBreaks: 0, usedElements: [] },
     resolving: false, usedAuto: false, finished: false
   };
+  activeGrowthQuestId = null;
 
   const stageVisual = document.getElementById("btl-stage-emoji");
   if (stageVisual) {
@@ -465,6 +555,7 @@ function exitBattleArena(didWin = false) {
     if (window.MF_AUDIO) window.MF_AUDIO.playBgm("home");
     renderBattleView();
   }
+  setTimeout(() => enhanceGrowthQuestSweepButtons(), 60);
 }
 
 function openBattleCardDetail(uid) {
@@ -886,6 +977,15 @@ function finishBattle(isWin) {
   playSfx("win");
   const rawId = (btl.rawEnemy || btl.enemy).id;
   markBattleClearedForAuto(rawId, btl.ctx);
+
+  // 育成クエストのクリア記録（1周即周回ボタン解放用）
+  if (btl.growthQuestId) {
+    state.clearedGrowthQuests = state.clearedGrowthQuests || [];
+    if (!state.clearedGrowthQuests.includes(btl.growthQuestId)) {
+      state.clearedGrowthQuests.push(btl.growthQuestId);
+    }
+  }
+
   if (state.camp?.activeBuff) state.camp.activeBuff = null;
 
   const tier = HUNT_TIERS[btl.tierId || 0] || HUNT_TIERS[0];
@@ -909,7 +1009,6 @@ function finishBattle(isWin) {
   state.playerExp = (state.playerExp || 0) + Math.round((rw.rankExp || 15) * rwMult);
   while (state.playerExp >= state.playerRank * 100) { state.playerExp -= state.playerRank * 100; state.playerRank += 1; }
 
-  // 討伐ティア初回撃破ボーナス（通常〜終焉まで各霧獣ごと）
   let tierFirstHtml = "";
   const isHuntBattle = !!(btl.ctx?.isTieredHunt || !btl.ctx);
   if (isHuntBattle && !isTierFirstCleared(rawId, tier.id)) {
@@ -937,7 +1036,6 @@ function finishBattle(isWin) {
     bonusHtml = `<div style="font-size:11px; color:#ff9f1c; font-weight:800; margin-top:8px;">🤖 AUTO周回クリア</div>`;
   }
 
-  // 実績・週替わり戦術チャレンジへ勝利データを送信
   let hubNoteHtml = "";
   if (window.MF_REWARD_HUB?.onBattleWin) {
     const hubRes = window.MF_REWARD_HUB.onBattleWin({
@@ -957,6 +1055,10 @@ function finishBattle(isWin) {
     }
   }
 
+  const growthUnlockHtml = btl.growthQuestId
+    ? `<div style="font-size:11px; color:#38a3ff; font-weight:900; margin-top:6px;">⚡ この育成クエストの『1周周回ボタン』が利用可能になりました！</div>`
+    : "";
+
   const firstHtml = huntRes.isFirstClear
     ? `<div style="font-size:11px; color:#ffd000; font-weight:900; margin-top:6px;">📓 初討伐達成！調査ノート報酬＆AUTO周回が解放されました！</div>` : "";
 
@@ -967,7 +1069,7 @@ function finishBattle(isWin) {
     <h3 style="margin:0 0 4px; color:#18b88a; font-size:20px;">討伐完了！</h3>
     <div style="font-size:11px; color:var(--muted); margin-bottom:8px;">${escapeHtml(btl.enemy.name)}（${btl.turn}ターン撃破）</div>
     <div style="background:var(--surface-sub); border-radius:10px; padding:8px; font-size:12px; font-weight:900;">🪙 +${gainCredits.toLocaleString()} ｜ 📘 記録+${gainBooks} ｜ 💠 コア+${gainCores}</div>
-    ${tierFirstHtml}${bonusHtml}${hubNoteHtml}${firstHtml}
+    ${tierFirstHtml}${bonusHtml}${hubNoteHtml}${growthUnlockHtml}${firstHtml}
     <button class="btn-primary" style="width:100%; padding:13px; font-size:15px; margin-top:14px;" onclick="exitBattleArena(true)">${nextLabel}</button>
   `;
   modal.classList.add("active");
@@ -1075,3 +1177,175 @@ function renderBattleHUD() {
 
   attachHandSwipeHandlers();
 }
+
+// =========================================================
+// ⚡ 育成クエスト：一度クリアしたらボタンで1周ずつ即周回
+// =========================================================
+function getGrowthQuestsCatalog() {
+  try {
+    if (typeof GROWTH_QUESTS !== "undefined" && Array.isArray(GROWTH_QUESTS)) return GROWTH_QUESTS;
+  } catch (_) {}
+  if (Array.isArray(window.GROWTH_QUESTS)) return window.GROWTH_QUESTS;
+  if (Array.isArray(window.MF_DATA?.GROWTH_QUESTS)) return window.MF_DATA.GROWTH_QUESTS;
+  return [];
+}
+
+function isGrowthQuestCleared(qId) {
+  if (!state || !qId) return false;
+  if (Array.isArray(state.clearedGrowthQuests) && state.clearedGrowthQuests.includes(qId)) return true;
+
+  const q = getGrowthQuestsCatalog().find(x => x.id === qId);
+  const clearedKeys = state.clearedBattleKeys || [];
+  if (q && clearedKeys.length > 0) {
+    const title = q.title || q.name || "";
+    if (title && clearedKeys.some(k => String(k).includes(title))) return true;
+    if (q.enemyId && title && clearedKeys.includes(`${q.enemyId}::${title}`)) return true;
+  }
+  return false;
+}
+
+function sweepGrowthQuestOnce(qId) {
+  if (!isGrowthQuestCleared(qId)) {
+    playSfx("tap");
+    showToast("🔒 一度バトルでクリアすると1周周回ボタンが解放されます！");
+    return;
+  }
+  const q = getGrowthQuestsCatalog().find(x => x.id === qId);
+  if (!q) { showToast("クエスト情報が見つかりませんでした"); return; }
+
+  if (typeof updateEnergyRegen === "function") updateEnergyRegen();
+  const enCost = Number(q.enCost ?? q.cost ?? q.stamina ?? 15);
+  const curEn = Number(state.en || 0);
+  if (curEn < enCost) {
+    playSfx("tap");
+    showToast(`⚡ スタミナ（EN）不足！（必要：${enCost} ／ 現在：${curEn}）`);
+    return;
+  }
+
+  state.en = Math.max(0, curEn - enCost);
+  const rw = q.reward || q.rewards || {};
+  const pioneer = window.MF_PIONEER?.getBattleBonuses ? window.MF_PIONEER.getBattleBonuses() : { creditMult: 1 };
+
+  let books = Number(rw.books ?? rw.expBooks ?? q.books ?? q.expBooks ?? 0);
+  let credits = Number(rw.credits ?? q.credits ?? 0);
+  let cores = Number(rw.cores ?? q.cores ?? 0);
+  let tickets = Number(rw.tickets ?? rw.cardTickets ?? q.tickets ?? q.cardTickets ?? 0);
+  let gems = Number(rw.gems ?? q.gems ?? 0);
+  let rankExp = Number(rw.rankExp ?? q.rankExp ?? 20);
+
+  // カテゴリ＋数量形式（amount）にも自動対応
+  if (books === 0 && credits === 0 && cores === 0 && tickets === 0 && Number(q.amount || 0) > 0) {
+    const cat = String(q.cat || q.type || q.id || "");
+    if (cat.includes("book") || cat.includes("exp")) books = Number(q.amount);
+    else if (cat.includes("credit") || cat.includes("gold") || cat.includes("money")) credits = Number(q.amount);
+    else if (cat.includes("core")) cores = Number(q.amount);
+    else if (cat.includes("ticket") || cat.includes("pack")) tickets = Number(q.amount);
+  }
+
+  // 上記すべて0の場合は対象敵の基本報酬×倍率を付与
+  if (books === 0 && credits === 0 && cores === 0 && tickets === 0) {
+    const en = (window.MF_DATA?.ENEMIES || []).find(e => e.id === q.enemyId);
+    const mult = Number(q.rwMult || 1.2);
+    books = Math.max(2, Math.round((en?.rewards?.books || 3) * mult));
+    credits = Math.round((en?.rewards?.credits || 1500) * mult);
+    cores = Math.max(1, Math.round((en?.rewards?.cores || 1) * mult));
+  }
+
+  credits = Math.round(credits * (pioneer.creditMult || 1));
+
+  state.expBooks = Number(state.expBooks || 0) + books;
+  state.credits = Number(state.credits || 0) + credits;
+  state.cores = Number(state.cores || 0) + cores;
+  state.cardTickets = Number(state.cardTickets || 0) + tickets;
+  state.gems = Number(state.gems || 0) + gems;
+  state.playerExp = Number(state.playerExp || 0) + rankExp;
+  while (state.playerExp >= state.playerRank * 100) {
+    state.playerExp -= state.playerRank * 100;
+    state.playerRank += 1;
+  }
+
+  saveGame();
+  playSfx("gift");
+  renderTopBar();
+
+  const gains = [];
+  if (books > 0) gains.push(`📘記録+${books}`);
+  if (credits > 0) gains.push(`🪙+${credits.toLocaleString()}`);
+  if (cores > 0) gains.push(`💠コア+${cores}`);
+  if (tickets > 0) gains.push(`🎟️券+${tickets}`);
+  if (gems > 0) gains.push(`💎+${gems}`);
+  showToast(`⚡ 1周周回完了！（EN-${enCost}）${gains.join(" / ")}`);
+}
+
+function enhanceGrowthQuestSweepButtons() {
+  const box = document.getElementById("btl-growth-list");
+  if (!box) return;
+  box.querySelectorAll("button").forEach(btn => {
+    const oc = btn.getAttribute("onclick") || "";
+    const m = oc.match(/startGrowthQuest\(\s*['"]([^'"]+)['"]\s*\)/);
+    if (!m) return;
+    const qId = m[1];
+    const parent = btn.parentNode;
+    if (!parent || parent.querySelector(`.mf-sweep-btn[data-qid="${qId}"]`)) return;
+
+    const cleared = isGrowthQuestCleared(qId);
+    const sweepBtn = document.createElement("button");
+    sweepBtn.className = cleared ? "btn-xs btn-primary mf-sweep-btn" : "btn-xs mf-sweep-btn";
+    sweepBtn.dataset.qid = qId;
+    sweepBtn.style.marginLeft = "5px";
+    if (!cleared) {
+      sweepBtn.style.opacity = "0.5";
+      sweepBtn.textContent = "🔒 1周周回";
+    } else {
+      sweepBtn.textContent = "⚡ 1周周回";
+    }
+    sweepBtn.onclick = (e) => {
+      e.stopPropagation();
+      sweepGrowthQuestOnce(qId);
+    };
+    parent.insertBefore(sweepBtn, btn.nextSibling);
+  });
+}
+
+window.sweepGrowthQuestOnce = sweepGrowthQuestOnce;
+window.enhanceGrowthQuestSweepButtons = enhanceGrowthQuestSweepButtons;
+
+(function installGrowthQuestSweepHooks() {
+  const attach = () => {
+    if (typeof window.startGrowthQuest === "function" && !window.startGrowthQuest._sweepHooked) {
+      const origStart = window.startGrowthQuest;
+      window.startGrowthQuest = function(qId) {
+        activeGrowthQuestId = qId;
+        const r = origStart.apply(this, arguments);
+        setTimeout(() => { activeGrowthQuestId = null; }, 400);
+        return r;
+      };
+      window.startGrowthQuest._sweepHooked = true;
+    }
+
+    if (typeof window.renderGrowthQuestList === "function" && !window.renderGrowthQuestList._sweepHooked) {
+      const origRender = window.renderGrowthQuestList;
+      window.renderGrowthQuestList = function() {
+        const r = origRender.apply(this, arguments);
+        enhanceGrowthQuestSweepButtons();
+        return r;
+      };
+      window.renderGrowthQuestList._sweepHooked = true;
+    }
+
+    if (typeof window.setBattleSubTab === "function" && !window.setBattleSubTab._sweepHooked) {
+      const origTab = window.setBattleSubTab;
+      window.setBattleSubTab = function() {
+        const r = origTab.apply(this, arguments);
+        setTimeout(enhanceGrowthQuestSweepButtons, 30);
+        return r;
+      };
+      window.setBattleSubTab._sweepHooked = true;
+    }
+
+    enhanceGrowthQuestSweepButtons();
+  };
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => setTimeout(attach, 120));
+  else setTimeout(attach, 120);
+})();
