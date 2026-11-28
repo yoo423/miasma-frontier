@@ -1158,3 +1158,140 @@ function goResumeBgmAfterScout() {
     window.switchView._goBgmHooked = true;
   }
 })();
+// =========================================================
+// 🎵 スカウト専用BGM ＆ 演出中（ガチャ・レベルアップ等）のBGM自動停止
+// =========================================================
+let goPausedByCutin = false;
+let goSavedTrackBeforeCutin = "home";
+
+function goStopBgmNow() {
+  const a = window.MF_AUDIO;
+  if (!a) return;
+  try {
+    if (typeof a.stopLoop === "function") a.stopLoop();
+    if (typeof a.stopBgm === "function") a.stopBgm();
+    // 同じ曲を再開したときに「再生中」扱いにならないようリセット
+    if ("currentTrack" in a) a.currentTrack = null;
+    if ("currentBgm" in a) a.currentBgm = null;
+  } catch (_) {}
+}
+
+function goPlayBgmSafe(track) {
+  const a = window.MF_AUDIO;
+  if (!a || typeof a.playBgm !== "function") return;
+  if (typeof state !== "undefined" && state && state.soundOn === false) return;
+  try {
+    a.playBgm(track);
+  } catch (_) {}
+}
+
+function goGetCurrentTrackSafe() {
+  const a = window.MF_AUDIO;
+  if (!a) return "home";
+  return a.currentTrack || a.currentBgm || "home";
+}
+
+function goPauseBgmForEnhancement() {
+  if (goIsPulling || goPausedByCutin) return;
+  const cur = goGetCurrentTrackSafe();
+  goSavedTrackBeforeCutin = cur || (document.getElementById("view-gacha")?.classList.contains("active") ? "gacha" : "home");
+  goPausedByCutin = true;
+  goStopBgmNow();
+}
+
+function goResumeBgmAfterEnhancement() {
+  if (!goPausedByCutin) return;
+  goPausedByCutin = false;
+  if (goIsPulling) return;
+  const target = document.getElementById("view-gacha")?.classList.contains("active")
+    ? "gacha"
+    : (goSavedTrackBeforeCutin || "home");
+  goPlayBgmSafe(target);
+}
+
+(function installGachaAndCutinBgmHooks() {
+  // 1. スカウト画面表示時は専用BGM（gacha）を流す（引く演出中は流さない）
+  if (typeof window.renderGachaView === "function" && !window.renderGachaView._bgmV2Hooked) {
+    const origRender = window.renderGachaView;
+    window.renderGachaView = function() {
+      const r = origRender.apply(this, arguments);
+      if (!goIsPulling && !goPausedByCutin && document.getElementById("view-gacha")?.classList.contains("active")) {
+        if (goGetCurrentTrackSafe() !== "gacha") goPlayBgmSafe("gacha");
+      }
+      return r;
+    };
+    window.renderGachaView._bgmV2Hooked = true;
+  }
+
+  // 2. ガチャを引く演出開始時にBGMを完全停止
+  if (typeof goPlayOrbitalDropSequence === "function" && !goPlayOrbitalDropSequence._bgmV2Hooked) {
+    const origDrop = goPlayOrbitalDropSequence;
+    goPlayOrbitalDropSequence = function() {
+      goStopBgmNow();
+      return origDrop.apply(this, arguments);
+    };
+    goPlayOrbitalDropSequence._bgmV2Hooked = true;
+  }
+
+  // 3. ガチャ結果画面を閉じてスカウト画面へ戻ったらスカウトBGMを再開
+  if (typeof window.goCloseDropOverlay === "function" && !window.goCloseDropOverlay._bgmV2Hooked) {
+    const origClose = window.goCloseDropOverlay;
+    window.goCloseDropOverlay = function() {
+      const r = origClose.apply(this, arguments);
+      if (document.getElementById("view-gacha")?.classList.contains("active")) {
+        goPlayBgmSafe("gacha");
+      }
+      return r;
+    };
+    window.goCloseDropOverlay._bgmV2Hooked = true;
+  }
+
+  // 4. 画面切替時：スカウトへ入ったら gacha、スカウトから出たら home へ戻す
+  if (typeof window.switchView === "function" && !window.switchView._goBgmV2Hooked) {
+    const origSwitch = window.switchView;
+    window.switchView = function(viewId) {
+      const wasGacha = document.getElementById("view-gacha")?.classList.contains("active");
+      const r = origSwitch.apply(this, arguments);
+      if (viewId === "gacha") {
+        if (!goIsPulling) goPlayBgmSafe("gacha");
+      } else if (wasGacha && goGetCurrentTrackSafe() === "gacha") {
+        goPlayBgmSafe("home");
+      }
+      return r;
+    };
+    window.switchView._goBgmV2Hooked = true;
+  }
+
+  // 5. レベルアップ・昇格・限界突破カットイン（cinematics.js）中はBGM停止 → 終了で復帰
+  if (typeof window.triggerEnhancementCinematic === "function" && !window.triggerEnhancementCinematic._bgmV2Hooked) {
+    const origTrig = window.triggerEnhancementCinematic;
+    window.triggerEnhancementCinematic = function() {
+      goPauseBgmForEnhancement();
+      return origTrig.apply(this, arguments);
+    };
+    window.triggerEnhancementCinematic._bgmV2Hooked = true;
+  }
+
+  if (typeof window.closeEnhancementCinematic === "function" && !window.closeEnhancementCinematic._bgmV2Hooked) {
+    const origCloseCin = window.closeEnhancementCinematic;
+    window.closeEnhancementCinematic = function() {
+      const r = origCloseCin.apply(this, arguments);
+      goResumeBgmAfterEnhancement();
+      return r;
+    };
+    window.closeEnhancementCinematic._bgmV2Hooked = true;
+  }
+
+  // オーバーレイ要素（#ef-cine-overlay）の開閉も念のため監視して漏れを防止
+  const watchCineOverlay = () => {
+    const obs = new MutationObserver(() => {
+      const ov = document.getElementById("ef-cine-overlay");
+      if (!ov) return;
+      if (ov.classList.contains("active")) goPauseBgmForEnhancement();
+      else if (goPausedByCutin) goResumeBgmAfterEnhancement();
+    });
+    if (document.body) obs.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", watchCineOverlay);
+  else watchCineOverlay();
+})();
