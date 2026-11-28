@@ -1049,9 +1049,6 @@ function goShowResultBoard() {
           const el = window.MF_DATA?.ELEMENTS?.[it.element] || { icon: "✨" };
           const media = r.kind === "char"
             ? (window.MF_SPRITES?.portraitHTML ? window.MF_SPRITES.portraitHTML(it, "icon-lg") : `<div style="font-size:32px;">${it.emoji || "👤"}</div>`)
-            : `<div class="go-res-card-ico el-pat-${it.element}">${it.icon || { icon: "✨" };
-          const media = r.kind === "char"
-            ? (window.MF_SPRITES?.portraitHTML ? window.MF_SPRITES.portraitHTML(it, "icon-lg") : `<div style="font-size:32px;">${it.emoji || "👤"}</div>`)
             : `<div class="go-res-card-ico el-pat-${it.element}">${it.icon || "🃏"}</div>`;
           return `
             <div class="go-res-tile rar-${r.rarity}" style="animation-delay:${i * 45}ms; cursor:pointer;" onclick="goOpenResultDetail(${i})">
