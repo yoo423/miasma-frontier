@@ -1054,3 +1054,147 @@ window.claimAllEventRewards = claimAllEventRewards;
 window.startEventExBattle = startEventExBattle;
 
 syncEventUnlockedCards();
+
+// =========================================================
+// 🎪 特別作戦（イベント）討伐＆高難度EX：新ステータス基準同期
+// =========================================================
+(function syncEventsToNewBenchmark() {
+  function rescaleAllEventQuests() {
+    const events = window.MF_EVENTS_DATA?.EVENTS;
+    if (!Array.isArray(events)) return;
+    events.forEach(ev => {
+      if (!Array.isArray(ev.quests)) return;
+      ev.quests.forEach((q, idx) => {
+        if (q._v2Synced) return;
+        const p = q.phase || (idx + 1);
+        if (p === 1) {
+          q.overrideLv = 12;
+          q.recPower = 2200;
+          q.hpMult = 0.90;
+          q.atkMult = 0.85;
+          q.huntTier = 0;
+        } else if (p === 2) {
+          q.overrideLv = 48;
+          q.recPower = 12000;
+          q.hpMult = 1.15;
+          q.atkMult = 1.05;
+          q.huntTier = 1;
+        } else {
+          q.overrideLv = 78;
+          q.recPower = 28000;
+          q.hpMult = 1.45;
+          q.atkMult = 1.18;
+          q.huntTier = 2;
+        }
+        q._v2Synced = true;
+      });
+    });
+  }
+
+  // applyEventRewardGrant にクレスト付与も対応
+  if (typeof window.applyEventRewardGrant === "function" && !window.applyEventRewardGrant._crestAdded) {
+    const origGrant = window.applyEventRewardGrant;
+    window.applyEventRewardGrant = function(obj) {
+      origGrant.apply(this, arguments);
+      if (obj && obj.crests) state.arcCrests = (state.arcCrests || 0) + obj.crests;
+    };
+    window.applyEventRewardGrant._crestAdded = true;
+    try { applyEventRewardGrant = window.applyEventRewardGrant; } catch (_) {}
+  }
+
+  // 高難度EX討伐3段階を新ステータス基準へ更新（各イベント固有の exBosses も維持）
+  window.getEventExChallenges = function(ev) {
+    const defaultBosses = {
+      ev_2026_11_pre: ["radiant_behemoth", "radiant_mammoth", "spire_seraph"],
+      ev_2026_12:     ["radiant_behemoth", "radiant_mammoth", "spire_seraph"],
+      ev_2027_01:     ["radiant_wyvern",   "radiant_salamander", "radiant_zero"],
+      ev_2027_02:     ["radiant_salamander", "radiant_kraken", "radiant_zero"]
+    }[ev.id] || ["radiant_behemoth", "radiant_mammoth", "spire_seraph"];
+    const bosses = (Array.isArray(ev.exBosses) && ev.exBosses.length >= 3) ? ev.exBosses : defaultBosses;
+
+    return [
+      {
+        id: `${ev.id}_ex1`, phase: 1, rank: "EX-I", title: "【EX-I】精鋭融光・強襲戦",
+        enemyId: bosses[0], overrideLv: 84, hpMult: 1.65, atkMult: 1.22, huntTier: 2, recPower: 32000,
+        note: "強固な体勢を誇る融光種。元素の連携を重ねて一気に崩せ。",
+        reward: { gems: 320, medals: 240, pts: 400, cores: 8 }
+      },
+      {
+        id: `${ev.id}_ex2`, phase: 2, rank: "EX-II", title: "【EX-II】極限災厄・猛攻戦",
+        enemyId: bosses[1], overrideLv: 93, hpMult: 2.15, atkMult: 1.32, huntTier: 3, recPower: 43000,
+        note: "苛烈な大技を繰り出す強敵。的確な防御と部位破壊が勝利の鍵。",
+        reward: { gems: 520, medals: 380, pts: 650, tickets: 5, crests: 15 }
+      },
+      {
+        id: `${ev.id}_ex3`, phase: 3, rank: "EX-FINAL", title: "【EX-FINAL】終焉級・超決戦",
+        enemyId: bosses[2], overrideLv: 100, hpMult: 2.60, atkMult: 1.40, huntTier: 4, recPower: 52000,
+        note: "極限の脅威が待ち受ける最終試練。鍛え抜いた主力小隊の総力で挑め。",
+        reward: { gems: 1000, medals: 600, pts: 1100, cores: 20, crests: 30, titleName: `💀${String(ev.title).slice(0, 6)}・極限突破` }
+      }
+    ];
+  };
+  try { getEventExChallenges = window.getEventExChallenges; } catch (_) {}
+
+  // startEventQuest / startEventExBattle から overrideLv・huntTier を確実に startBattle へ渡す
+  let pendingEvOpt = null;
+  function installEventBattleHooks() {
+    rescaleAllEventQuests();
+
+    if (typeof window.renderEventView === "function" && !window.renderEventView._v2EvSynced) {
+      const origRender = window.renderEventView;
+      window.renderEventView = function() {
+        rescaleAllEventQuests();
+        return origRender.apply(this, arguments);
+      };
+      window.renderEventView._v2EvSynced = true;
+      try { renderEventView = window.renderEventView; } catch (_) {}
+    }
+
+    if (typeof window.startEventQuest === "function" && !window.startEventQuest._v2EvHooked) {
+      const origSq = window.startEventQuest;
+      window.startEventQuest = function(questId) {
+        rescaleAllEventQuests();
+        const ev = typeof getCurrentActiveEvent === "function" ? getCurrentActiveEvent() : null;
+        const q = ev?.quests?.find(x => x.id === questId);
+        pendingEvOpt = q ? { overrideLv: q.overrideLv, hpMult: q.hpMult, atkMult: q.atkMult, huntTier: q.huntTier } : null;
+        try { return origSq.apply(this, arguments); }
+        finally { setTimeout(() => { pendingEvOpt = null; }, 2500); }
+      };
+      window.startEventQuest._v2EvHooked = true;
+      try { startEventQuest = window.startEventQuest; } catch (_) {}
+    }
+
+    if (typeof window.startEventExBattle === "function" && !window.startEventExBattle._v2EvHooked) {
+      const origEx = window.startEventExBattle;
+      window.startEventExBattle = function(exId) {
+        const ev = typeof getCurrentActiveEvent === "function" ? getCurrentActiveEvent() : null;
+        const ex = ev ? window.getEventExChallenges(ev).find(x => x.id === exId) : null;
+        pendingEvOpt = ex ? { overrideLv: ex.overrideLv, hpMult: ex.hpMult, atkMult: ex.atkMult, huntTier: ex.huntTier } : null;
+        try { return origEx.apply(this, arguments); }
+        finally { setTimeout(() => { pendingEvOpt = null; }, 2500); }
+      };
+      window.startEventExBattle._v2EvHooked = true;
+      try { startEventExBattle = window.startEventExBattle; } catch (_) {}
+    }
+
+    if (typeof window.startBattle === "function" && !window.startBattle._v2EvBtlHooked) {
+      const origBtl = window.startBattle;
+      window.startBattle = function(enemyId, opts) {
+        if (pendingEvOpt && opts?.returnView === "event") {
+          const add = pendingEvOpt;
+          pendingEvOpt = null;
+          return origBtl.call(this, enemyId, { ...opts, ...add });
+        }
+        return origBtl.apply(this, arguments);
+      };
+      window.startBattle._v2EvBtlHooked = true;
+      try { startBattle = window.startBattle; } catch (_) {}
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => setTimeout(installEventBattleHooks, 120));
+  } else {
+    setTimeout(installEventBattleHooks, 120);
+  }
+})();
