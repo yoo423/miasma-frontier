@@ -616,3 +616,103 @@ function finishExpeditionRun() {
   showToast(`👑 開拓マップ完全踏破！💎+160 / 🎟️券+3 / 『${rare}』×3！`);
 }
 function abandonExpedition() { if (confirm("現在の開拓探索を中断しますか？")) { expRun = null; renderExpeditionPanel(); } }
+
+// =========================================================
+// 🗼 第6章『天蓋の塔・アーク・スパイア編』統合＆完結特典フック
+// =========================================================
+(function installChapter6Story() {
+  const ch6Meta = {
+    num: 6,
+    chapterNum: 6,
+    id: 6,
+    icon: "🗼",
+    badge: "最終章",
+    title: "第六章：天蓋の塔『アーク・スパイア』",
+    subtitle: "ドクター・ノクスの野望と原初の災厄『ゼロ』——星と人を結ぶ最終決戦",
+    desc: "起動キーを手に天蓋の塔へ突入！歴代の融光種、守護天使セラフ、そして原初の災厄『ゼロ』を越え、百年ぶりの青空を取り戻せ。（全44話）",
+    reqClear: "ch5_ep44",
+    endId: "ch6_ep44",
+    lastEpId: "ch6_ep44",
+    open: true,
+    unlocked: true,
+    comingSoon: false
+  };
+
+  function getCh6Combined() {
+    const a = Array.isArray(window.MF_STORY_CH6_A) ? window.MF_STORY_CH6_A : [];
+    const b = Array.isArray(window.MF_STORY_CH6_B) ? window.MF_STORY_CH6_B : [];
+    return [...a, ...b];
+  }
+
+  // STORY_CHAPTER_META へ第6章を登録または上書き解放
+  try {
+    if (typeof STORY_CHAPTER_META !== "undefined" && Array.isArray(STORY_CHAPTER_META)) {
+      const idx = STORY_CHAPTER_META.findIndex(m => Number(m.num || m.chapterNum || m.id) === 6);
+      if (idx >= 0) {
+        Object.assign(STORY_CHAPTER_META[idx], ch6Meta);
+      } else {
+        STORY_CHAPTER_META.push(ch6Meta);
+      }
+    }
+  } catch (_) {}
+
+  // getChapterEpisodes の第6章対応
+  if (typeof window.getChapterEpisodes === "function" && !window.getChapterEpisodes._ch6Hooked) {
+    const origGetCh = window.getChapterEpisodes;
+    window.getChapterEpisodes = function(chNum) {
+      if (Number(chNum) === 6) return getCh6Combined();
+      return origGetCh.apply(this, arguments);
+    };
+    window.getChapterEpisodes._ch6Hooked = true;
+    try { getChapterEpisodes = window.getChapterEpisodes; } catch (_) {}
+  }
+
+  // getAllStoryEpisodes の第6章対応
+  if (typeof window.getAllStoryEpisodes === "function" && !window.getAllStoryEpisodes._ch6Hooked) {
+    const origGetAll = window.getAllStoryEpisodes;
+    window.getAllStoryEpisodes = function() {
+      const base = origGetAll.apply(this, arguments) || [];
+      const hasCh6 = base.some(ep => ep && String(ep.id || "").startsWith("ch6_"));
+      return hasCh6 ? base : [...base, ...getCh6Combined()];
+    };
+    window.getAllStoryEpisodes._ch6Hooked = true;
+    try { getAllStoryEpisodes = window.getAllStoryEpisodes; } catch (_) {}
+  }
+
+  // 第6章完結（ch6_ep44）読了時の特別称号＆ボーナス付与
+  function grantCh6GrandClearBonus() {
+    if (typeof state === "undefined" || !state) return;
+    const cleared = state.clearedStory || state.storyCleared || [];
+    const hasCleared44 = Array.isArray(cleared)
+      ? cleared.includes("ch6_ep44")
+      : !!(cleared && cleared["ch6_ep44"]);
+    if (!hasCleared44 || state._ch6GrandBonusClaimed) return;
+
+    state._ch6GrandBonusClaimed = true;
+    state.rainbowCores = Number(state.rainbowCores || 0) + 2;
+    state.cardTickets = Number(state.cardTickets || 0) + 10;
+
+    const titleStr = "蒼穹を拓きし開拓英雄";
+    const tKey = Array.isArray(state.unlockedTitles) ? "unlockedTitles" : (Array.isArray(state.titles) ? "titles" : "unlockedTitles");
+    if (!Array.isArray(state[tKey])) state[tKey] = ["第7小隊・新任隊長"];
+    if (!state[tKey].includes(titleStr)) state[tKey].push(titleStr);
+
+    if (typeof saveGame === "function") saveGame();
+    if (typeof renderTopBar === "function") renderTopBar();
+    setTimeout(() => {
+      if (typeof showToast === "function") {
+        showToast("🎉 第六章完結おめでとうございます！称号『👑蒼穹を拓きし開拓英雄』＆ 🌈虹コア+2 / 🎟️パック券+10 獲得！");
+      }
+    }, 500);
+  }
+
+  // ストーリー画面の再描画タイミングに合わせて完結ボーナスを安全チェック
+  if (typeof window.renderStoryView === "function" && !window.renderStoryView._ch6Hooked) {
+    const origRenderStory = window.renderStoryView;
+    window.renderStoryView = function() {
+      grantCh6GrandClearBonus();
+      return origRenderStory.apply(this, arguments);
+    };
+    window.renderStoryView._ch6Hooked = true;
+  }
+})();
