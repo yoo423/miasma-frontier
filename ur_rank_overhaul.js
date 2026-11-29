@@ -1580,3 +1580,25 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => setTimeout(boot, 80));
   else setTimeout(boot, 80);
 })();
+
+// 🔧 バトル手札URバッジ適用関数（欠損修復＆エラー保護）
+window.patchBattleHandUrCards = function() {
+  try {
+    if (typeof btl === "undefined" || !btl || !Array.isArray(btl.hand)) return;
+    const tray = document.getElementById("btl-hand-tray");
+    if (!tray) return;
+    btl.hand.forEach(c => {
+      if (typeof window.isUrCard !== "function" || !window.isUrCard(c)) return;
+      const el = tray.querySelector(`.tcg-card[data-uid="${c.uid}"]`);
+      if (!el) return;
+      el.classList.add("ur-tactic-card");
+      const badge = el.querySelector(".tcg-rar-badge");
+      if (badge) {
+        badge.textContent = "UR";
+        badge.classList.add("ur-badge");
+      }
+    });
+  } catch (err) {
+    console.error("[patchBattleHandUrCards]", err);
+  }
+};
