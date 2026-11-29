@@ -1,9 +1,11 @@
 // =========================================================
-// 👥 小隊プリセット完全システム（renderPartyEditor / cfOpenPresetModal 完全連動版）
+// 👥 小隊プリセット完全システム（隊員編成画面・即時再描画＆完全連動版）
 // =========================================================
 (function installPartyPresetSystem() {
   const MAX_PARTY_PRESETS = 5;
   const DEFAULT_NAMES = ["第1小隊・主力", "第2小隊・ボス用", "第3小隊・レイド", "第4小隊・属性", "第5小隊・自由"];
+  const PARTY_VIEW_NAMES = ["squad", "party", "growth", "chars", "team", "roster"];
+  let _ppRefreshing = false;
 
   function ppEsc(s) {
     if (typeof escapeHtml === "function") return escapeHtml(s);
@@ -12,10 +14,15 @@
     }[c]));
   }
 
+  function ppGetActiveViewName() {
+    const el = document.querySelector(".view.active, section.active[id^='view-'], div.active[id^='view-']");
+    if (!el || !el.id) return "";
+    return el.id.replace(/^view-/, "");
+  }
+
   function ppEnsurePresets() {
     if (typeof state === "undefined" || !state) return [];
 
-    // 既存のプリセット保存先（cfPresets / squadPresets / presets）があれば引き継ぐ
     if (!Array.isArray(state.partyPresets) || state.partyPresets.length === 0) {
       const legacy = state.cfPresets || state.squadPresets || state.presets;
       if (Array.isArray(legacy) && legacy.length > 0) {
@@ -57,13 +64,17 @@
     }
     state.partyPresets.length = MAX_PARTY_PRESETS;
     if (typeof state.activePartyPresetIdx !== "number") state.activePartyPresetIdx = 0;
+
+    // 既存プリセット領域がある場合は同期しておく
+    if (Array.isArray(state.cfPresets)) {
+      state.cfPresets = state.partyPresets.map(p => ({ name: p.name, party: [...p.party], deckIdx: p.deckIdx }));
+    }
     return state.partyPresets;
   }
 
   function ppApplyPartyIds(nextIds) {
     if (!state) return;
     if (Array.isArray(state.party)) {
-      // 他のスクリプトが state.party の参照を保持していても確実に反映されるようインプレース更新
       state.party.splice(0, state.party.length, ...nextIds);
     } else {
       state.party = [...nextIds];
@@ -71,28 +82,49 @@
   }
 
   function ppRefreshPartyUI() {
-    if (typeof saveGame === "function") saveGame();
-    if (typeof renderTopBar === "function") renderTopBar();
+    if (_ppRefreshing) return;
+    _ppRefreshing = true;
+    try {
+      if (typeof saveGame === "function") saveGame();
+      if (typeof renderTopBar === "function") renderTopBar();
 
-    // 実際の編成画面描画関数（renderPartyEditor / enhanceSquadRosterList ほか）を確実に再実行
-    [
-      "renderPartyEditor",
-      "enhanceSquadRosterList",
-      "renderPartyView",
-      "renderSquadView",
-      "renderCharsView",
-      "renderChars",
-      "renderTeamView",
-      "renderBattlePrep",
-      "cfRenderHomeWidgets"
-    ].forEach(fn => {
-      if (typeof window[fn] === "function") {
-        try { window[fn](); } catch (_) {}
+      const curView = ppGetActiveViewName();
+
+      // 1. 現在開いている画面の公式切替関数（switchView）で画面全体を再描画
+      if (curView && PARTY_VIEW_NAMES.includes(curView) && typeof window.switchView === "function") {
+        try { window.switchView(curView); } catch (_) {}
       }
-    });
 
-    ppRenderQuickBar();
-    ppRenderModal();
+      // 2. 編成画面の各種描画関数を正しい順序（本体→エディタ→一覧補強）で実行
+      const baseRenderers = [
+        "renderSquadView",
+        "renderGrowthView",
+        "renderPartyView",
+        "renderRosterView",
+        "renderCharsView",
+        "renderTeamView",
+        "renderSquad",
+        "renderParty",
+        "renderRoster"
+      ];
+      baseRenderers.forEach(fn => {
+        if (typeof window[fn] === "function") {
+          try { window[fn](); } catch (_) {}
+        }
+      });
+
+      ["renderPartyEditor", "enhanceSquadRosterList", "renderBattlePrep", "cfRenderHomeWidgets"].forEach(fn => {
+        if (typeof window[fn] === "function") {
+          try { window[fn](); } catch (_) {}
+        }
+      });
+    } finally {
+      _ppRefreshing = false;
+      setTimeout(() => {
+        ppRenderQuickBar();
+        ppRenderModal();
+      }, 40);
+    }
   }
 
   function ppSaveCurrentToPreset(idx) {
@@ -130,7 +162,6 @@
     ppApplyPartyIds(valid);
     state.activePartyPresetIdx = idx;
 
-    // 紐づけデッキがあれば同時に切替
     if (withDeck && p.deckIdx >= 0 && Array.isArray(state.deckSlots) && state.deckSlots[p.deckIdx]) {
       state.activeDeckIdx = p.deckIdx;
       state.tacticDeck = state.deckSlots[p.deckIdx].cards;
@@ -169,7 +200,6 @@
 
   function ppOpenPresetModal() {
     ppEnsurePresets();
-    // 既存の古いプリセットモーダルが開いていれば閉じる
     document.getElementById("modal-cf-presets")?.classList.remove("active");
 
     let modal = document.getElementById("modal-party-presets");
@@ -240,24 +270,38 @@
     `;
   }
 
-  function ppFindPartyViewContainer() {
+  function ppFindPartyViewContainer(preferredViewName = "") {
+    if (preferredViewName && PARTY_VIEW_NAMES.includes(preferredViewName)) {
+      const el = document.getElementById(`view-${preferredViewName}`);
+      if (el) return el;
+    }
+    const cur = ppGetActiveViewName();
+    if (cur && PARTY_VIEW_NAMES.includes(cur)) {
+      const el = document.getElementById(`view-${cur}`);
+      if (el) return el;
+    }
+    for (const name of PARTY_VIEW_NAMES) {
+      const el = document.getElementById(`view-${name}`);
+      if (el) return el;
+    }
     return (
-      document.getElementById("view-party") ||
-      document.getElementById("view-squad") ||
-      document.getElementById("view-chars") ||
-      document.getElementById("view-team") ||
       document.getElementById("party-slots")?.closest(".view, section") ||
       document.getElementById("squad-party-slots")?.closest(".view, section") ||
       null
     );
   }
 
-  function ppRenderQuickBar() {
-    const view = ppFindPartyViewContainer();
-    if (!view || typeof state === "undefined" || !state) return;
+  function ppRenderQuickBar(preferredViewName = "") {
+    if (typeof state === "undefined" || !state) return;
+    const view = ppFindPartyViewContainer(preferredViewName);
+    if (!view) return;
 
     const list = ppEnsurePresets();
     let bar = document.getElementById("pp-quick-preset-bar");
+    if (bar && bar.parentNode !== view) {
+      bar.remove();
+      bar = null;
+    }
     if (!bar) {
       bar = document.createElement("div");
       bar.id = "pp-quick-preset-bar";
@@ -286,7 +330,6 @@
     `;
   }
 
-  // 既存のプリセット関連関数（community_features.js 側含む）をすべてこの実装へ統一
   function bindGlobalPresetFunctions() {
     window.openPresetModal = ppOpenPresetModal;
     window.openPartyPresetModal = ppOpenPresetModal;
@@ -294,17 +337,24 @@
     window.cfSavePreset = ppSaveCurrentToPreset;
     window.cfLoadPreset = (idx) => ppLoadPreset(idx, true, true);
 
+    try { cfOpenPresetModal = ppOpenPresetModal; } catch (_) {}
+    try { cfSavePreset = ppSaveCurrentToPreset; } catch (_) {}
+    try { cfLoadPreset = (idx) => ppLoadPreset(idx, true, true); } catch (_) {}
+
     window.ppSaveCurrentToPreset = ppSaveCurrentToPreset;
     window.ppLoadPreset = ppLoadPreset;
     window.ppRenamePreset = ppRenamePreset;
     window.ppRenderQuickBar = ppRenderQuickBar;
 
-    ["renderPartyEditor", "renderPartyView", "renderSquadView", "renderCharsView", "switchView"].forEach(fnName => {
+    ["renderSquadView", "renderGrowthView", "renderPartyView", "renderPartyEditor", "renderCharsView", "switchView"].forEach(fnName => {
       if (typeof window[fnName] === "function" && !window[fnName]._ppHooked) {
         const orig = window[fnName];
-        window[fnName] = function() {
+        window[fnName] = function(arg) {
           const r = orig.apply(this, arguments);
-          setTimeout(ppRenderQuickBar, 30);
+          if (!_ppRefreshing) {
+            const target = fnName === "switchView" ? String(arg || "") : "";
+            setTimeout(() => ppRenderQuickBar(target), 30);
+          }
           return r;
         };
         window[fnName]._ppHooked = true;
