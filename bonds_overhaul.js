@@ -1455,17 +1455,27 @@ window.renderAffinityView = renderBondsViewOverhaul;
     ]
   };
 
-  let lastPickedLine = "";
+    let lastPickedLine = "";
   function pickHighBondComment(charId, lv) {
     if (lv <= 5) return "";
-    const tier = lv >= 20 ? "t4" : (lv >= 15 ? "t3" : (lv >= 10 ? "t2" : "t1"));
-    const pool = (HIGH_BOND_LINES[charId]?.[tier]?.length ? HIGH_BOND_LINES[charId][tier] : GENERIC_HIGH_BOND[tier]) || [];
+    const charSet = HIGH_BOND_LINES[charId] || GENERIC_HIGH_BOND;
+    // 到達済みの絆段階のセリフをすべてプールに含める（Lv.20でも複数セリフが切り替わる）
+    const pool = [];
+    if (lv >= 6 && charSet.t1) pool.push(...charSet.t1);
+    if (lv >= 10 && charSet.t2) pool.push(...charSet.t2);
+    if (lv >= 15 && charSet.t3) pool.push(...charSet.t3);
+    if (lv >= 20 && charSet.t4) {
+      pool.push(...charSet.t4);
+      pool.push("貴方と紡いできたこの絆は、百年の霧よりも深く、永遠に色褪せません。");
+      pool.push("今日も出撃ですね。……帰ってきたら、また二人きりでゆっくり話しましょう。");
+    }
     if (!pool.length) return "";
     const candidates = pool.length > 1 ? pool.filter(s => s !== lastPickedLine) : pool;
     const chosen = candidates[Math.floor(Math.random() * candidates.length)] || pool[0];
     lastPickedLine = chosen;
     return chosen;
   }
+
 
   function syncHomeSecretaryBondUI(forceNewComment = false) {
     const stage = document.getElementById("cf-home-main-stage") || document.getElementById("view-home");
