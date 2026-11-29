@@ -86,6 +86,7 @@
   }
 
   // カードが「限定SSR」または「究極鍛造【極】SSR」か判定してUR化
+    // カードが「限定SSR」または「究極鍛造【極】SSR」か厳密判定（通常SSRは絶対に除外）
   window.isUrCard = function(cardOrId) {
     const card = resolveCardObj(cardOrId);
     if (!card) return false;
@@ -95,7 +96,7 @@
     const name = String(card.name || "");
     const desc = String(card.desc || "") + " " + String(card.summary || "");
 
-    // 究極鍛造【極】カードはすべてUR
+    // 1. 究極鍛造【極】カードはすべてUR
     if (
       /【極】/.test(name) ||
       /^(gaf_|leg_|legend_|forge_)/i.test(id) ||
@@ -104,20 +105,17 @@
       return true;
     }
 
-    // 限定URキャラの固有カード・超必殺
+    // 2. 限定UR隊員の固有カード・超必殺
     if (card.isLimitedCard || (card.charId && window.isUrCharacter(card.charId) && (card.rarity === "SSR" || card.isUlt))) {
       return true;
     }
 
-    // SSRのうち、イベント限定・月次パス限定・その他限定フラグ付きはすべてUR
-    const isSsr = card.rarity === "SSR";
-    const urSet = collectUrCardIdSet();
-    if (urSet.has(id) && (isSsr || /【極】/.test(name) || /^(sp_card_|sp_|pass_|gaf_|leg_|forge_)/i.test(id))) {
-      return true;
-    }
-    if (isSsr) {
+    // 3. SSRのうち、月次開拓パス限定・季節イベント限定・明示的限定のみUR（通常SSRはSSRのまま維持）
+    if (card.rarity === "SSR") {
+      const urSet = collectUrCardIdSet();
+      if (urSet.has(id)) return true;
       if (
-        /^(sp_card_|sp_|pass_|ev_|event_|season_|limited_)/i.test(id) ||
+        /^(sp_card_|pass_|ev_|event_|season_|limited_)/i.test(id) ||
         card.limited || card.exclusive || card.isPass || card.isPassCard || card.isSeasonPass ||
         card.isEvent || card.isEventCard || card.eventOnly || card.passOnly ||
         card.source === "pass" || card.source === "event" ||
