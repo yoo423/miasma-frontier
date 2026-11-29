@@ -1246,16 +1246,16 @@ function goOpenRatesModal() {
       </div>
       <div class="wk-step">
         <strong>🛰️ 隊員スカウト（限定PU／復刻／恒常）</strong><br>
-        ・SSR：<strong>1.6%</strong>（60連目から確率上昇・80連でSSR確定）<br>
-        ・SR：<strong>8.4%</strong>（10連ごとにSR以上1枠確定）<br>
-        ・R：50.0% ／ N：40.0%<br>
+        ・SSR：<strong>0.80%</strong>（120連目から確率上昇・160連でSSR確定）<br>
+        ・SR：<strong>6.20%</strong>（10連ごとにSR以上1枠確定）<br>
+        ・R：48.0% ／ N：48.0%<br>
         ・限定PUでSSR当選時50%でピックアップ対象（すり抜け時は次回SSR100%PU確定）
       </div>
       <div class="wk-step">
         <strong>🃏 戦術カードパック</strong><br>
-        ・SSR：<strong>1.2%</strong>（38パックから確率上昇・50パックでSSR確定）<br>
-        ・SR：<strong>7.8%</strong>（10連ごとにSR以上1枠確定）<br>
-        ・R：46.0% ／ N：45.0%
+        ・SSR：<strong>0.70%</strong>（65パックから確率上昇・80パックでSSR確定）<br>
+        ・SR：<strong>5.80%</strong>（10連ごとにSR以上1枠確定）<br>
+        ・R：46.5% ／ N：47.0%
       </div>
       <div class="wk-step">
         <strong>✨ 重複・完凸変換ルール</strong><br>
