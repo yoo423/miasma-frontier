@@ -2355,3 +2355,131 @@ body.theme-tactical .cf-extra-btn {
   0% { opacity: 0; transform: scale(0.95); }
   100% { opacity: 1; transform: scale(1); }
 }
+
+/* =========================================================
+   🖥️ パソコン用大画面レイアウト（幅960px以上・スマホ表示に影響なし）
+   ========================================================= */
+.mf-pc-wide-toggle {
+  display: none;
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 1200;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 13px;
+  border-radius: 999px;
+  border: 2px solid #f3cf00;
+  background: rgba(16, 22, 36, 0.92);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 900;
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+.mf-pc-wide-toggle:hover {
+  transform: translateY(-2px);
+  background: #202c46;
+}
+
+.mf-wiki-kb-hint {
+  display: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  font-size: 11px;
+  color: var(--muted);
+  background: var(--surface-sub);
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  padding: 6px 10px;
+  margin-bottom: 10px;
+}
+.mf-wiki-kb-hint kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 10.5px;
+  font-weight: 900;
+  font-family: monospace;
+}
+
+@media (min-width: 960px) {
+  .mf-wiki-kb-hint {
+    display: flex;
+  }
+
+  /* 全体コンテナをPC大画面幅（最大1180px）へ拡張 */
+  body.pc-wide-mode #app,
+  body.pc-wide-mode .app,
+  body.pc-wide-mode .app-shell,
+  body.pc-wide-mode .app-container,
+  body.pc-wide-mode .container,
+  body.pc-wide-mode main,
+  body.pc-wide-mode header,
+  body.pc-wide-mode .top-bar,
+  body.pc-wide-mode .bottom-nav,
+  body.pc-wide-mode nav {
+    max-width: 1180px !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+  }
+
+  body.pc-wide-mode .view,
+  body.pc-wide-mode section.view {
+    max-width: 1180px !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+  }
+
+  /* カード・モーダルをPC向けに見やすく拡大 */
+  body.pc-wide-mode .card {
+    padding: 16px 20px;
+  }
+  body.pc-wide-mode .modal-box {
+    max-width: 740px !important;
+    width: min(92vw, 740px) !important;
+  }
+
+  /* デッキ編成カード一覧：PCでは4〜5列表示 */
+  body.pc-wide-mode .deck-card-grid {
+    grid-template-columns: repeat(auto-fill, minmax(185px, 1fr)) !important;
+    gap: 10px !important;
+  }
+
+  /* カード図鑑：PCでは5〜6列表示 */
+  body.pc-wide-mode #dex-card-grid {
+    grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)) !important;
+    gap: 10px !important;
+  }
+
+  /* ガチャ10連結果：PCでは5列×2段で見やすく */
+  body.pc-wide-mode .go-result-shell {
+    max-width: 940px !important;
+  }
+  body.pc-wide-mode .go-result-grid:not(.single) {
+    grid-template-columns: repeat(5, 1fr) !important;
+    gap: 10px !important;
+  }
+
+  /* 絆・隊員一覧・Wiki記事を読みやすいワイド幅へ */
+  body.pc-wide-mode #view-wiki .card {
+    font-size: 13.5px;
+    line-height: 1.7;
+  }
+  body.pc-wide-mode #wiki-search-input {
+    font-size: 14px !important;
+    padding: 10px 14px !important;
+  }
+
+  /* 戦術報酬ハブのスクロール枠もPCでは縦に広く表示 */
+  body.pc-wide-mode #modal-reward-hub .rh-scroll-list {
+    max-height: 46vh !important;
+  }
+  body.pc-wide-mode #modal-reward-hub .rh-bench-grid {
+    grid-template-columns: repeat(4, 1fr) !important;
+  }
+}
