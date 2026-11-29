@@ -1,19 +1,23 @@
 // =========================================================
-// 🧭 長期目標システム（第1弾）
-//   1. 開拓ロードマップ（Step 1〜6：新バランス＆UR時代基準・IDカードフレーム報酬）
+// 🧭 長期目標システム（STEP 1〜10 完全版 ＋ 飛び級防止）
+//   1. 開拓ロードマップ（Step 1〜10：順番通り解放・IDカードフレーム報酬）
 //   2. 地上奪還率（0.0%〜100.0%：節目報酬・方舟メッセージ・ホーム空変化）
 //   3. 指揮官IDカード フレーム着せ替え連動
 // =========================================================
 let gsActiveHubTab = "roadmap";
 
 const GS_CARD_FRAMES = [
-  { id: "default", name: "標準フレーム",   icon: "🪪", border: "#3d4659" },
-  { id: "bronze",  name: "ブロンズ枠",     icon: "🥉", border: "#cd7f32" },
-  { id: "silver",  name: "シルバー枠",     icon: "🥈", border: "#cbd5e1" },
-  { id: "gold",    name: "ゴールド枠",     icon: "🥇", border: "#f3cf00" },
-  { id: "obsidian",name: "黒金フレーム",   icon: "🖤", border: "#ffd000" },
-  { id: "azure",   name: "蒼炎フレーム",   icon: "🔷", border: "#38a3ff" },
-  { id: "rainbow", name: "虹煌フレーム",   icon: "🌈", border: "#ff66cc" }
+  { id: "default",  name: "標準フレーム",   icon: "🪪", border: "#3d4659" },
+  { id: "bronze",   name: "ブロンズ枠",     icon: "🥉", border: "#cd7f32" },
+  { id: "silver",   name: "シルバー枠",     icon: "🥈", border: "#cbd5e1" },
+  { id: "gold",     name: "ゴールド枠",     icon: "🥇", border: "#f3cf00" },
+  { id: "obsidian", name: "黒金フレーム",   icon: "🖤", border: "#ffd000" },
+  { id: "azure",    name: "蒼炎フレーム",   icon: "🔷", border: "#38a3ff" },
+  { id: "rainbow",  name: "虹煌フレーム",   icon: "🌈", border: "#ff66cc" },
+  { id: "abyss",    name: "深淵フレーム",   icon: "🌌", border: "#9d4edd" },
+  { id: "astral",   name: "星晶フレーム",   icon: "✨", border: "#00f5ff" },
+  { id: "divine",   name: "神域フレーム",   icon: "⚜️", border: "#ff9f1c" },
+  { id: "genesis",  name: "創世フレーム",   icon: "👑", border: "#ff4dff" }
 ];
 
 const GS_RECLAIM_MILESTONES = [
@@ -94,7 +98,6 @@ function gsGetBossStats() {
     }
   });
 
-  // 現在公開中のボス数基準で分母を調整（最低4体＝第1・2章の主霧獣＆融光種）
   const pubMaxCh = typeof PUBLISHED_MAX_CHAPTER !== "undefined" ? PUBLISHED_MAX_CHAPTER : 2;
   const activeBossPool = Math.max(4, Math.min(bosses.length, pubMaxCh * 2));
   const totalTierClears = tierCounts.reduce((a, b) => a + b, 0);
@@ -128,7 +131,6 @@ function gsGetMiscStats() {
   const bondMap = state?.bonds || state?.bondPoints || state?.charBonds || {};
   const bondMaxCount = Object.values(bondMap).filter(v => Number(v || 0) >= 100).length;
 
-  // endgame.js の保存キー（towerClearedFloor / raidBestScore）を確実に参照
   const towerBest = Math.max(
     0,
     Number(state?.endgame?.towerClearedFloor ?? 0),
@@ -143,7 +145,6 @@ function gsGetMiscStats() {
     ? state.endgame.discoveredRaidRanks.length
     : 0;
 
-  // 開拓度（存在する場合に安全取得）
   let pioneerRatio = 0;
   try {
     const pAreas = state?.pioneer?.areas || state?.pioneerProgress || {};
@@ -164,17 +165,12 @@ function gsGetMiscStats() {
 }
 
 // ---------- 🌍 地上奪還率（0.0% 〜 100.0%） ----------
-// ・物語踏破：最大 25%
-// ・ボス5段階制覇（通常〜終焉）：最大 45%
-// ・開拓＆育成＆エンドコンテンツ：最大 30%
 function gsCalcReclaimRate() {
   const st = gsGetStoryStats();
   const bs = gsGetBossStats();
   const ms = gsGetMiscStats();
 
   const storyPart = st.ratio * 25;
-
-  // 難易度ごとに重み付け（通常4% / 強敵6% / 極限9% / 災厄12% / 終焉14% ＝ 計45%）
   const weights = [4, 6, 9, 12, 14];
   let bossPart = 0;
   weights.forEach((w, idx) => {
@@ -197,7 +193,7 @@ function gsCalcReclaimRate() {
   else if (pct >= 40) { skyTier = 2; skyName = "蒼空の兆し"; }
   else if (pct >= 20) { skyTier = 1; skyName = "薄霧の晴れ間"; }
 
-  const statBonusPct = Math.floor(pct / 10); // 10%ごとに全ステ+1%（最大+10%）
+  const statBonusPct = Math.floor(pct / 10);
   return {
     pct,
     skyTier,
@@ -211,11 +207,12 @@ function gsCalcReclaimRate() {
   };
 }
 
-// ---------- 🧭 開拓ロードマップ（Step 1 〜 Step 6：新バランス＆UR時代基準） ----------
+// ---------- 🧭 開拓ロードマップ（Step 1 〜 Step 10：新バランス＆UR時代基準） ----------
 function gsBuildRoadmapSteps() {
   const st = gsGetStoryStats();
   const bs = gsGetBossStats();
   const ms = gsGetMiscStats();
+  const rec = gsCalcReclaimRate();
 
   return [
     {
@@ -283,6 +280,50 @@ function gsBuildRoadmapSteps() {
         { label: "極限レイドで 1,000,000 DMG（隠しRank EX+）以上を記録", cur: ms.raidBest, max: 1000000 }
       ],
       reward: { gems: 3000, tickets: 15, crests: 100, title: "👑 ミアズマを統べし者", frameId: "rainbow", frameName: "🌈虹煌フレーム" }
+    },
+    {
+      step: 7,
+      title: "STEP 7：深淵の開拓者",
+      badge: "神域",
+      tasks: [
+        { label: "無限の瘴霧タワー 125階 に到達する", cur: ms.towerBest, max: 125 },
+        { label: "隊員4名以上を Lv.100 ＆ スキルツリー全解放", cur: ms.fullyBuiltCount, max: 4 },
+        { label: "極限レイドの隠しランクを 3種以上 発見する", cur: ms.raidSecretCount, max: 3 }
+      ],
+      reward: { gems: 1500, tickets: 10, crests: 80, rainbowCores: 1, title: "🌌 深淵を覗く開拓者", frameId: "abyss", frameName: "🌌深淵フレーム" }
+    },
+    {
+      step: 8,
+      title: "STEP 8：星晶の覇王",
+      badge: "超越",
+      tasks: [
+        { label: "討伐『👑 ★★★★終焉』でボスを 4体以上 制覇する", cur: bs.tierCounts[4], max: 4 },
+        { label: "無限の瘴霧タワー 150階 に到達する", cur: ms.towerBest, max: 150 },
+        { label: "極限レイドで 3,200,000 DMG（隠しRank Ω+）以上を記録", cur: ms.raidBest, max: 3200000 }
+      ],
+      reward: { gems: 2000, tickets: 12, crests: 100, rainbowCores: 1, title: "✨ 星晶の覇王", frameId: "astral", frameName: "✨星晶フレーム" }
+    },
+    {
+      step: 9,
+      title: "STEP 9：神域の到達者",
+      badge: "伝説",
+      tasks: [
+        { label: "地上奪還率 100.0% を完全達成する", cur: Math.floor(rec.pct), max: 100 },
+        { label: "絆Lv.5（MAX）の隊員を 8名以上 達成する", cur: ms.bondMaxCount, max: 8 },
+        { label: "極限レイドの隠しランクを 8種以上 発見する", cur: ms.raidSecretCount, max: 8 }
+      ],
+      reward: { gems: 2500, tickets: 15, crests: 150, rainbowCores: 1, title: "⚜️ 神域へ至りし指揮官", frameId: "divine", frameName: "⚜️神域フレーム" }
+    },
+    {
+      step: 10,
+      title: "STEP 10：創世の奇跡・完全制覇",
+      badge: "究極",
+      tasks: [
+        { label: "無限の瘴霧タワー 200階 を踏破する", cur: ms.towerBest, max: 200 },
+        { label: "極限レイドで 11,000,000 DMG（ZERO-BREAKER）を達成", cur: ms.raidBest, max: 11000000 },
+        { label: "隊員8名以上を Lv.100 ＆ スキルツリー全解放", cur: ms.fullyBuiltCount, max: 8 }
+      ],
+      reward: { gems: 4000, tickets: 20, crests: 250, rainbowCores: 2, title: "👑 ミアズマ完全制覇・創世の英雄", frameId: "genesis", frameName: "👑創世フレーム" }
     }
   ];
 }
@@ -294,8 +335,9 @@ function gsCountClaimable() {
   const steps = gsBuildRoadmapSteps();
   let roadmap = 0;
   steps.forEach(s => {
+    const prevClaimed = s.step === 1 || g.claimedSteps.includes(s.step - 1);
     const done = s.tasks.every(t => t.cur >= t.max);
-    if (done && !g.claimedSteps.includes(s.step)) roadmap += 1;
+    if (prevClaimed && done && !g.claimedSteps.includes(s.step)) roadmap += 1;
   });
 
   const rec = gsCalcReclaimRate();
@@ -316,6 +358,10 @@ function gsGrantTitle(titleText) {
 function gsClaimRoadmapStep(stepNum) {
   const g = gsEnsureState();
   if (!g || g.claimedSteps.includes(stepNum)) return;
+  if (stepNum > 1 && !g.claimedSteps.includes(stepNum - 1)) {
+    showToast(`🔒 先に STEP ${stepNum - 1} を完走・受取してください`);
+    return;
+  }
   const step = gsBuildRoadmapSteps().find(s => s.step === stepNum);
   if (!step || !step.tasks.every(t => t.cur >= t.max)) {
     showToast("すべての条件を達成すると受け取れます");
@@ -330,10 +376,11 @@ function gsClaimRoadmapStep(stepNum) {
   if (rw.cores) state.cores = Number(state.cores || 0) + rw.cores;
   if (rw.tickets) state.cardTickets = Number(state.cardTickets || 0) + rw.tickets;
   if (rw.crests) state.arcCrests = Number(state.arcCrests || 0) + rw.crests;
+  if (rw.rainbowCores) state.rainbowCores = Number(state.rainbowCores || 0) + rw.rainbowCores;
   if (rw.title) gsGrantTitle(rw.title);
   if (rw.frameId && !g.unlockedFrames.includes(rw.frameId)) {
     g.unlockedFrames.push(rw.frameId);
-    g.activeFrame = rw.frameId; // 獲得した最新フレームを自動装備
+    g.activeFrame = rw.frameId;
   }
 
   saveGame();
@@ -421,23 +468,34 @@ function gsRenderHubModal() {
           <span class="tag" style="background:#f3cf00; color:#111;">${g.claimedSteps.length} / ${steps.length} 完走</span>
         </div>
         <div style="font-size:10px; color:var(--muted); margin-top:3px; text-align:left;">
-          各STEP完走で限定IDカードフレーム＆大量の結晶石・クレストを獲得！（実力勝負の長期目標）
+          STEP 1 から順番に完走して限定IDカードフレーム・虹コア・結晶石・クレストを獲得！
         </div>
       </div>
       <div style="display:flex; flex-direction:column; gap:8px; margin-top:8px;">
         ${steps.map(s => {
           const claimed = g.claimedSteps.includes(s.step);
+          const prevClaimed = s.step === 1 || g.claimedSteps.includes(s.step - 1);
           const allDone = s.tasks.every(t => t.cur >= t.max);
+          const canClaim = !claimed && prevClaimed && allDone;
           const rwParts = [];
           if (s.reward.gems) rwParts.push(`💎+${s.reward.gems.toLocaleString()}`);
           if (s.reward.tickets) rwParts.push(`🎟️+${s.reward.tickets}`);
           if (s.reward.crests) rwParts.push(`💠+${s.reward.crests}`);
+          if (s.reward.rainbowCores) rwParts.push(`🌈虹コア+${s.reward.rainbowCores}`);
           if (s.reward.books) rwParts.push(`📘+${s.reward.books}`);
           if (s.reward.cores) rwParts.push(`🔮+${s.reward.cores}`);
           if (s.reward.frameName) rwParts.push(`🖼️${s.reward.frameName}`);
           if (s.reward.title) rwParts.push(`🏅称号`);
+
+          let btnLabel = "条件達成で解放";
+          if (!prevClaimed) {
+            btnLabel = allDone ? `🔒 STEP ${s.step - 1} 完走後に受取可能` : `🔒 STEP ${s.step - 1} 完走後に解放`;
+          } else if (allDone) {
+            btnLabel = "🎁 STEP完走報酬を受け取る！";
+          }
+
           return `
-            <div class="gs-step-card ${claimed ? "is-claimed" : (allDone ? "is-ready" : "")}">
+            <div class="gs-step-card ${claimed ? "is-claimed" : (canClaim ? "is-ready" : "")}">
               <div class="top-row" style="margin-bottom:5px;">
                 <strong style="font-size:12.5px;">${claimed ? "✅ " : ""}${gsEsc(s.title)}</strong>
                 <span class="rank-pill" style="font-size:9.5px;">${s.badge}</span>
@@ -462,8 +520,8 @@ function gsRenderHubModal() {
               </div>
               ${claimed
                 ? `<div style="font-size:10.5px; color:#18b88a; font-weight:900; text-align:right;">✓ 完走・報酬受取済み</div>`
-                : `<button class="btn-xs ${allDone ? "btn-accent2" : ""}" style="width:100%; padding:7px;" ${allDone ? "" : "disabled"} onclick="gsClaimRoadmapStep(${s.step})">
-                     ${allDone ? "🎁 STEP完走報酬を受け取る！" : "条件達成で解放"}
+                : `<button class="btn-xs ${canClaim ? "btn-accent2" : ""}" style="width:100%; padding:7px;" ${canClaim ? "" : "disabled"} onclick="gsClaimRoadmapStep(${s.step})">
+                     ${btnLabel}
                    </button>`}
             </div>
           `;
@@ -685,96 +743,3 @@ window.gsRenderHubModal = gsRenderHubModal;
 window.gsClaimRoadmapStep = gsClaimRoadmapStep;
 window.gsClaimReclaimMilestone = gsClaimReclaimMilestone;
 window.gsSetIdCardFrame = gsSetIdCardFrame;
-
-// =========================================================
-// 🔒 ロードマップ飛び級防止パッチ（前のSTEPを完走・受取するまで次を受取不可に）
-// =========================================================
-gsCountClaimable = function() {
-  const g = gsEnsureState();
-  if (!g) return { roadmap: 0, reclaim: 0, total: 0 };
-
-  const steps = gsBuildRoadmapSteps();
-  let roadmap = 0;
-  steps.forEach(s => {
-    const prevClaimed = s.step === 1 || g.claimedSteps.includes(s.step - 1);
-    const done = s.tasks.every(t => t.cur >= t.max);
-    if (prevClaimed && done && !g.claimedSteps.includes(s.step)) roadmap += 1;
-  });
-
-  const rec = gsCalcReclaimRate();
-  let reclaim = 0;
-  GS_RECLAIM_MILESTONES.forEach(m => {
-    if (rec.pct >= m.pct && !g.claimedReclaim.includes(m.pct)) reclaim += 1;
-  });
-
-  return { roadmap, reclaim, total: roadmap + reclaim };
-};
-
-gsClaimRoadmapStep = function(stepNum) {
-  const g = gsEnsureState();
-  if (!g || g.claimedSteps.includes(stepNum)) return;
-  if (stepNum > 1 && !g.claimedSteps.includes(stepNum - 1)) {
-    showToast(`🔒 先に STEP ${stepNum - 1} を完走・受取してください`);
-    return;
-  }
-  const step = gsBuildRoadmapSteps().find(s => s.step === stepNum);
-  if (!step || !step.tasks.every(t => t.cur >= t.max)) {
-    showToast("すべての条件を達成すると受け取れます");
-    return;
-  }
-
-  const rw = step.reward;
-  g.claimedSteps.push(stepNum);
-  if (rw.gems) state.gems = Number(state.gems || 0) + rw.gems;
-  if (rw.books) state.expBooks = Number(state.expBooks || 0) + rw.books;
-  if (rw.credits) state.credits = Number(state.credits || 0) + rw.credits;
-  if (rw.cores) state.cores = Number(state.cores || 0) + rw.cores;
-  if (rw.tickets) state.cardTickets = Number(state.cardTickets || 0) + rw.tickets;
-  if (rw.crests) state.arcCrests = Number(state.arcCrests || 0) + rw.crests;
-  if (rw.title) gsGrantTitle(rw.title);
-  if (rw.frameId && !g.unlockedFrames.includes(rw.frameId)) {
-    g.unlockedFrames.push(rw.frameId);
-    g.activeFrame = rw.frameId;
-  }
-
-  saveGame();
-  playSfx("gift");
-  if (typeof renderTopBar === "function") renderTopBar();
-  gsRenderHomeReclaimBar();
-  gsRenderHubModal();
-  showToast(`🧭 ${step.title} 達成報酬を受取！（IDカード『${rw.frameName}』解放＆装備！）`);
-};
-
-const _origGsRenderHubModal = gsRenderHubModal;
-gsRenderHubModal = function() {
-  _origGsRenderHubModal();
-  if (gsActiveHubTab !== "roadmap") return;
-  const modal = document.getElementById("modal-gs-hub");
-  const g = gsEnsureState();
-  if (!modal || !g) return;
-
-  const steps = gsBuildRoadmapSteps();
-  const cards = modal.querySelectorAll(".gs-step-card");
-  steps.forEach((s, idx) => {
-    const card = cards[idx];
-    if (!card) return;
-    const claimed = g.claimedSteps.includes(s.step);
-    const prevClaimed = s.step === 1 || g.claimedSteps.includes(s.step - 1);
-    const allDone = s.tasks.every(t => t.cur >= t.max);
-    if (!claimed && !prevClaimed) {
-      card.classList.remove("is-ready");
-      const btn = card.querySelector("button");
-      if (btn) {
-        btn.disabled = true;
-        btn.classList.remove("btn-accent2");
-        btn.textContent = allDone
-          ? `🔒 STEP ${s.step - 1} 完走後に受取可能`
-          : `🔒 STEP ${s.step - 1} 完走後に解放`;
-      }
-    }
-  });
-};
-
-window.MF_GOALS.countClaimable = gsCountClaimable;
-window.gsClaimRoadmapStep = gsClaimRoadmapStep;
-window.gsRenderHubModal = gsRenderHubModal;
