@@ -1,5 +1,5 @@
 // =========================================================
-// 👥 小隊プリセット完全システム（最大5枠：保存・ワンタップ切替・デッキ連動）
+// 👥 小隊プリセット完全システム（renderPartyEditor / cfOpenPresetModal 完全連動版）
 // =========================================================
 (function installPartyPresetSystem() {
   const MAX_PARTY_PRESETS = 5;
@@ -14,9 +14,28 @@
 
   function ppEnsurePresets() {
     if (typeof state === "undefined" || !state) return [];
-    if (!Array.isArray(state.partyPresets)) state.partyPresets = [];
 
-    // 既存フォーマット（配列のみ／オブジェクト形式）を安全に5枠へ正規化
+    // 既存のプリセット保存先（cfPresets / squadPresets / presets）があれば引き継ぐ
+    if (!Array.isArray(state.partyPresets) || state.partyPresets.length === 0) {
+      const legacy = state.cfPresets || state.squadPresets || state.presets;
+      if (Array.isArray(legacy) && legacy.length > 0) {
+        state.partyPresets = legacy.map((item, idx) => {
+          if (Array.isArray(item)) return { name: DEFAULT_NAMES[idx] || `小隊${idx + 1}`, party: [...item], deckIdx: -1 };
+          if (item && typeof item === "object") {
+            const p = Array.isArray(item.party) ? item.party : (Array.isArray(item.members) ? item.members : []);
+            return {
+              name: item.name || DEFAULT_NAMES[idx] || `小隊${idx + 1}`,
+              party: [...p],
+              deckIdx: typeof item.deckIdx === "number" ? item.deckIdx : -1
+            };
+          }
+          return null;
+        });
+      } else {
+        state.partyPresets = [];
+      }
+    }
+
     const curParty = Array.isArray(state.party) && state.party.length > 0 ? [...state.party] : ["protagonist"];
     const curDeck = typeof state.activeDeckIdx === "number" ? state.activeDeckIdx : 0;
 
@@ -41,17 +60,37 @@
     return state.partyPresets;
   }
 
+  function ppApplyPartyIds(nextIds) {
+    if (!state) return;
+    if (Array.isArray(state.party)) {
+      // 他のスクリプトが state.party の参照を保持していても確実に反映されるようインプレース更新
+      state.party.splice(0, state.party.length, ...nextIds);
+    } else {
+      state.party = [...nextIds];
+    }
+  }
+
   function ppRefreshPartyUI() {
     if (typeof saveGame === "function") saveGame();
     if (typeof renderTopBar === "function") renderTopBar();
-    ["renderPartyView", "renderTeamView", "renderSquadView", "renderCharsView"].forEach(fn => {
+
+    // 実際の編成画面描画関数（renderPartyEditor / enhanceSquadRosterList ほか）を確実に再実行
+    [
+      "renderPartyEditor",
+      "enhanceSquadRosterList",
+      "renderPartyView",
+      "renderSquadView",
+      "renderCharsView",
+      "renderChars",
+      "renderTeamView",
+      "renderBattlePrep",
+      "cfRenderHomeWidgets"
+    ].forEach(fn => {
       if (typeof window[fn] === "function") {
         try { window[fn](); } catch (_) {}
       }
     });
-    if (typeof window.cfRenderHomeWidgets === "function") {
-      try { window.cfRenderHomeWidgets(); } catch (_) {}
-    }
+
     ppRenderQuickBar();
     ppRenderModal();
   }
@@ -71,19 +110,24 @@
     }
   }
 
-  function ppLoadPreset(idx, withDeck = true) {
+  function ppLoadPreset(idx, withDeck = true, closeModal = false) {
     const list = ppEnsurePresets();
     const p = list[idx];
     if (!p || !Array.isArray(p.party) || p.party.length === 0) {
-      if (typeof showToast === "function") showToast("この枠はまだ未登録です。『現在編成を保存』を押してください");
+      if (typeof showToast === "function") showToast("この枠はまだ未登録です。『現在編成を上書保存』を押してください");
       return;
     }
 
     const ownedSet = new Set(["protagonist", ...(state.ownedChars || [])]);
-    const valid = p.party.filter(id => ownedSet.has(id)).slice(0, 4);
+    const valid = [];
+    p.party.forEach(id => {
+      if (ownedSet.has(id) && !valid.includes(id) && valid.length < 4) {
+        valid.push(id);
+      }
+    });
     if (valid.length === 0) valid.push("protagonist");
 
-    state.party = [...valid];
+    ppApplyPartyIds(valid);
     state.activePartyPresetIdx = idx;
 
     // 紐づけデッキがあれば同時に切替
@@ -92,13 +136,17 @@
       state.tacticDeck = state.deckSlots[p.deckIdx].cards;
     }
 
+    if (closeModal) {
+      document.getElementById("modal-party-presets")?.classList.remove("active");
+    }
+
     if (typeof playSfx === "function") playSfx("switch");
     ppRefreshPartyUI();
+
     if (typeof showToast === "function") {
-      const deckName = (withDeck && p.deckIdx >= 0 && state.deckSlots?.[p.deckIdx]?.name)
-        ? `（デッキ：${state.deckSlots[p.deckIdx].name}）`
-        : "";
-      showToast(`👥 『${p.name}』へ小隊を切り替えました！${deckName}`);
+      const chars = window.MF_DATA?.CHARACTERS || {};
+      const memberStr = valid.map(id => chars[id]?.name || id).join("・");
+      showToast(`👥 『${p.name}』へ切替！（${memberStr}）`);
     }
   }
 
@@ -121,6 +169,9 @@
 
   function ppOpenPresetModal() {
     ppEnsurePresets();
+    // 既存の古いプリセットモーダルが開いていれば閉じる
+    document.getElementById("modal-cf-presets")?.classList.remove("active");
+
     let modal = document.getElementById("modal-party-presets");
     if (!modal) {
       modal = document.createElement("div");
@@ -130,8 +181,8 @@
       modal.onclick = () => modal.classList.remove("active");
       document.body.appendChild(modal);
     }
-    ppRenderModal();
     modal.classList.add("active");
+    ppRenderModal();
     if (typeof playSfx === "function") playSfx("switch");
   }
 
@@ -154,7 +205,7 @@
         <div style="flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; gap:7px;">
           ${list.map((p, idx) => {
             const hasSaved = Array.isArray(p.party) && p.party.length > 0;
-            const isActive = state.activePartyPresetIdx === idx && hasSaved;
+            const isSameAsNow = hasSaved && JSON.stringify(p.party) === JSON.stringify(state.party || []);
             const names = hasSaved
               ? p.party.map(id => `${chars[id]?.emoji || "👤"}${chars[id]?.name || id}`).join(" / ")
               : "（未保存：下のボタンで現在編成を登録）";
@@ -163,9 +214,9 @@
               ? `🃏 ${state.deckSlots[p.deckIdx].name}`
               : "";
             return `
-              <div style="background:var(--surface-sub); border:1.5px solid ${isActive ? "#18b88a" : "var(--border)"}; border-radius:10px; padding:8px 9px; text-align:left;">
+              <div style="background:var(--surface-sub); border:1.5px solid ${isSameAsNow ? "#18b88a" : "var(--border)"}; border-radius:10px; padding:8px 9px; text-align:left;">
                 <div class="top-row" style="margin-bottom:3px; gap:6px;">
-                  <strong style="font-size:12px;">${isActive ? "✅ " : ""}[${idx + 1}] ${ppEsc(p.name)}</strong>
+                  <strong style="font-size:12px;">${isSameAsNow ? "✅ " : ""}[${idx + 1}] ${ppEsc(p.name)}</strong>
                   <div style="display:flex; gap:4px; align-items:center;">
                     ${hasSaved ? `<span class="tag" style="font-size:9.5px;">戦力 ${pwr.toLocaleString()}</span>` : ""}
                     <button class="btn-xs" style="font-size:9.5px; padding:2px 6px;" onclick="ppRenamePreset(${idx})">✏️</button>
@@ -174,7 +225,7 @@
                 <div style="font-size:10.5px; color:var(--ink); margin-bottom:3px; line-height:1.4;">${ppEsc(names)}</div>
                 ${deckLbl ? `<div style="font-size:9.5px; color:var(--muted); margin-bottom:5px;">連動デッキ：${ppEsc(deckLbl)}</div>` : `<div style="height:4px;"></div>`}
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
-                  <button class="btn-xs ${hasSaved ? "btn-primary" : ""}" style="padding:6px;" ${hasSaved ? "" : "disabled"} onclick="ppLoadPreset(${idx}, true)">
+                  <button class="btn-xs ${hasSaved ? "btn-primary" : ""}" style="padding:6px;" ${hasSaved ? "" : "disabled"} onclick="ppLoadPreset(${idx}, true, true)">
                     🚀 この小隊を呼出
                   </button>
                   <button class="btn-xs btn-accent2" style="padding:6px;" onclick="ppSaveCurrentToPreset(${idx})">
@@ -189,12 +240,20 @@
     `;
   }
 
-  // 編成画面（#view-party 等）の先頭にワンタップ切替バーを自動配置
-  function ppRenderQuickBar() {
-    const view =
+  function ppFindPartyViewContainer() {
+    return (
       document.getElementById("view-party") ||
+      document.getElementById("view-squad") ||
+      document.getElementById("view-chars") ||
       document.getElementById("view-team") ||
-      document.getElementById("view-chars");
+      document.getElementById("party-slots")?.closest(".view, section") ||
+      document.getElementById("squad-party-slots")?.closest(".view, section") ||
+      null
+    );
+  }
+
+  function ppRenderQuickBar() {
+    const view = ppFindPartyViewContainer();
     if (!view || typeof state === "undefined" || !state) return;
 
     const list = ppEnsurePresets();
@@ -210,15 +269,15 @@
     bar.innerHTML = `
       <div class="top-row" style="margin-bottom:5px;">
         <strong style="font-size:11.5px;">👥 小隊プリセット切替</strong>
-        <button class="btn-xs btn-accent2" style="font-size:10px; padding:3px 8px;" onclick="openPresetModal()">💾 保存・編集</button>
+        <button class="btn-xs btn-accent2" style="font-size:10px; padding:3px 8px;" onclick="cfOpenPresetModal()">💾 保存・編集</button>
       </div>
       <div style="display:grid; grid-template-columns:repeat(5, 1fr); gap:4px;">
         ${list.map((p, idx) => {
           const hasSaved = Array.isArray(p.party) && p.party.length > 0;
-          const active = state.activePartyPresetIdx === idx && hasSaved;
+          const active = hasSaved && JSON.stringify(p.party) === JSON.stringify(state.party || []);
           return `
             <button class="btn-xs ${active ? "btn-primary" : ""}" style="padding:5px 2px; font-size:9.5px; opacity:${hasSaved ? 1 : 0.55}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"
-                    onclick="${hasSaved ? `ppLoadPreset(${idx}, true)` : "openPresetModal()"}">
+                    onclick="${hasSaved ? `ppLoadPreset(${idx}, true, false)` : "cfOpenPresetModal()"}">
               ${idx + 1}:${ppEsc(p.name.slice(0, 4))}
             </button>
           `;
@@ -227,32 +286,41 @@
     `;
   }
 
-  // 既存の openPresetModal / partyPreset 関数を正式実装で上書き
-  window.openPresetModal = ppOpenPresetModal;
-  window.openPartyPresetModal = ppOpenPresetModal;
-  window.ppSaveCurrentToPreset = ppSaveCurrentToPreset;
-  window.ppLoadPreset = ppLoadPreset;
-  window.ppRenamePreset = ppRenamePreset;
-  window.ppRenderQuickBar = ppRenderQuickBar;
+  // 既存のプリセット関連関数（community_features.js 側含む）をすべてこの実装へ統一
+  function bindGlobalPresetFunctions() {
+    window.openPresetModal = ppOpenPresetModal;
+    window.openPartyPresetModal = ppOpenPresetModal;
+    window.cfOpenPresetModal = ppOpenPresetModal;
+    window.cfSavePreset = ppSaveCurrentToPreset;
+    window.cfLoadPreset = (idx) => ppLoadPreset(idx, true, true);
 
-  function installHooks() {
-    ["renderPartyView", "renderTeamView", "renderCharsView", "switchView"].forEach(fnName => {
+    window.ppSaveCurrentToPreset = ppSaveCurrentToPreset;
+    window.ppLoadPreset = ppLoadPreset;
+    window.ppRenamePreset = ppRenamePreset;
+    window.ppRenderQuickBar = ppRenderQuickBar;
+
+    ["renderPartyEditor", "renderPartyView", "renderSquadView", "renderCharsView", "switchView"].forEach(fnName => {
       if (typeof window[fnName] === "function" && !window[fnName]._ppHooked) {
         const orig = window[fnName];
         window[fnName] = function() {
           const r = orig.apply(this, arguments);
-          setTimeout(ppRenderQuickBar, 40);
+          setTimeout(ppRenderQuickBar, 30);
           return r;
         };
         window[fnName]._ppHooked = true;
       }
     });
+
     ppRenderQuickBar();
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => setTimeout(installHooks, 180));
-  } else {
-    setTimeout(installHooks, 180);
-  }
+  bindGlobalPresetFunctions();
+  window.addEventListener("DOMContentLoaded", () => {
+    bindGlobalPresetFunctions();
+    setTimeout(bindGlobalPresetFunctions, 250);
+  });
+  window.addEventListener("load", () => {
+    bindGlobalPresetFunctions();
+    setTimeout(bindGlobalPresetFunctions, 400);
+  });
 })();
