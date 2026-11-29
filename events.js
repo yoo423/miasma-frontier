@@ -1,4 +1,8 @@
-let currentEventSubTab = "story"; // "story" | "quest" | "shop"
+// =========================================================
+// 🎪 大型イベントシステム完全刷新（5タブ：物語・狩猟・EX挑戦・Pt報酬＆任務・豪華交換所）
+//    ＋ 特効ボーナス隊員 ＋ 本日から遊べる前夜祭イベント自動補完
+// =========================================================
+let currentEventSubTab = "story"; // "story" | "quest" | "ex" | "rewards" | "shop"
 let activeEventNovel = null;
 let evTypeTimer = null;
 let evIsTyping = false;
@@ -18,8 +22,65 @@ function getDaysUntil(targetDateStr) {
   return Math.max(0, Math.ceil((tgt - today) / 86400000));
 }
 
-// 日付に応じて解禁された新戦術カードを自動でカードプール＆図鑑へ追加
+// 11月開幕前でもすぐ体験できる前夜祭イベントを自動補完（12/1からは自動で12月本イベントへ切替）
+function ensurePreLaunchEventData() {
+  if (!window.MF_EVENTS_DATA || !Array.isArray(window.MF_EVENTS_DATA.EVENTS)) return;
+  if (window.MF_EVENTS_DATA.EVENTS.some(e => e.id === "ev_2026_11_pre")) return;
+
+  window.MF_EVENTS_DATA.EVENTS.unshift({
+    id: "ev_2026_11_pre",
+    monthLabel: "2026年11月・開幕直前特別祭",
+    icon: "❄️",
+    title: "白銀前夜祭〜星降る冬への前哨戦〜",
+    subtitle: "12月聖夜イベントへ向けた前線基地の特別演習＆豪華補給作戦！",
+    start: "2026-11-20",
+    end: "2026-11-30",
+    currencyName: "前夜祭エンブレム",
+    currencyIcon: "❄️",
+    bannerBg: "linear-gradient(135deg, #162a4a, #2f4f7f, #186a5b)",
+    bonusChars: [
+      { id: "mikoto", bonus: 50 },
+      { id: "valeria", bonus: 25 },
+      { id: "aoi", bonus: 25 },
+      { id: "lunaria", bonus: 25 }
+    ],
+    phases: [
+      { num: 1, unlockDate: "2026-11-20", label: "前哨戦（公開中）", newCards: [] },
+      { num: 2, unlockDate: "2026-11-25", label: "本演習（公開中）", newCards: [] },
+      { num: 3, unlockDate: "2026-11-28", label: "総力決戦（公開中）", newCards: [] }
+    ],
+    stories: [
+      { id: "e11_s1", phase: 1, title: "前夜祭・第一話：白銀の風と特別演習", rewardMedals: 50, rewardGems: 120, scenes: [
+        { bg: "camp_dusk", speaker: "aoi", text: "隊長！まもなく12月の大規模聖夜祭が近づいていますが、その前に前線基地全体で『白銀前夜祭・特別演習』を開催することになりました！" },
+        { bg: "camp_dusk", speaker: "mikoto", text: "ふふ、冬の冷気が満ちる季節は私の最も得意とするところですわ。隊長殿の指揮のもと、小隊の連携を一段階引き上げましょう。" },
+        { bg: "camp_dusk", speaker: "lunaria", text: "冬だろうが関係ないわ！あたしの炎で寒さごと吹き飛ばして、豪華な補給物資をぜんぶかっさらうわよ！" }
+      ]},
+      { id: "e11_s2", phase: 2, title: "前夜祭・第二話：補給ラインを守り抜け", rewardMedals: 70, rewardGems: 150, scenes: [
+        { bg: "frost_field", speaker: "valeria", text: "演習用の模擬ビーコンに引き寄せられ、雪原から大型の霧獣が接近していますわ。これぞ実戦さながらの好機ですの。" },
+        { bg: "frost_field", speaker: "chloe", text: "前夜祭エンブレムを回収しつつ、累計イベントPtを貯めれば、豪華な補給トラックと交換所の目玉報酬が手に入ります！" }
+      ]},
+      { id: "e11_s3", phase: 3, title: "前夜祭・最終話：星降る季節の幕開け", rewardMedals: 100, rewardGems: 200, scenes: [
+        { bg: "camp_night", speaker: "mikoto", text: "見事な戦果でしたわ、隊長殿。これで12月の聖夜イベントも、万全の態勢で迎えられますね。" },
+        { bg: "camp_night", speaker: "aoi", text: "はいっ！これからも毎月、季節のイベントで仲間たちとたくさんの思い出を作っていきましょう！" }
+      ]}
+    ],
+    quests: [
+      { id: "e11_q1", phase: 1, title: "【初級】前夜祭・雪狼スカウト演習",   enCost: 15, enemyId: "wolf_pack",        hpMult: 1.0,  atkMult: 1.0,  recPower: 400,  medals: 45 },
+      { id: "e11_q2", phase: 2, title: "【上級】白銀の重装甲虫・実戦演習",   enCost: 22, enemyId: "crystal_beetle",   hpMult: 1.35, atkMult: 1.25, recPower: 950,  medals: 90 },
+      { id: "e11_q3", phase: 3, title: "【極限】蒼氷マンモス・総力模擬戦",   enCost: 28, enemyId: "glacial_mammoth",  hpMult: 1.15, atkMult: 1.05, recPower: 1850, medals: 170 }
+    ],
+    shop: [
+      { id: "e11_sh1", phase: 1, kind: "tickets", qty: 5,  name: "🎟️ 戦術パック券 ×5",       price: 90,  stock: 4 },
+      { id: "e11_sh2", phase: 1, kind: "gift",    qty: 5,  name: "💐 アーク花のブーケ ×5",   price: 90,  stock: 4 },
+      { id: "e11_sh3", phase: 2, kind: "cores",   qty: 12, name: "💠 元素コア ×12",           price: 110, stock: 4 },
+      { id: "e11_sh4", phase: 2, kind: "books",   qty: 50, name: "📘 作戦記録 ×50",           price: 85,  stock: 4 },
+      { id: "e11_sh5", phase: 3, kind: "title",   titleName: "白銀前夜祭の覇者", name: "🏅 限定称号『白銀前夜祭の覇者』", price: 150, stock: 1 }
+    ]
+  });
+}
+
 function syncEventUnlockedCards() {
+  ensurePreLaunchEventData();
   if (!window.MF_CARDS?.TACTIC_CARDS || !window.MF_EVENTS_DATA?.SEASONAL_CARDS) return;
   const today = getEventTodayStr();
   window.MF_EVENTS_DATA.SEASONAL_CARDS.forEach(c => {
@@ -30,12 +91,14 @@ function syncEventUnlockedCards() {
 }
 
 function getCurrentActiveEvent() {
+  ensurePreLaunchEventData();
   const today = getEventTodayStr();
   const list = window.MF_EVENTS_DATA?.EVENTS || [];
   return list.find(ev => today >= ev.start && today <= ev.end) || null;
 }
 
 function getNextUpcomingEvent() {
+  ensurePreLaunchEventData();
   const today = getEventTodayStr();
   const list = (window.MF_EVENTS_DATA?.EVENTS || []).filter(ev => ev.start > today);
   return list[0] || null;
@@ -52,27 +115,170 @@ function getCurrentEventPhase(ev) {
 function ensureEventSave(evId) {
   state.eventProgress = state.eventProgress || {};
   if (!state.eventProgress[evId]) {
-    state.eventProgress[evId] = { medals: 0, clearedStories: [], boughtCounts: {} };
+    state.eventProgress[evId] = {
+      medals: 0,
+      points: 0,
+      questWins: 0,
+      clearedStories: [],
+      clearedEx: [],
+      claimedPtMilestones: [],
+      claimedMissions: [],
+      boughtCounts: {}
+    };
   }
-  return state.eventProgress[evId];
+  const p = state.eventProgress[evId];
+  if (typeof p.points !== "number") p.points = p.medals || 0;
+  if (typeof p.questWins !== "number") p.questWins = 0;
+  if (!Array.isArray(p.clearedEx)) p.clearedEx = [];
+  if (!Array.isArray(p.claimedPtMilestones)) p.claimedPtMilestones = [];
+  if (!Array.isArray(p.claimedMissions)) p.claimedMissions = [];
+  if (!p.boughtCounts) p.boughtCounts = {};
+  return p;
 }
 
-// ホーム画面に表示するイベントバナー（開催中 or 近日開幕カウントダウン）
+// ---------- ⚡ 特効ボーナス隊員（イベントごとに自動生成＆パーティ編成で倍率UP） ----------
+function getEventBonusChars(ev) {
+  if (!ev) return [];
+  if (Array.isArray(ev.bonusChars) && ev.bonusChars.length > 0) return ev.bonusChars;
+
+  const ym = String(ev.start || "").slice(0, 7); // "2026-12" 等
+  const schedules = (window.MF_EVENTS_DATA?.GACHA_SCHEDULES || []).filter(g => String(g.start || "").startsWith(ym));
+  const out = [];
+  const added = new Set();
+
+  schedules.forEach(g => {
+    if (g.featuredSsr && !added.has(g.featuredSsr)) {
+      out.push({ id: g.featuredSsr, bonus: g.isRerun ? 30 : 50 });
+      added.add(g.featuredSsr);
+    }
+  });
+  ["aoi", "lunaria", "kaede"].forEach(id => {
+    if (out.length < 4 && !added.has(id)) {
+      out.push({ id, bonus: 20 });
+      added.add(id);
+    }
+  });
+  return out;
+}
+
+function calcEventPartyBonusPct(ev) {
+  const party = new Set(state?.party || []);
+  const list = getEventBonusChars(ev);
+  let total = 0;
+  list.forEach(b => {
+    if (party.has(b.id)) total += b.bonus;
+  });
+  return Math.min(125, total);
+}
+
+// ---------- 🏆 累計イベントPt 報酬トラック（全12段階・全イベント共通の豪華設計） ----------
+function getEventPtMilestones(ev) {
+  const icon = ev?.icon || "🎪";
+  const prefix = String(ev?.title || "イベント").slice(0, 6);
+  return [
+    { pt: 150,  icon: "💎", label: "結晶石 ×160",          kind: "gems",     qty: 160 },
+    { pt: 350,  icon: "🎟️", label: "戦術パック券 ×3",      kind: "tickets",  qty: 3 },
+    { pt: 600,  icon: "🪙", label: "クレジット ×40,000",   kind: "credits",  qty: 40000 },
+    { pt: 900,  icon: "💐", label: "アーク花のブーケ ×5",  kind: "gift",     qty: 5 },
+    { pt: 1250, icon: "💎", label: "結晶石 ×320",          kind: "gems",     qty: 320 },
+    { pt: 1650, icon: "💠", label: "元素コア ×10",         kind: "cores",    qty: 10 },
+    { pt: 2100, icon: "🎟️", label: "戦術パック券 ×5",      kind: "tickets",  qty: 5 },
+    { pt: 2600, icon: "📘", label: "作戦記録 ×80",         kind: "books",    qty: 80 },
+    { pt: 3200, icon: "💎", label: "結晶石 ×480",          kind: "gems",     qty: 480 },
+    { pt: 3800, icon: "💐", label: "アーク花のブーケ ×10", kind: "gift",     qty: 10 },
+    { pt: 4400, icon: "💎", label: "結晶石 ×640",          kind: "gems",     qty: 640 },
+    { pt: 5000, icon: "🌈", label: "虹の共鳴コア ×1 ＋ 限定称号", kind: "rainbow", qty: 1, titleName: `${icon}${prefix}・完全制覇者` }
+  ];
+}
+
+// ---------- 📋 イベント限定ミッション ----------
+function getEventMissions(ev, prog) {
+  const totalStories = (ev.stories || []).length;
+  return [
+    { id: "m_st1",  title: "イベント物語を1話読む",        cur: prog.clearedStories.length, max: 1,            rewardText: `💎+100 / ${ev.currencyIcon}+60`,  gems: 100, medals: 60,  pts: 120 },
+    { id: "m_q3",   title: "イベント狩猟を3回クリア",      cur: prog.questWins,             max: 3,            rewardText: `🎟️+2 / ${ev.currencyIcon}+80`,   tickets: 2, medals: 80, pts: 180 },
+    { id: "m_q10",  title: "イベント狩猟を10回クリア",     cur: prog.questWins,             max: 10,           rewardText: `💎+240 / 💐+4`,                  gems: 240, gift: 4,     pts: 350 },
+    { id: "m_stall",title: "イベント物語を全話読了する",   cur: prog.clearedStories.length, max: totalStories, rewardText: `💎+320 / 🎟️+3`,                 gems: 320, tickets: 3,  pts: 400 },
+    { id: "m_ex1",  title: "高難度EXチャレンジを1つ突破",  cur: prog.clearedEx.length,      max: 1,            rewardText: `💎+300 / 💠+8`,                  gems: 300, cores: 8,    pts: 450 },
+    { id: "m_ex3",  title: "高難度EXチャレンジ全3種制覇",  cur: prog.clearedEx.length,      max: 3,            rewardText: `💎+600 / 🎟️+5`,                 gems: 600, tickets: 5,  pts: 800 }
+  ];
+}
+
+// ---------- 💀 高難度EXチャレンジ（3段階・EN消費0・初回超豪華報酬） ----------
+function getEventExChallenges(ev) {
+  const bossPool = {
+    ev_2026_11_pre: ["radiant_behemoth", "radiant_mammoth", "spire_seraph"],
+    ev_2026_12:     ["radiant_behemoth", "radiant_mammoth", "spire_seraph"],
+    ev_2027_01:     ["radiant_wyvern",   "radiant_salamander", "radiant_zero"],
+    ev_2027_02:     ["radiant_salamander", "radiant_kraken", "radiant_zero"]
+  }[ev.id] || ["radiant_behemoth", "radiant_mammoth", "spire_seraph"];
+
+  return [
+    {
+      id: `${ev.id}_ex1`, phase: 1, rank: "EX-I", title: "【EX-I】精鋭融光・強襲戦",
+      enemyId: bossPool[0], hpMult: 1.35, atkMult: 1.15, recPower: 2200,
+      note: "高い体勢値を持つ融光種。属性反応チェインで一気に崩せ！",
+      reward: { gems: 260, medals: 220, pts: 350, cores: 6 }
+    },
+    {
+      id: `${ev.id}_ex2`, phase: 2, rank: "EX-II", title: "【EX-II】極限災厄・猛攻戦",
+      enemyId: bossPool[1], hpMult: 1.65, atkMult: 1.32, recPower: 3400,
+      note: "苛烈な大技を連発する強敵。防御・反撃札と部位破壊が勝利の鍵！",
+      reward: { gems: 420, medals: 360, pts: 550, tickets: 4 }
+    },
+    {
+      id: `${ev.id}_ex3`, phase: 3, rank: "EX-FINAL", title: "【EX-FINAL】終焉級・超決戦",
+      enemyId: bossPool[2], hpMult: 2.0, atkMult: 1.48, recPower: 5000,
+      note: "本イベント最高難度！育成・デッキ・戦術すべてが試される最終試練！",
+      reward: { gems: 700, medals: 550, pts: 900, cores: 15, titleName: `💀${String(ev.title).slice(0, 6)}・極限突破` }
+    }
+  ];
+}
+
+// ---------- 🎁 交換所ラインナップ（既存目玉＋虹コア＋育成＋無制限枠を統合） ----------
+function getEnhancedEventShop(ev) {
+  const base = (ev.shop || []).map(it => ({ ...it, cat: (it.kind === "card" || it.kind === "title") ? "featured" : "growth" }));
+  const extras = [
+    { id: `${ev.id}_ex_rcore`,   phase: 3, cat: "featured", kind: "rainbow", qty: 1,     name: "🌈 虹の共鳴コア ×1（イベント特選目玉）", price: 650, stock: 1 },
+    { id: `${ev.id}_ex_bouquet`, phase: 1, cat: "growth",   kind: "gift",    qty: 5,     name: "💐 アーク花のブーケ ×5",                 price: 110, stock: 4 },
+    { id: `${ev.id}_ex_credits`, phase: 1, cat: "unlimited",kind: "credits", qty: 15000, name: "🪙 クレジット ×15,000（無制限）",        price: 50,  stock: 9999 },
+    { id: `${ev.id}_ex_ore`,     phase: 1, cat: "unlimited",kind: "ore",     qty: 12,    name: "⛏️ アーク結晶鉱 ×12（無制限）",          price: 45,  stock: 9999 }
+  ];
+  // 既にブーケが元ショップにあれば重複回避
+  const hasGift = base.some(b => b.kind === "gift");
+  const filteredExtras = extras.filter(e => !(e.kind === "gift" && hasGift));
+  return [...base, ...filteredExtras];
+}
+
+function getEventUnclaimedCount(ev) {
+  if (!ev) return 0;
+  const prog = ensureEventSave(ev.id);
+  const ptReady = getEventPtMilestones(ev).filter(m => prog.points >= m.pt && !prog.claimedPtMilestones.includes(m.pt)).length;
+  const msReady = getEventMissions(ev, prog).filter(m => m.cur >= m.max && !prog.claimedMissions.includes(m.id)).length;
+  return ptReady + msReady;
+}
+
+// ---------- 🏠 ホーム画面イベントバナー（特効倍率・累計Pt・未受取バッジ表示） ----------
 function renderHomeEventBanner() {
   const box = document.getElementById("home-event-banner");
   if (!box) return;
   const active = getCurrentActiveEvent();
   if (active) {
     const phase = getCurrentEventPhase(active);
+    const prog = ensureEventSave(active.id);
+    const bonusPct = calcEventPartyBonusPct(active);
+    const unclaimed = getEventUnclaimedCount(active);
     box.style.display = "block";
     box.innerHTML = `
-      <div class="event-home-banner" style="background:${active.bannerBg};" onclick="switchView('event')">
+      <div class="event-home-banner" style="background:${active.bannerBg}; border:2px solid #ffd13b; box-shadow:0 4px 16px rgba(0,0,0,0.28);" onclick="switchView('event')">
         <div class="top-row">
-          <span class="tag" style="background:#ffd13b; color:#121318;">🎪 開催中・第${phase}弾公開</span>
+          <span class="tag" style="background:#ffd13b; color:#121318;">🎪 開催中・第${phase}弾${unclaimed > 0 ? ` ｜ 🎁受取可(${unclaimed})` : ""}</span>
           <span style="font-size:10px; color:#fff; font-weight:900;">〜${active.end.slice(5)}</span>
         </div>
-        <strong style="font-size:13px; color:#fff; display:block; margin-top:3px;">${active.icon} ${escapeHtml(active.title)}</strong>
-        <div style="font-size:10px; color:#eef2ff;">限定ストーリー・狩猟・交換所で新SSRカード獲得 ▶</div>
+        <strong style="font-size:13.5px; color:#fff; display:block; margin-top:3px;">${active.icon} ${escapeHtml(active.title)}</strong>
+        <div style="font-size:10px; color:#eef2ff; margin-top:2px;">
+          🏆 ${prog.points.toLocaleString()}Pt ｜ ${active.currencyIcon}${prog.medals}個 ｜ ⚡特効+${bonusPct}% ▶
+        </div>
       </div>
     `;
     return;
@@ -83,13 +289,13 @@ function renderHomeEventBanner() {
     const days = getDaysUntil(next.start);
     box.style.display = "block";
     box.innerHTML = `
-      <div class="event-home-banner" style="background:${next.bannerBg}; opacity:0.92;" onclick="switchView('event')">
+      <div class="event-home-banner" style="background:${next.bannerBg}; opacity:0.94;" onclick="switchView('event')">
         <div class="top-row">
           <span class="tag" style="background:#00e5ff; color:#121318;">🔜 ${next.start.slice(5)} 開幕（あと${days}日）</span>
           <span style="font-size:10px; color:#fff; font-weight:900;">詳細を見る ▶</span>
         </div>
         <strong style="font-size:13px; color:#fff; display:block; margin-top:3px;">${next.icon} ${escapeHtml(next.title)}</strong>
-        <div style="font-size:10px; color:#eef2ff;">毎月1日開幕＆3回更新・新カード6種＆限定PU同時開催！</div>
+        <div style="font-size:10px; color:#eef2ff;">物語・狩猟・EX挑戦・累計Pt報酬・豪華交換所の大型イベント！</div>
       </div>
     `;
     return;
@@ -97,6 +303,7 @@ function renderHomeEventBanner() {
   box.style.display = "none";
 }
 
+// ---------- 🎪 イベント画面メイン描画 ----------
 function renderEventView() {
   renderTopBar();
   syncEventUnlockedCards();
@@ -115,9 +322,9 @@ function renderEventView() {
 
   if (!active) {
     const next = getNextUpcomingEvent();
-    const list = window.MF_EVENTS_DATA?.EVENTS || [];
+    const list = (window.MF_EVENTS_DATA?.EVENTS || []).filter(e => e.id !== "ev_2026_11_pre");
     document.getElementById("ev-hero-card").innerHTML = next
-      ? `<div style="background:${next.bannerBg}; color:#fff; padding:12px; border-radius:13px;">
+      ? `<div style="background:${next.bannerBg}; color:#fff; padding:14px; border-radius:14px;">
            <span class="tag" style="background:#ffd13b; color:#121318;">🔜 ${next.start} 開幕（あと${getDaysUntil(next.start)}日）</span>
            <h3 style="margin:6px 0 4px; font-size:16px;">${next.icon} ${escapeHtml(next.title)}</h3>
            <div style="font-size:11.5px; opacity:0.92;">${escapeHtml(next.subtitle)}</div>
@@ -127,11 +334,11 @@ function renderEventView() {
     document.getElementById("ev-tabs-wrap").style.display = "none";
     document.getElementById("ev-body").innerHTML = `
       <div class="card" style="background:var(--surface-sub);">
-        <strong style="font-size:13px; display:block; margin-bottom:6px;">📅 今後の月次イベント＆更新スケジュール</strong>
+        <strong style="font-size:13px; display:block; margin-bottom:6px;">📅 今後の大型イベントスケジュール</strong>
         ${list.map(ev => `
-          <div style="background:var(--surface); border:1.5px solid var(--border); border-radius:10px; padding:8px; margin-bottom:6px;">
+          <div style="background:var(--surface); border:1.5px solid var(--border); border-radius:10px; padding:9px; margin-bottom:6px;">
             <div class="top-row"><strong style="font-size:12px;">${ev.icon} ${escapeHtml(ev.title)}</strong><span class="tag">${ev.start.slice(5)}〜</span></div>
-            <div style="font-size:10.5px; color:var(--muted); margin-top:3px;">1日・11日・21日の3回更新（新カード計6種＆中旬復刻PU開催）</div>
+            <div style="font-size:10.5px; color:var(--muted); margin-top:3px;">1日・11日・21日の3段階開放（物語・狩猟・EX挑戦・累計Pt報酬・豪華交換所）</div>
           </div>
         `).join("")}
       </div>
@@ -141,100 +348,382 @@ function renderEventView() {
 
   const phase = getCurrentEventPhase(active);
   const prog = ensureEventSave(active.id);
-  document.getElementById("ev-tabs-wrap").style.display = "grid";
+  const bonusChars = getEventBonusChars(active);
+  const bonusPct = calcEventPartyBonusPct(active);
+  const unclaimed = getEventUnclaimedCount(active);
+  const partySet = new Set(state?.party || []);
+  const remainDays = getDaysUntil(active.end);
 
   const phaseChips = active.phases.map(ph => {
     const open = phase >= ph.num;
-    return `<span class="tag" style="${open ? "background:#18b88a; color:#fff;" : "opacity:0.55;"}">${open ? "✓" : "🔒"} ${ph.label}</span>`;
+    return `<span class="tag" style="${open ? "background:#18b88a; color:#fff;" : "background:rgba(0,0,0,0.35); color:#ccc;"}">${open ? "✓" : "🔒"} ${ph.label}</span>`;
   }).join("");
 
+  const bonusChipsHtml = bonusChars.map(b => {
+    const ch = typeof getCharProfile === "function" ? getCharProfile(b.id) : { name: b.id, emoji: "👤" };
+    const activeInParty = partySet.has(b.id);
+    return `
+      <span style="display:inline-flex; align-items:center; gap:3px; padding:2px 7px; border-radius:999px; font-size:10px; font-weight:900; background:${activeInParty ? "#ffd13b" : "rgba(0,0,0,0.38)"}; color:${activeInParty ? "#111" : "#e8eeff"}; border:1px solid ${activeInParty ? "#fff" : "rgba(255,255,255,0.22)"};">
+        ${ch.emoji || "👤"} ${escapeHtml(ch.name)} +${b.bonus}%${activeInParty ? "✓" : ""}
+      </span>
+    `;
+  }).join("");
+
+  const ptPct = Math.min(100, Math.round((prog.points / 5000) * 100));
+
   document.getElementById("ev-hero-card").innerHTML = `
-    <div style="background:${active.bannerBg}; color:#fff; padding:11px; border-radius:13px;">
-      <div class="top-row">
+    <div style="background:${active.bannerBg}; color:#fff; padding:13px; border-radius:14px; border:2px solid rgba(255,209,59,0.55); box-shadow:0 6px 20px rgba(0,0,0,0.32);">
+      <div class="top-row" style="gap:6px; flex-wrap:wrap;">
         <span class="tag" style="background:#ffd13b; color:#121318;">${active.monthLabel}</span>
-        <strong style="font-size:12px;">${active.currencyIcon} ${prog.medals}個</strong>
+        <span style="font-size:10.5px; font-weight:900; background:rgba(0,0,0,0.35); padding:2px 8px; border-radius:999px;">
+          ⏳ 残り${remainDays}日（〜${active.end.slice(5)}）
+        </span>
       </div>
-      <h3 style="margin:5px 0 3px; font-size:15.5px;">${active.icon} ${escapeHtml(active.title)}</h3>
-      <div style="font-size:10.5px; opacity:0.9; margin-bottom:6px;">期間：${active.start} 〜 ${active.end}</div>
+      <h3 style="margin:6px 0 3px; font-size:16.5px; text-shadow:0 2px 6px rgba(0,0,0,0.45);">${active.icon} ${escapeHtml(active.title)}</h3>
+      <div style="font-size:11px; opacity:0.92; margin-bottom:8px;">${escapeHtml(active.subtitle)}</div>
+
+      <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-bottom:8px; text-align:center;">
+        <div style="background:rgba(0,0,0,0.34); border-radius:9px; padding:5px 4px;">
+          <div style="font-size:9px; opacity:0.85;">${escapeHtml(active.currencyName)}</div>
+          <strong style="font-size:13px; color:#ffd13b;">${active.currencyIcon} ${prog.medals.toLocaleString()}</strong>
+        </div>
+        <div style="background:rgba(0,0,0,0.34); border-radius:9px; padding:5px 4px;">
+          <div style="font-size:9px; opacity:0.85;">🏆 累計イベントPt</div>
+          <strong style="font-size:13px; color:#6fffe9;">${prog.points.toLocaleString()} / 5,000</strong>
+        </div>
+        <div style="background:rgba(0,0,0,0.34); border-radius:9px; padding:5px 4px;">
+          <div style="font-size:9px; opacity:0.85;">⚡ 編成特効ボーナス</div>
+          <strong style="font-size:13px; color:${bonusPct > 0 ? "#ffd13b" : "#fff"};">+${bonusPct}%</strong>
+        </div>
+      </div>
+
+      <div class="gauge-bar" style="height:6px; background:rgba(0,0,0,0.38); margin-bottom:7px;">
+        <div style="background:linear-gradient(90deg,#18e0a8,#ffd13b); width:${ptPct}%;"></div>
+      </div>
+
+      <div style="font-size:10px; font-weight:800; margin-bottom:4px;">⚡ 特効隊員（編成で通貨＆Pt増加）：</div>
+      <div style="display:flex; gap:4px; flex-wrap:wrap; margin-bottom:7px;">${bonusChipsHtml}</div>
       <div style="display:flex; gap:4px; flex-wrap:wrap;">${phaseChips}</div>
     </div>
   `;
 
-  document.getElementById("ev-tab-story").className = `select-chip ${currentEventSubTab === "story" ? "selected" : ""}`;
-  document.getElementById("ev-tab-quest").className = `select-chip ${currentEventSubTab === "quest" ? "selected" : ""}`;
-  document.getElementById("ev-tab-shop").className  = `select-chip ${currentEventSubTab === "shop" ? "selected" : ""}`;
+  // 5タブを動的生成（index.html を触らずそのまま動作）
+  const tabsWrap = document.getElementById("ev-tabs-wrap");
+  tabsWrap.style.display = "grid";
+  tabsWrap.style.gridTemplateColumns = "repeat(5, 1fr)";
+  tabsWrap.style.gap = "5px";
+  const tabDefs = [
+    { id: "story",   label: "📖 物語" },
+    { id: "quest",   label: "⚔️ 狩猟" },
+    { id: "ex",      label: "💀 EX挑戦" },
+    { id: "rewards", label: `🏆 Pt報酬${unclaimed > 0 ? `(${unclaimed})` : ""}` },
+    { id: "shop",    label: "🎁 交換所" }
+  ];
+  tabsWrap.innerHTML = tabDefs.map(t => `
+    <button class="select-chip ${currentEventSubTab === t.id ? "selected" : ""}" style="padding:7px 2px; font-size:10.5px;" onclick="currentEventSubTab='${t.id}'; playSfx('tap'); renderEventView();">
+      ${t.label}
+    </button>
+  `).join("");
 
   if (currentEventSubTab === "story") renderEventStoryList(active, phase, prog);
-  else if (currentEventSubTab === "quest") renderEventQuestList(active, phase);
+  else if (currentEventSubTab === "quest") renderEventQuestList(active, phase, bonusPct);
+  else if (currentEventSubTab === "ex") renderEventExList(active, phase, prog);
+  else if (currentEventSubTab === "rewards") renderEventRewardsAndMissions(active, prog);
   else renderEventShopList(active, phase, prog);
 }
 
+// ---------- 📖 1. イベント物語 ----------
 function renderEventStoryList(ev, phase, prog) {
-  document.getElementById("ev-body").innerHTML = ev.stories.map(st => {
-    const locked = st.phase > phase;
-    const done = prog.clearedStories.includes(st.id);
-    const unlockDate = ev.phases.find(p => p.num === st.phase)?.unlockDate || "";
-    return `
-      <div class="card" style="padding:10px; margin-bottom:7px; opacity:${locked ? 0.55 : 1};">
-        <div class="top-row">
-          <strong style="font-size:12.5px;">📖 ${escapeHtml(st.title)}</strong>
-          <span class="tag" style="${done ? "background:#18b88a; color:#fff;" : ""}">${done ? "読了済" : (locked ? `🔒${unlockDate.slice(5)}〜` : `第${st.phase}弾`)}</span>
-        </div>
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px;">
-          <span style="font-size:10.5px; font-weight:900; color:var(--accent);">初回：💎+${st.rewardGems} / ${ev.currencyIcon}+${st.rewardMedals}</span>
-          <button class="btn-xs ${locked ? "" : "btn-primary"}" ${locked ? "disabled" : ""} onclick="openEventStory('${st.id}')">${done ? "回想" : "読む ▶"}</button>
-        </div>
-      </div>
-    `;
-  }).join("");
-}
-
-function renderEventQuestList(ev, phase) {
-  document.getElementById("ev-body").innerHTML = ev.quests.map(q => {
-    const locked = q.phase > phase;
-    const unlockDate = ev.phases.find(p => p.num === q.phase)?.unlockDate || "";
-    const enObj = (window.MF_DATA.ENEMIES || []).find(e => e.id === q.enemyId);
-    const thumb = enObj && window.MF_SPRITES.enemyHTML ? window.MF_SPRITES.enemyHTML(enObj, "thumb") : "";
-    return `
-      <div class="card" style="padding:10px; margin-bottom:8px; opacity:${locked ? 0.55 : 1};">
-        <div style="display:flex; gap:9px; align-items:center;">
-          ${thumb}
-          <div style="flex:1;">
-            <div class="top-row"><strong style="font-size:12.5px;">${escapeHtml(q.title)}</strong><span class="rank-pill">⚡EN ${q.enCost}</span></div>
-            <div style="font-size:10.5px; color:var(--muted); margin-top:2px;">推奨戦力 ${q.recPower} ｜ ${locked ? `🔒 ${unlockDate.slice(5)} 解禁` : `獲得：${ev.currencyIcon}${ev.currencyName} ×${q.medals}`}</div>
+  const doneCnt = prog.clearedStories.length;
+  const totalCnt = ev.stories.length;
+  document.getElementById("ev-body").innerHTML = `
+    <div class="card" style="padding:9px; margin-bottom:8px; background:var(--surface-sub); font-size:11px;">
+      📖 物語読了進捗：<strong>${doneCnt} / ${totalCnt}話</strong>（初読了で💎結晶石・通貨・🏆イベントPt獲得！）
+    </div>
+    ${ev.stories.map(st => {
+      const locked = st.phase > phase;
+      const done = prog.clearedStories.includes(st.id);
+      const unlockDate = ev.phases.find(p => p.num === st.phase)?.unlockDate || "";
+      return `
+        <div class="card" style="padding:10px; margin-bottom:7px; opacity:${locked ? 0.55 : 1}; border-color:${done ? "rgba(24,184,138,0.45)" : "var(--border)"};">
+          <div class="top-row">
+            <strong style="font-size:12.5px;">📖 ${escapeHtml(st.title)}</strong>
+            <span class="tag" style="${done ? "background:#18b88a; color:#fff;" : ""}">${done ? "✓読了済" : (locked ? `🔒${unlockDate.slice(5)}〜` : `第${st.phase}弾`)}</span>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px;">
+            <span style="font-size:10.5px; font-weight:900; color:var(--accent);">初回：💎+${st.rewardGems} / ${ev.currencyIcon}+${st.rewardMedals} / 🏆+${st.rewardMedals * 2}Pt</span>
+            <button class="btn-xs ${locked ? "" : "btn-primary"}" ${locked ? "disabled" : ""} onclick="openEventStory('${st.id}')">${done ? "回想" : "読む ▶"}</button>
           </div>
         </div>
-        <div style="display:flex; justify-content:flex-end; margin-top:6px;">
-          <button class="btn-xs ${locked ? "" : "btn-accent2"}" ${locked ? "disabled" : ""} onclick="startEventQuest('${q.id}')">⚔️ 狩猟へ出撃</button>
-        </div>
-      </div>
-    `;
-  }).join("");
+      `;
+    }).join("")}
+  `;
 }
 
+// ---------- ⚔️ 2. イベント狩猟（特効倍率リアルタイム反映） ----------
+function renderEventQuestList(ev, phase, bonusPct) {
+  const mult = 1 + bonusPct / 100;
+  document.getElementById("ev-body").innerHTML = `
+    <div class="card" style="padding:9px; margin-bottom:8px; background:var(--surface-sub); font-size:11px;">
+      ⚡ 現在のパーティ特効ボーナス：<strong>+${bonusPct}%</strong>（特効隊員を編成すると周回効率が大幅アップ！）
+    </div>
+    ${ev.quests.map(q => {
+      const locked = q.phase > phase;
+      const unlockDate = ev.phases.find(p => p.num === q.phase)?.unlockDate || "";
+      const enObj = (window.MF_DATA.ENEMIES || []).find(e => e.id === q.enemyId);
+      const thumb = enObj && window.MF_SPRITES.enemyHTML ? window.MF_SPRITES.enemyHTML(enObj, "thumb") : "";
+      const effMedals = Math.round(q.medals * mult);
+      const effPts = Math.round(q.medals * 2 * mult);
+      return `
+        <div class="card" style="padding:10px; margin-bottom:8px; opacity:${locked ? 0.55 : 1};">
+          <div style="display:flex; gap:9px; align-items:center;">
+            ${thumb}
+            <div style="flex:1;">
+              <div class="top-row"><strong style="font-size:12.5px;">${escapeHtml(q.title)}</strong><span class="rank-pill">⚡EN ${q.enCost}</span></div>
+              <div style="font-size:10.5px; color:var(--muted); margin-top:2px;">
+                推奨戦力 ${q.recPower} ｜ ${locked ? `🔒 ${unlockDate.slice(5)} 解禁` : `獲得：${ev.currencyIcon}×${effMedals} / 🏆+${effPts}Pt${bonusPct > 0 ? ` (特効+${bonusPct}%)` : ""}`}
+              </div>
+            </div>
+          </div>
+          <div style="display:flex; justify-content:flex-end; margin-top:6px;">
+            <button class="btn-xs ${locked ? "" : "btn-accent2"}" ${locked ? "disabled" : ""} onclick="startEventQuest('${q.id}')">⚔️ 狩猟へ出撃</button>
+          </div>
+        </div>
+      `;
+    }).join("")}
+  `;
+}
+
+// ---------- 💀 3. 高難度EXチャレンジ ----------
+function renderEventExList(ev, phase, prog) {
+  const list = getEventExChallenges(ev);
+  const teamPower = (state.party || []).reduce((s, id) => s + (typeof calcCharPower === "function" ? calcCharPower(id) : 0), 0);
+
+  document.getElementById("ev-body").innerHTML = `
+    <div class="card" style="padding:9px; margin-bottom:8px; background:linear-gradient(135deg, rgba(255,77,90,0.16), rgba(139,70,232,0.16)); border-color:#ff4d5a; font-size:11px;">
+      💀 <strong>高難度EXチャレンジ（EN消費なし）</strong><br>
+      強敵に挑む腕試しステージ！初回撃破で大量の結晶石・通貨・Pt・イベント限定称号を獲得できます（現在小隊戦力：${teamPower.toLocaleString()}）。
+    </div>
+    ${list.map(ex => {
+      const locked = ex.phase > phase;
+      const cleared = prog.clearedEx.includes(ex.id);
+      const unlockDate = ev.phases.find(p => p.num === ex.phase)?.unlockDate || "";
+      const enObj = (window.MF_DATA.ENEMIES || []).find(e => e.id === ex.enemyId);
+      const thumb = enObj && window.MF_SPRITES.enemyHTML ? window.MF_SPRITES.enemyHTML(enObj, "thumb") : "";
+      const rwParts = [`💎+${ex.reward.gems}`, `${ev.currencyIcon}+${ex.reward.medals}`, `🏆+${ex.reward.pts}Pt`];
+      if (ex.reward.cores) rwParts.push(`💠+${ex.reward.cores}`);
+      if (ex.reward.tickets) rwParts.push(`🎟️+${ex.reward.tickets}`);
+      if (ex.reward.titleName) rwParts.push(`🏅極称号`);
+
+      return `
+        <div class="card" style="padding:10px; margin-bottom:8px; border-color:${cleared ? "#18b88a" : "#ff4d79"}; opacity:${locked ? 0.55 : 1};">
+          <div style="display:flex; gap:10px; align-items:center;">
+            ${thumb}
+            <div style="flex:1;">
+              <div class="top-row">
+                <strong style="font-size:12.5px;">${escapeHtml(ex.title)}</strong>
+                <span class="tag" style="${cleared ? "background:#18b88a; color:#fff;" : "background:#ff4d5a; color:#fff;"}">${cleared ? "✓制覇済" : ex.rank}</span>
+              </div>
+              <div style="font-size:10px; color:var(--muted); margin:2px 0;">推奨戦力 ${ex.recPower.toLocaleString()} ｜ ${escapeHtml(ex.note)}</div>
+              <div style="font-size:10.5px; font-weight:900; color:var(--accent);">初回撃破：${rwParts.join(" / ")}</div>
+            </div>
+          </div>
+          <div style="display:flex; justify-content:flex-end; margin-top:6px;">
+            <button class="btn-xs ${locked ? "" : "btn-accent2"}" ${locked ? "disabled" : ""} onclick="startEventExBattle('${ex.id}')">
+              ${locked ? `🔒 ${unlockDate.slice(5)} 解禁` : (cleared ? "🔥 再挑戦する（EN 0）" : "💀 EX決戦へ挑む（EN 0）")}
+            </button>
+          </div>
+        </div>
+      `;
+    }).join("")}
+  `;
+}
+
+// ---------- 🏆 4. 累計イベントPt報酬トラック ＆ イベント任務 ----------
+function renderEventRewardsAndMissions(ev, prog) {
+  const milestones = getEventPtMilestones(ev);
+  const missions = getEventMissions(ev, prog);
+  const readyCount = getEventUnclaimedCount(ev);
+
+  document.getElementById("ev-body").innerHTML = `
+    <div class="card" style="padding:10px; margin-bottom:9px;">
+      <div class="top-row" style="margin-bottom:7px;">
+        <strong style="font-size:13px;">🏆 累計イベントPt報酬（現在 ${prog.points.toLocaleString()} / 5,000Pt）</strong>
+        <button class="btn-xs ${readyCount > 0 ? "btn-accent2" : ""}" ${readyCount > 0 ? "" : "disabled"} onclick="claimAllEventRewards()">
+          ✨ 一括受取（${readyCount}）
+        </button>
+      </div>
+      <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:6px;">
+        ${milestones.map(m => {
+          const done = prog.claimedPtMilestones.includes(m.pt);
+          const ready = !done && prog.points >= m.pt;
+          return `
+            <div style="background:var(--surface-sub); border:1.5px solid ${ready ? "#ffd13b" : (done ? "#18b88a" : "var(--border)")}; border-radius:10px; padding:7px 8px; opacity:${done ? 0.65 : 1};">
+              <div class="top-row" style="font-size:10px; margin-bottom:3px;">
+                <strong>${m.pt.toLocaleString()}Pt</strong>
+                <span>${done ? "✓済" : (ready ? "✨受取可" : "🔒")}</span>
+              </div>
+              <div style="font-size:11px; font-weight:900; margin-bottom:5px;">${m.icon} ${escapeHtml(m.label)}</div>
+              <button class="btn-xs ${ready ? "btn-primary" : ""}" style="width:100%;" ${ready ? "" : "disabled"} onclick="claimEventPtMilestone(${m.pt})">
+                ${done ? "受取済" : (ready ? "受け取る" : `あと${m.pt - prog.points}Pt`)}
+              </button>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    </div>
+
+    <div class="card" style="padding:10px;">
+      <strong style="font-size:13px; display:block; margin-bottom:7px;">📋 イベント限定ミッション</strong>
+      ${missions.map(ms => {
+        const claimed = prog.claimedMissions.includes(ms.id);
+        const ready = !claimed && ms.cur >= ms.max;
+        return `
+          <div class="top-row" style="background:var(--surface-sub); border:1.5px solid ${ready ? "#ffd13b" : "var(--border)"}; border-radius:9px; padding:8px 9px; margin-bottom:6px; opacity:${claimed ? 0.6 : 1};">
+            <div style="flex:1; min-width:0;">
+              <strong style="font-size:11.5px;">${escapeHtml(ms.title)}（${Math.min(ms.cur, ms.max)}/${ms.max}）</strong>
+              <div style="font-size:10px; color:var(--accent); font-weight:900;">報酬：${ms.rewardText} / 🏆+${ms.pts}Pt</div>
+            </div>
+            <button class="btn-xs ${ready ? "btn-accent2" : ""}" ${ready ? "" : "disabled"} onclick="claimEventMission('${ms.id}')">
+              ${claimed ? "✓済" : (ready ? "受取" : "進行中")}
+            </button>
+          </div>
+        `;
+      }).join("")}
+    </div>
+  `;
+}
+
+// ---------- 🎁 5. 豪華イベント交換所（目玉・育成・無制限の3カテゴリ） ----------
 function renderEventShopList(ev, phase, prog) {
-  document.getElementById("ev-body").innerHTML = ev.shop.map(it => {
-    const locked = it.phase > phase;
-    const bought = prog.boughtCounts[it.id] || 0;
-    const remain = Math.max(0, it.stock - bought);
-    const canBuy = !locked && remain > 0 && prog.medals >= it.price;
-    const unlockDate = ev.phases.find(p => p.num === it.phase)?.unlockDate || "";
+  const allItems = getEnhancedEventShop(ev);
+  const groups = [
+    { cat: "featured",  title: "👑 目玉限定報酬（限定カード・虹コア・称号）" },
+    { cat: "growth",    title: "📦 育成・スカウト支援物資" },
+    { cat: "unlimited", title: "♻️ 無制限交換（余剰通貨の消化用）" }
+  ];
+
+  document.getElementById("ev-body").innerHTML = groups.map(g => {
+    const items = allItems.filter(it => it.cat === g.cat);
+    if (items.length === 0) return "";
     return `
-      <div class="card" style="padding:10px; margin-bottom:7px; opacity:${locked || remain === 0 ? 0.55 : 1};">
-        <div class="top-row">
-          <strong style="font-size:12.5px;">${escapeHtml(it.name)}</strong>
-          <span class="tag">${locked ? `🔒${unlockDate.slice(5)}〜` : `残り ${remain}/${it.stock}`}</span>
-        </div>
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px;">
-          <span style="font-size:11px; font-weight:900; color:var(--accent);">${ev.currencyIcon} ${it.price}個</span>
-          <div style="display:flex; gap:5px;">
-            ${it.kind === "card" ? `<button class="btn-xs" onclick="openTacticCardDetail('${it.cardId}')">詳細</button>` : ""}
-            <button class="btn-xs ${canBuy ? "btn-primary" : ""}" ${canBuy ? "" : "disabled"} onclick="buyEventShopItem('${it.id}')">${remain === 0 ? "交換済" : "交換する"}</button>
-          </div>
+      <div class="card" style="padding:10px; margin-bottom:9px;">
+        <strong style="font-size:12.5px; display:block; margin-bottom:7px;">${g.title}</strong>
+        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:7px;">
+          ${items.map(it => {
+            const locked = it.phase > phase;
+            const bought = prog.boughtCounts[it.id] || 0;
+            const unlimited = it.stock >= 9999;
+            const remain = unlimited ? 9999 : Math.max(0, it.stock - bought);
+            const canBuy = !locked && remain > 0 && prog.medals >= it.price;
+            const unlockDate = ev.phases.find(p => p.num === it.phase)?.unlockDate || "";
+            return `
+              <div style="background:var(--surface-sub); border:1.5px solid ${g.cat === "featured" ? "#ffd13b" : "var(--border)"}; border-radius:10px; padding:8px 9px; opacity:${locked || remain === 0 ? 0.52 : 1};">
+                <div class="top-row" style="margin-bottom:4px;">
+                  <strong style="font-size:11.5px;">${escapeHtml(it.name)}</strong>
+                  <span class="tag">${locked ? `🔒${unlockDate.slice(5)}〜` : (unlimited ? "無制限" : `残 ${remain}/${it.stock}`)}</span>
+                </div>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-top:5px;">
+                  <span style="font-size:11px; font-weight:900; color:var(--accent);">${ev.currencyIcon} ${it.price}個</span>
+                  <div style="display:flex; gap:4px;">
+                    ${it.kind === "card" ? `<button class="btn-xs" onclick="openTacticCardDetail('${it.cardId}')">詳細</button>` : ""}
+                    <button class="btn-xs ${canBuy ? "btn-primary" : ""}" ${canBuy ? "" : "disabled"} onclick="buyEventShopItem('${it.id}')">${remain === 0 ? "交換済" : "交換する"}</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join("")}
         </div>
       </div>
     `;
   }).join("");
+}
+
+// ---------- 報酬付与・出撃・交換アクション ----------
+function applyEventRewardGrant(obj) {
+  if (!obj) return;
+  if (obj.gems) state.gems = (state.gems || 0) + obj.gems;
+  if (obj.credits) state.credits = (state.credits || 0) + obj.credits;
+  if (obj.tickets) state.cardTickets = (state.cardTickets || 0) + obj.tickets;
+  if (obj.books) state.expBooks = (state.expBooks || 0) + obj.books;
+  if (obj.cores) state.cores = (state.cores || 0) + obj.cores;
+  if (obj.gift) state.bondGifts = (state.bondGifts || 0) + obj.gift;
+  if (obj.rainbow) state.rainbowCores = (state.rainbowCores || 0) + obj.rainbow;
+  if (obj.ore) {
+    state.materials = state.materials || {};
+    state.materials["アーク結晶鉱"] = (state.materials["アーク結晶鉱"] || 0) + obj.ore;
+  }
+  if (obj.titleName) {
+    state.unlockedTitles = state.unlockedTitles || ["第7小隊・新任隊長"];
+    if (!state.unlockedTitles.includes(obj.titleName)) state.unlockedTitles.push(obj.titleName);
+  }
+}
+
+function claimEventPtMilestone(pt) {
+  const ev = getCurrentActiveEvent();
+  if (!ev) return;
+  const prog = ensureEventSave(ev.id);
+  const m = getEventPtMilestones(ev).find(x => x.pt === pt);
+  if (!m || prog.points < m.pt || prog.claimedPtMilestones.includes(m.pt)) return;
+
+  prog.claimedPtMilestones.push(m.pt);
+  const g = {};
+  g[m.kind] = m.qty;
+  if (m.titleName) g.titleName = m.titleName;
+  applyEventRewardGrant(g);
+
+  saveGame(); playSfx("gift");
+  renderEventView();
+  showToast(`🏆 ${m.pt.toLocaleString()}Pt達成報酬：${m.icon} ${m.label} を獲得！`);
+}
+
+function claimEventMission(missionId) {
+  const ev = getCurrentActiveEvent();
+  if (!ev) return;
+  const prog = ensureEventSave(ev.id);
+  const ms = getEventMissions(ev, prog).find(x => x.id === missionId);
+  if (!ms || ms.cur < ms.max || prog.claimedMissions.includes(ms.id)) return;
+
+  prog.claimedMissions.push(ms.id);
+  if (ms.medals) prog.medals += ms.medals;
+  if (ms.pts) prog.points += ms.pts;
+  applyEventRewardGrant(ms);
+
+  saveGame(); playSfx("gift");
+  renderEventView();
+  showToast(`📋 イベント任務達成！${ms.rewardText} / 🏆+${ms.pts}Pt`);
+}
+
+function claimAllEventRewards() {
+  const ev = getCurrentActiveEvent();
+  if (!ev) return;
+  const prog = ensureEventSave(ev.id);
+  let count = 0;
+
+  getEventMissions(ev, prog).forEach(ms => {
+    if (ms.cur >= ms.max && !prog.claimedMissions.includes(ms.id)) {
+      prog.claimedMissions.push(ms.id);
+      if (ms.medals) prog.medals += ms.medals;
+      if (ms.pts) prog.points += ms.pts;
+      applyEventRewardGrant(ms);
+      count++;
+    }
+  });
+  getEventPtMilestones(ev).forEach(m => {
+    if (prog.points >= m.pt && !prog.claimedPtMilestones.includes(m.pt)) {
+      prog.claimedPtMilestones.push(m.pt);
+      const g = {};
+      g[m.kind] = m.qty;
+      if (m.titleName) g.titleName = m.titleName;
+      applyEventRewardGrant(g);
+      count++;
+    }
+  });
+
+  if (count === 0) return;
+  saveGame(); playSfx("win");
+  renderEventView();
+  showToast(`✨ イベント報酬・任務をまとめて ${count}件 受取完了！`);
 }
 
 function startEventQuest(questId) {
@@ -260,9 +749,15 @@ function startEventQuest(questId) {
       questTitle: q.title,
       onWin: () => {
         const prog = ensureEventSave(ev.id);
-        prog.medals += q.medals;
+        const bonusPct = calcEventPartyBonusPct(ev);
+        const mult = 1 + bonusPct / 100;
+        const gainedMedals = Math.round(q.medals * mult);
+        const gainedPts = Math.round(q.medals * 2 * mult);
+        prog.medals += gainedMedals;
+        prog.points += gainedPts;
+        prog.questWins = (prog.questWins || 0) + 1;
         saveGame();
-        showToast(`${ev.currencyIcon} ${ev.currencyName} ×${q.medals} を獲得しました！`);
+        showToast(`${ev.currencyIcon}+${gainedMedals} / 🏆+${gainedPts}Pt 獲得！${bonusPct > 0 ? `（特効+${bonusPct}%）` : ""}`);
       }
     });
   };
@@ -270,10 +765,42 @@ function startEventQuest(questId) {
   else launch();
 }
 
+function startEventExBattle(exId) {
+  const ev = getCurrentActiveEvent();
+  if (!ev) return;
+  const ex = getEventExChallenges(ev).find(x => x.id === exId);
+  if (!ex || ex.phase > getCurrentEventPhase(ev)) return;
+
+  const launch = () => {
+    switchView("battle");
+    startBattle(ex.enemyId, {
+      returnView: "event",
+      hpMult: ex.hpMult,
+      atkMult: ex.atkMult,
+      questTitle: `${ex.title}【EX】`,
+      onWin: () => {
+        const prog = ensureEventSave(ev.id);
+        if (!prog.clearedEx.includes(ex.id)) {
+          prog.clearedEx.push(ex.id);
+          prog.medals += ex.reward.medals || 0;
+          prog.points += ex.reward.pts || 0;
+          applyEventRewardGrant(ex.reward);
+          saveGame();
+          showToast(`💀 ${ex.rank} 初回制覇！！ 💎+${ex.reward.gems} / ${ev.currencyIcon}+${ex.reward.medals} / 🏆+${ex.reward.pts}Pt！`);
+        } else {
+          showToast(`💀 ${ex.rank} 再挑戦クリア！`);
+        }
+      }
+    });
+  };
+  if (typeof showLoadingScreen === "function") showLoadingScreen(`${ex.title} へ突入中……`, launch, 620);
+  else launch();
+}
+
 function buyEventShopItem(itemId) {
   const ev = getCurrentActiveEvent();
   if (!ev) return;
-  const it = ev.shop.find(x => x.id === itemId);
+  const it = getEnhancedEventShop(ev).find(x => x.id === itemId);
   const prog = ensureEventSave(ev.id);
   if (!it || it.phase > getCurrentEventPhase(ev)) return;
   if ((prog.boughtCounts[it.id] || 0) >= it.stock || prog.medals < it.price) return;
@@ -283,14 +810,15 @@ function buyEventShopItem(itemId) {
 
   if (it.kind === "card") {
     state.ownedCards = state.ownedCards || {};
-    state.ownedCards[it.cardId] = Math.min(5, (state.ownedCards[it.cardId] || 0) + 1);
-  } else if (it.kind === "tickets") state.cardTickets = (state.cardTickets || 0) + it.qty;
-  else if (it.kind === "books") state.expBooks = (state.expBooks || 0) + it.qty;
-  else if (it.kind === "cores") state.cores = (state.cores || 0) + it.qty;
-  else if (it.kind === "gift") state.bondGifts = (state.bondGifts || 0) + it.qty;
-  else if (it.kind === "title") {
-    state.unlockedTitles = state.unlockedTitles || ["第7小隊・新任隊長"];
-    if (!state.unlockedTitles.includes(it.titleName)) state.unlockedTitles.push(it.titleName);
+    state.cardCopies = state.cardCopies || {};
+    if (!state.ownedCards[it.cardId]) state.ownedCards[it.cardId] = 1;
+    const prevCopies = Number(state.cardCopies[it.cardId] || 0);
+    state.cardCopies[it.cardId] = Math.min(3, prevCopies + 1);
+  } else {
+    const g = {};
+    if (it.kind === "title") g.titleName = it.titleName;
+    else g[it.kind] = it.qty;
+    applyEventRewardGrant(g);
   }
 
   saveGame(); playSfx("gift");
@@ -344,9 +872,10 @@ function advanceEventNovel() {
   if (!prog.clearedStories.includes(st.id)) {
     prog.clearedStories.push(st.id);
     prog.medals += st.rewardMedals;
+    prog.points += st.rewardMedals * 2;
     state.gems += st.rewardGems;
     saveGame(); playSfx("gift");
-    showToast(`📖 イベント話読了！💎+${st.rewardGems} / ${ev.currencyIcon}+${st.rewardMedals}`);
+    showToast(`📖 イベント話読了！💎+${st.rewardGems} / ${ev.currencyIcon}+${st.rewardMedals} / 🏆+${st.rewardMedals * 2}Pt`);
   }
   if (window.MF_AUDIO) window.MF_AUDIO.playBgm("home");
   renderEventView();
@@ -359,5 +888,9 @@ function closeEventNovel() {
   renderEventView();
 }
 
-// スクリプト読込時に解禁済みイベントカードを即座にカードプールへ反映
+window.claimEventPtMilestone = claimEventPtMilestone;
+window.claimEventMission = claimEventMission;
+window.claimAllEventRewards = claimAllEventRewards;
+window.startEventExBattle = startEventExBattle;
+
 syncEventUnlockedCards();
