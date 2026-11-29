@@ -3321,3 +3321,21 @@ body.pc-overlay-active .pc-side-nav {
   background: linear-gradient(135deg, #ff3e7f, #ffd13b, #00f0ff) !important;
   box-shadow: 0 0 10px #ff4d94 !important;
 }
+
+/* =========================================================
+   🃏 UR戦術カード専用プリズムバッジ＆発光枠（手札・図鑑・デッキ・交換所）
+   ========================================================= */
+.tcg-rar-badge.ur-badge,
+.ur-card-badge {
+  background: linear-gradient(115deg, #ff3e7f, #ffd13b, #00f0ff, #b565ff, #ff3e7f) !important;
+  background-size: 260% 260% !important;
+  animation: urPrismShift 3s ease infinite !important;
+  color: #11131a !important;
+  font-weight: 900 !important;
+  border: 1px solid rgba(255, 255, 255, 0.78) !important;
+}
+
+.tcg-card.ur-tactic-card {
+  border-color: #ff66b2 !important;
+  box-shadow: 0 0 14px rgba(255, 77, 166, 0.55), 0 0 24px rgba(0, 240, 255, 0.35) !important;
+}
