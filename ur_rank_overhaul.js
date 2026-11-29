@@ -1602,3 +1602,175 @@ window.patchBattleHandUrCards = function() {
     console.error("[patchBattleHandUrCards]", err);
   }
 };
+
+// =========================================================
+// 📖 カード図鑑 ＆ カード詳細「🌌 UR」完全対応パッチ
+// =========================================================
+(function installCardDexUrPatch() {
+  let dexUrOnlyMode = false;
+
+  function checkUrByCardId(cardId) {
+    if (!cardId) return false;
+    const pool = window.MF_CARDS?.TACTIC_CARDS || {};
+    const card = typeof cardId === "object" ? cardId : pool[cardId];
+    if (!card) return false;
+    if (typeof window.isUrCard === "function") return !!window.isUrCard(card);
+    return card.rarity === "UR" || !!card.isLimitedCard || !!card.isUltimateForge;
+  }
+
+  function extractCardIdFromTile(tile) {
+    if (!tile) return "";
+    if (tile.dataset?.cardId) return tile.dataset.cardId;
+    if (tile.dataset?.id) return tile.dataset.id;
+    const oc = tile.getAttribute("onclick") || "";
+    const m = oc.match(/open(?:Tactic)?CardDetail(?:Modal)?\(\s*['"]([^'"]+)['"]/);
+    if (m) return m[1];
+    const pool = window.MF_CARDS?.TACTIC_CARDS || {};
+    const text = tile.textContent || "";
+    const hit = Object.values(pool).find(c => c?.name && text.includes(c.name));
+    return hit ? hit.id : "";
+  }
+
+  function applyUrStylingToTile(tile, cardId) {
+    if (!tile) return;
+    tile.classList.add("ur-tactic-card");
+    tile.dataset.urPatched = "1";
+    const badges = tile.querySelectorAll(".tcg-rar-badge, .rank-pill, .tag, .rarity-badge, span");
+    let replaced = false;
+    badges.forEach(b => {
+      if (replaced || b.children.length > 0) return;
+      const t = (b.textContent || "").trim();
+      if (t === "SSR" || t === "★SSR" || t === "UR" || t === "🌌 UR") {
+        b.textContent = "🌌 UR";
+        b.classList.add("ur-badge", "ur-card-badge");
+        b.style.background = "linear-gradient(135deg, #ff4dff, #ffd13b, #00f0ff)";
+        b.style.color = "#111";
+        b.style.fontWeight = "900";
+        replaced = true;
+      }
+    });
+  }
+
+  function injectUrFilterButton(dexView) {
+    if (!dexView) return;
+    const ssrBtn = Array.from(dexView.querySelectorAll("button")).find(b => {
+      const t = (b.textContent || "").trim();
+      const oc = b.getAttribute("onclick") || "";
+      return (t === "SSR" || t === "★SSR") && (oc.includes("dexRarityFilter") || oc.includes("renderCardDexView") || oc.includes("setDexRarity"));
+    });
+    if (!ssrBtn || !ssrBtn.parentElement) return;
+
+    const bar = ssrBtn.parentElement;
+    // 他のレアリティボタンを押したらUR専用モードを解除
+    Array.from(bar.querySelectorAll("button")).forEach(b => {
+      if (b.id === "btn-dex-filter-ur" || b.dataset.urResetBound) return;
+      b.dataset.urResetBound = "1";
+      b.addEventListener("click", () => { dexUrOnlyMode = false; });
+    });
+
+    let urBtn = bar.querySelector("#btn-dex-filter-ur");
+    if (!urBtn) {
+      urBtn = document.createElement("button");
+      urBtn.id = "btn-dex-filter-ur";
+      urBtn.className = ssrBtn.className.replace(/\b(selected|btn-primary|active)\b/g, "").trim() || "select-chip";
+      urBtn.textContent = "🌌 UR";
+      urBtn.onclick = () => {
+        dexUrOnlyMode = true;
+        try { if (typeof dexRarityFilter !== "undefined") dexRarityFilter = "all"; } catch (_) {}
+        if (typeof playSfx === "function") playSfx("tap");
+        if (typeof window.renderCardDexView === "function") window.renderCardDexView();
+      };
+      bar.insertBefore(urBtn, ssrBtn);
+    }
+
+    if (dexUrOnlyMode) {
+      Array.from(bar.querySelectorAll("button")).forEach(b => b.classList.remove("selected", "btn-primary", "active"));
+      urBtn.classList.add("selected");
+      urBtn.style.background = "linear-gradient(135deg, #b565ff, #ff4dff)";
+      urBtn.style.color = "#fff";
+    } else {
+      urBtn.classList.remove("selected", "btn-primary", "active");
+      urBtn.style.background = "";
+      urBtn.style.color = "";
+    }
+  }
+
+  function patchCardDexDom() {
+    const grid = document.getElementById("dex-card-grid") || document.querySelector("#view-card-dex .card-grid, #view-dex .card-grid");
+    if (!grid) return;
+    const dexView = grid.closest(".view, section, div[id^='view-']") || grid.parentElement;
+    injectUrFilterButton(dexView);
+
+    const curFilter = (typeof dexRarityFilter !== "undefined") ? String(dexRarityFilter || "all").toUpperCase() : "ALL";
+    const tiles = Array.from(grid.children);
+    const urTiles = [];
+
+    tiles.forEach(tile => {
+      const cardId = extractCardIdFromTile(tile);
+      const isUr = checkUrByCardId(cardId);
+      if (isUr) {
+        applyUrStylingToTile(tile, cardId);
+        urTiles.push(tile);
+      }
+      if (dexUrOnlyMode) {
+        tile.style.display = isUr ? "" : "none";
+      } else if (curFilter === "SSR" && isUr) {
+        tile.style.display = "none";
+      } else {
+        tile.style.display = "";
+      }
+    });
+
+    // URカードを先頭へソート（元の相対順を維持）
+    for (let i = urTiles.length - 1; i >= 0; i--) {
+      grid.insertBefore(urTiles[i], grid.firstChild);
+    }
+  }
+
+  function patchCardDetailModalUr(cardOrId) {
+    const modal = document.querySelector(".modal-overlay.active");
+    if (!modal || !checkUrByCardId(cardOrId)) return;
+    modal.querySelectorAll(".tag, .rank-pill, .tcg-rar-badge, span").forEach(el => {
+      if (el.children.length > 0) return;
+      const t = (el.textContent || "").trim();
+      if (t === "SSR" || t === "★SSR") {
+        el.textContent = "🌌 UR";
+        el.classList.add("ur-badge");
+        el.style.background = "linear-gradient(135deg, #ff4dff, #ffd13b, #00f0ff)";
+        el.style.color = "#111";
+        el.style.fontWeight = "900";
+      }
+    });
+  }
+
+  function installHooks() {
+    if (typeof window.renderCardDexView === "function" && !window.renderCardDexView._urDexHooked) {
+      const orig = window.renderCardDexView;
+      window.renderCardDexView = function() {
+        const r = orig.apply(this, arguments);
+        setTimeout(patchCardDexDom, 0);
+        return r;
+      };
+      window.renderCardDexView._urDexHooked = true;
+      try { renderCardDexView = window.renderCardDexView; } catch (_) {}
+    }
+
+    ["openTacticCardDetail", "openCardDetailModal"].forEach(fn => {
+      if (typeof window[fn] === "function" && !window[fn]._urDexHooked) {
+        const orig = window[fn];
+        window[fn] = function(cardOrId) {
+          const r = orig.apply(this, arguments);
+          setTimeout(() => patchCardDetailModalUr(cardOrId), 15);
+          return r;
+        };
+        window[fn]._urDexHooked = true;
+      }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => setTimeout(installHooks, 180));
+  } else {
+    setTimeout(installHooks, 180);
+  }
+})();
