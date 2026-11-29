@@ -1,5 +1,5 @@
 // =========================================================
-// ⭐ ステップ2：手動限界突破 ＆ 完凸超過クレスト交換所システム
+// ⭐ ステップ2改：手動限界突破（5連星表示修正）＆ クレスト交換所バランス調整
 // =========================================================
 let lbDupeKeyCache = null;
 let lbLastDupeSnap = {};
@@ -17,15 +17,23 @@ const LB_CREST_RATES = {
   N: 2
 };
 
+// 交換所コスト大幅調整（虹コア300＋育成素材も簡単レベリング防止バランスへ）
 const LB_SHOP_ITEMS = [
-  { id: "rainbow_core", icon: "🌈", name: "虹の共鳴コア ×1",    desc: "どの隊員（主人公・限定SSR含む）でも手動で1段階限界突破できる万能コア", cost: 80 },
-  { id: "gems_160",     icon: "💎", name: "結晶石 ×160",        desc: "隊員スカウト1回分の結晶石", cost: 25 },
-  { id: "tickets_5",    icon: "🎟️", name: "戦術パック券 ×5",    desc: "戦術カードパック用チケット5枚", cost: 20 },
-  { id: "cores_15",     icon: "💠", name: "元素コア ×15",       desc: "隊員の昇格・ランク解放素材", cost: 15 },
-  { id: "books_60",     icon: "📘", name: "作戦記録 ×60",       desc: "隊員のレベル強化用アイテム", cost: 12 },
-  { id: "credits_30k",  icon: "🪙", name: "クレジット ×30,000", desc: "強化・ショップ用の軍資金", cost: 10 },
-  { id: "bouquet_5",    icon: "💐", name: "アーク花のブーケ ×5", desc: "隊員の絆ポイントを深める贈り物", cost: 15 }
+  { id: "rainbow_core", icon: "🌈", name: "虹の共鳴コア ×1",    desc: "どの隊員（主人公・限定SSR含む）でも手動で1段階限界突破できる最高位万能コア", cost: 300 },
+  { id: "gems_160",     icon: "💎", name: "結晶石 ×160",        desc: "隊員スカウト1回分の結晶石", cost: 45 },
+  { id: "tickets_5",    icon: "🎟️", name: "戦術パック券 ×5",    desc: "戦術カードパック用チケット5枚", cost: 40 },
+  { id: "cores_15",     icon: "💠", name: "元素コア ×15",       desc: "隊員の昇格・ランク解放＆カード強化素材", cost: 35 },
+  { id: "bouquet_5",    icon: "💐", name: "アーク花のブーケ ×5", desc: "隊員の絆ポイントを深める贈り物", cost: 35 },
+  { id: "books_60",     icon: "📘", name: "作戦記録 ×60",       desc: "隊員のレベル強化用アイテム", cost: 30 },
+  { id: "credits_30k",  icon: "🪙", name: "クレジット ×30,000", desc: "強化・ショップ用の軍資金", cost: 25 }
 ];
+
+function lbEsc(s) {
+  if (typeof escapeHtml === "function") return escapeHtml(s);
+  return String(s || "").replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+  }[c]));
+}
 
 function detectDupeKey() {
   if (lbDupeKeyCache) return lbDupeKeyCache;
@@ -34,7 +42,6 @@ function detectDupeKey() {
     "dupes", "limitBreaks", "charCopies", "charStars", "charTotsu", "charAwaken"
   ];
 
-  // 既存関数ソースから本物のキー名を自動検出（セーブデータ完全互換）
   try {
     const names = Object.keys(window).filter(k =>
       /char|growth|roster|gacha|scout|pull|limit|dupe|power|detail/i.test(k) &&
@@ -68,6 +75,7 @@ function ensureLbState() {
   if (typeof state === "undefined" || !state) return null;
   const key = detectDupeKey();
   if (!state[key] || typeof state[key] !== "object") state[key] = {};
+  if (!state.charDupes || typeof state.charDupes !== "object") state.charDupes = state[key];
   if (!state.charMemories || typeof state.charMemories !== "object") state.charMemories = {};
   if (typeof state.arcCrests !== "number") state.arcCrests = 0;
   if (typeof state.rainbowCores !== "number") state.rainbowCores = 0;
@@ -76,13 +84,18 @@ function ensureLbState() {
 
 function getDupeCount(charId) {
   const map = ensureLbState();
-  return map ? Math.min(5, Math.max(0, Number(map[charId] || 0))) : 0;
+  if (!map || !charId) return 0;
+  const v1 = Number(map[charId] || 0);
+  const v2 = Number(state?.charDupes?.[charId] || 0);
+  return Math.min(5, Math.max(0, Math.max(v1, v2)));
 }
 
 function setDupeCount(charId, val) {
   const map = ensureLbState();
-  if (!map) return;
-  map[charId] = Math.min(5, Math.max(0, Number(val || 0)));
+  if (!map || !charId) return;
+  const clamped = Math.min(5, Math.max(0, Number(val || 0)));
+  map[charId] = clamped;
+  if (state.charDupes) state.charDupes[charId] = clamped;
 }
 
 function getCharMemoryCount(charId) {
@@ -106,7 +119,6 @@ function syncDupeSnapshot() {
   });
 }
 
-// 記憶が必要上限(5 - 現在凸数)を超えて余っていたら自動でクレスト変換
 function convertOverflowMemories() {
   ensureLbState();
   if (!state) return 0;
@@ -125,7 +137,6 @@ function convertOverflowMemories() {
   return gainedCrests;
 }
 
-// ガチャ重複を検知 → 自動凸をキャンセルし「専用記憶」または「完凸クレスト」へ変換
 function processGachaDupeChanges() {
   const map = ensureLbState();
   if (!map || lbManualActionRunning) return;
@@ -141,14 +152,13 @@ function processGachaDupeChanges() {
     const curVal = Number(map[id] || 0);
     const delta = lbStashedDupes ? curVal : (curVal - prevReal);
 
-    // 退避していた場合は必ず元の凸数へ戻す
     if (lbStashedDupes) {
-      map[id] = Math.min(5, prevReal);
+      setDupeCount(id, Math.min(5, prevReal));
     }
 
     if (delta > 0) {
       changed = true;
-      map[id] = Math.min(5, prevReal);
+      setDupeCount(id, Math.min(5, prevReal));
       const curMem = getCharMemoryCount(id);
       const needForMax = Math.max(0, 5 - Math.min(5, prevReal) - curMem);
       const toMem = Math.min(delta, needForMax);
@@ -191,7 +201,6 @@ function processGachaDupeChanges() {
   }
 }
 
-// 手動限界突破の実行（source: "memory" | "rainbow"）
 function executeManualLimitBreak(charId, source = "memory") {
   const map = ensureLbState();
   if (!map || !charId) return;
@@ -204,11 +213,11 @@ function executeManualLimitBreak(charId, source = "memory") {
 
   if (source === "rainbow") {
     if ((state.rainbowCores || 0) < 1) {
-      showToast("🌈 虹の共鳴コアが足りません（クレスト交換所で入手できます）");
+      showToast("🌈 虹の共鳴コアが足りません（クレスト交換所で300クレストと交換できます）");
       return;
     }
     const ch = typeof getCharProfile === "function" ? getCharProfile(charId) : { name: charId };
-    if (!confirm(`🌈『虹の共鳴コア』を1個消費して、${ch.name}を限界突破（+${cur} → +${cur + 1}）しますか？`)) return;
+    if (!confirm(`🌈『虹の共鳴コア』を1個消費して、${ch.name}を限界突破（＋${cur} → ＋${cur + 1}）しますか？`)) return;
     state.rainbowCores -= 1;
   } else {
     const mem = getCharMemoryCount(charId);
@@ -228,7 +237,6 @@ function executeManualLimitBreak(charId, source = "memory") {
     if (typeof playSfx === "function") playSfx("win");
     if (typeof renderTopBar === "function") renderTopBar();
 
-    // 既存の隊員詳細・一覧画面を再描画してステータスと星表示を即更新
     refreshCharDetailScreen(charId);
     renderManualLimitBreakPanel();
 
@@ -254,30 +262,69 @@ function refreshCharDetailScreen(charId) {
   }
 }
 
-// 隊員詳細画面で現在開いているキャラIDを自動特定
+// 5連スターHTML生成（どのテーマでも5個すべてくっきり視認可能）
+function buildFiveStarHtml(cur) {
+  let out = "";
+  for (let i = 1; i <= 5; i++) {
+    const lit = i <= cur;
+    out += `<span style="display:inline-block; font-size:17px; line-height:1; margin:0 1.5px; color:${lit ? "#ffd13b" : "#7a869e"}; text-shadow:${lit ? "0 0 8px rgba(255,209,59,0.7)" : "none"};">${lit ? "★" : "☆"}</span>`;
+  }
+  return out;
+}
+
+// 既存の隊員詳細カード内の「限界突破」星表示が1個しか出ない/古い表記のときも同期補正
+function syncNativeLimitBreakStars(view, cur) {
+  if (!view) return;
+  const starsPlain = "★".repeat(cur) + "☆".repeat(Math.max(0, 5 - cur));
+  const nodes = view.querySelectorAll("*:not(#lb-manual-panel):not(#lb-manual-panel *)");
+  nodes.forEach(el => {
+    if (el.children.length > 0) return;
+    const txt = (el.textContent || "").trim();
+    if (!txt) return;
+    // 「限界突破：★1」「限界突破 ★」「凸：★」など1星だけになっている表示を5連スターへ統一
+    if (/^限界突破[:：]?\s*[★☆⭐]+\s*\d*$/.test(txt) || /^限界突破[:：]?\s*[＋+]?\d+(\s*\/\s*5)?$/.test(txt)) {
+      el.textContent = `限界突破：${starsPlain}（＋${cur}/5）`;
+    }
+  });
+}
+
+// 隊員詳細画面で現在開いているキャラIDを確実に特定
 function detectCurrentDetailCharId() {
   const heroBox = document.getElementById("cd-hero-box");
   if (!heroBox) return null;
   const view = heroBox.closest(".view, section");
   if (view && !view.classList.contains("active") && view.style.display === "none") return null;
 
+  const chars = Object.values(window.MF_DATA?.CHARACTERS || {});
+  const byId = id => (id && (id === "protagonist" || window.MF_DATA?.CHARACTERS?.[id])) ? id : null;
+
+  // 1. data属性・グローバル変数を優先チェック
+  const dsId = byId(heroBox.dataset?.charId || view?.dataset?.charId);
+  if (dsId) return dsId;
+
+  // 2. 画像alt・フォールバック・見出しテキストからキャラ名一致で特定
+  const candidates = [];
   const img = heroBox.querySelector("img");
-  let name = img ? String(img.getAttribute("alt") || "").trim() : "";
-  if (!name) {
-    const fb = heroBox.querySelector(".portrait-fallback span:last-child");
-    if (fb) name = String(fb.textContent || "").trim();
+  if (img && img.getAttribute("alt")) candidates.push(String(img.getAttribute("alt")).trim());
+  const fb = heroBox.querySelector(".portrait-fallback span:last-child");
+  if (fb && fb.textContent) candidates.push(String(fb.textContent).trim());
+  heroBox.querySelectorAll("h1, h2, h3, strong, .char-name").forEach(el => {
+    if (el.textContent) candidates.push(String(el.textContent).trim());
+  });
+
+  for (const raw of candidates) {
+    if (!raw) continue;
+    if (typeof state !== "undefined" && state && state.playerName && raw.includes(state.playerName)) return "protagonist";
+    const exact = chars.find(c => c.name === raw);
+    if (exact) return exact.id;
+    const partial = chars.find(c => c.name && raw.includes(c.name));
+    if (partial) return partial.id;
   }
-  if (name) {
-    if (typeof state !== "undefined" && state && name === state.playerName) return "protagonist";
-    const found = Object.values(window.MF_DATA?.CHARACTERS || {}).find(c => c.name === name);
-    if (found) return found.id;
-  }
-  if (typeof window.currentCharId === "string") return window.currentCharId;
-  if (typeof window.selectedCharId === "string") return window.selectedCharId;
-  return lbLastCharId;
+
+  return byId(window.currentCharId) || byId(window.selectedCharId) || byId(window.detailCharId) || lbLastCharId;
 }
 
-// 隊員詳細画面に「⭐ 手動限界突破パネル」を描画
+// 隊員詳細画面に「⭐ 手動限界突破パネル」を描画（5連スターを常に明確表示）
 function renderManualLimitBreakPanel() {
   const heroBox = document.getElementById("cd-hero-box");
   if (!heroBox) return;
@@ -294,18 +341,18 @@ function renderManualLimitBreakPanel() {
   const mem = getCharMemoryCount(charId);
   const rainbow = state?.rainbowCores || 0;
   const crests = state?.arcCrests || 0;
-  const stars = "★".repeat(cur) + "☆".repeat(Math.max(0, 5 - cur));
   const isMax = cur >= 5;
 
   lbDomUpdating = true;
   try {
+    syncNativeLimitBreakStars(view, cur);
+
     let panel = document.getElementById("lb-manual-panel");
     if (!panel) {
       panel = document.createElement("div");
       panel.id = "lb-manual-panel";
       panel.className = "card lb-panel";
 
-      // 既存の「限界突破：」を含むカードの直後に挿入（なければヒーローカードの直後）
       const cards = Array.from(view.querySelectorAll(".card"));
       const targetCard = cards.find(c => c.textContent && c.textContent.includes("限界突破")) || heroBox.closest(".card");
       if (targetCard && targetCard.parentNode) {
@@ -316,10 +363,18 @@ function renderManualLimitBreakPanel() {
     }
 
     panel.innerHTML = `
-      <div class="top-row" style="margin-bottom:5px;">
-        <strong style="font-size:12.5px;">⭐ 手動限界突破（${escapeHtml(ch.name)}）</strong>
-        <span class="rank-pill" style="background:${isMax ? "#ffd13b" : "var(--surface-sub)"};">${stars} ＋${cur}/5</span>
+      <div class="top-row" style="margin-bottom:6px; gap:6px; flex-wrap:wrap;">
+        <strong style="font-size:12.5px;">⭐ 手動限界突破（${lbEsc(ch.name)}）</strong>
+        <span class="rank-pill" style="background:${isMax ? "#ffd13b" : "var(--surface-sub)"}; color:${isMax ? "#111" : "var(--ink)"}; font-weight:900;">
+          凸 ＋${cur} / 5${isMax ? " MAX" : ""}
+        </span>
       </div>
+
+      <div style="display:flex; align-items:center; justify-content:space-between; background:var(--surface-sub); border:1.5px solid ${isMax ? "#ffd13b" : "var(--border)"}; border-radius:9px; padding:6px 10px; margin-bottom:6px;">
+        <span style="font-size:10.5px; font-weight:800; color:var(--muted);">突破ランク</span>
+        <div style="display:flex; align-items:center; white-space:nowrap;">${buildFiveStarHtml(cur)}</div>
+      </div>
+
       <div class="lb-stock-row">
         <span>✨ 専用記憶：<strong>${mem}個</strong></span>
         <span>🌈 虹コア：<strong>${rainbow}個</strong></span>
@@ -349,7 +404,6 @@ function renderManualLimitBreakPanel() {
   }
 }
 
-// スカウト画面・ショップ画面にも交換所へのショートカットバーを自動配置
 function renderCrestBanners() {
   ensureLbState();
   const crests = state?.arcCrests || 0;
@@ -385,7 +439,6 @@ function renderCrestBanners() {
   }
 }
 
-// ---------- 💠 スター・クレスト交換所モーダル ----------
 function ensureCrestShopModal() {
   let modal = document.getElementById("modal-crest-shop");
   if (!modal) {
@@ -402,7 +455,7 @@ function ensureCrestShopModal() {
         </div>
         <div id="crest-shop-wallet" class="lb-wallet-box"></div>
         <div style="font-size:10.5px; color:var(--muted); text-align:left; margin:6px 0 8px; line-height:1.45;">
-          完凸（＋5）済みの隊員がスカウトで重複すると自動でクレストに変換されます（限定SSR:+80 / SSR:+50 / SR:+15 / R:+5 / N:+2）。
+          完凸（＋5）済みの隊員や3枚超過カードの重複分が自動でクレストに変換されます（限定SSR:+80 / SSR:+50 / SR:+15 / R:+5 / N:+2）。
         </div>
         <div id="crest-shop-list"></div>
       </div>
@@ -463,6 +516,10 @@ function buyCrestShopItem(itemId) {
     showToast("💠 スター・クレストが足りません");
     return;
   }
+  if (itemId === "rainbow_core") {
+    if (!confirm(`💠 スター・クレスト ${it.cost} を消費して『🌈 虹の共鳴コア ×1』と交換しますか？`)) return;
+  }
+
   state.arcCrests -= it.cost;
   if (itemId === "rainbow_core") state.rainbowCores = (state.rainbowCores || 0) + 1;
   else if (itemId === "gems_160") state.gems = (state.gems || 0) + 160;
@@ -481,7 +538,6 @@ function buyCrestShopItem(itemId) {
   showToast(`✨ ${it.name} と交換しました！`);
 }
 
-// グローバル公開
 window.executeManualLimitBreak = executeManualLimitBreak;
 window.openCrestShopModal = openCrestShopModal;
 window.closeCrestShopModal = closeCrestShopModal;
@@ -494,12 +550,24 @@ window.MF_LIMIT_BREAK = {
   renderCrestBanners
 };
 
-// ---------- 安全フック（既存 gacha.js / growth.js / saveGame に自動接続） ----------
 (function installLimitBreakHooks() {
   ensureLbState();
   syncDupeSnapshot();
 
-  // 1. saveGame 監視フック（自動凸を確実にキャッチして記憶・クレストへ振替）
+  // 隊員詳細を開く関数をフックして、開いたキャラIDを確実に保持
+  ["renderCharDetail", "showCharDetail", "openCharDetail", "renderCharDetailView"].forEach(fnName => {
+    const orig = window[fnName];
+    if (typeof orig === "function" && !orig._lbIdHooked) {
+      window[fnName] = function(charId) {
+        if (typeof charId === "string" && charId) lbLastCharId = charId;
+        const r = orig.apply(this, arguments);
+        setTimeout(() => renderManualLimitBreakPanel(), 20);
+        return r;
+      };
+      window[fnName]._lbIdHooked = true;
+    }
+  });
+
   if (typeof window.saveGame === "function" && !window.saveGame._lbHooked) {
     const origSave = window.saveGame;
     window.saveGame = function() {
@@ -512,7 +580,6 @@ window.MF_LIMIT_BREAK = {
     window.saveGame._lbHooked = true;
   }
 
-  // 2. スカウト実行関数の自動ラップ（既に5凸の完凸キャラ重複も10連単位で漏れなくカウント）
   const gachaFnNames = Object.keys(window).filter(k =>
     typeof window[k] === "function" &&
     /^(pull|do|run|exec|roll|draw|perform|start)?(Char)?(Gacha|Scout|Summon)/i.test(k) &&
@@ -525,7 +592,6 @@ window.MF_LIMIT_BREAK = {
     window[fnName] = function() {
       const map = ensureLbState();
       if (map && !lbStashedDupes) {
-        // 実行中だけ凸数を一時0退避（Math.min(5,...)の頭打ちを回避し、正確な重複回数を計測）
         lbStashedDupes = {};
         Object.keys(map).forEach(id => { lbStashedDupes[id] = Number(map[id] || 0); map[id] = 0; });
       }
@@ -541,7 +607,6 @@ window.MF_LIMIT_BREAK = {
     window[fnName]._lbHooked = true;
   });
 
-  // 3. 画面切替＆隊員詳細のDOM変化を監視してパネルを自動描画
   if (typeof window.switchView === "function" && !window.switchView._lbHooked) {
     const origSwitch = window.switchView;
     window.switchView = function() {
