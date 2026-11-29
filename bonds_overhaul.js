@@ -1548,3 +1548,107 @@ window.renderAffinityView = renderBondsViewOverhaul;
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();
+
+// =========================================================
+// 🏅 絆レベル ⇄ 称号 完全同期パッチ（Lv.3〜Lv.20＆全保存キー統一）
+// =========================================================
+(function installBondTitleSync() {
+  const BOND_TITLE_TIERS = [
+    { lv: 3,  fmt: (n) => `💕 ${n}の信頼` },
+    { lv: 5,  fmt: (n) => `💖 ${n}の相棒` },
+    { lv: 8,  fmt: (n) => `💓 ${n}の理解者` },
+    { lv: 10, fmt: (n) => `💗 ${n}と結ばれし絆` },
+    { lv: 12, fmt: (n) => `💞 ${n}の大切な人` },
+    { lv: 15, fmt: (n) => `✨ ${n}の誓いの相手` },
+    { lv: 20, fmt: (n) => `👑 ${n}の永遠の半身` }
+  ];
+
+  function getUnifiedBondLv(charId) {
+    if (typeof window.boGetLevel === "function") return Number(window.boGetLevel(charId) || 1);
+    if (typeof window.getBondLevel === "function") return Number(window.getBondLevel(charId) || 1);
+    const map = state?.bonds || state?.bondPoints || state?.charBonds || {};
+    const pts = Number(map[charId] || 0);
+    if (pts >= 100) return Math.min(20, 5 + Math.floor((pts - 100) / 40));
+    if (pts >= 65) return 4;
+    if (pts >= 35) return 3;
+    if (pts >= 15) return 2;
+    return 1;
+  }
+
+  function syncBondTitlesNow(showNotify = false) {
+    if (typeof state === "undefined" || !state) return 0;
+
+    // unlockedTitles と titles を1つに統合してズレを防止
+    const merged = new Set(["第7小隊・新任隊長"]);
+    if (Array.isArray(state.unlockedTitles)) state.unlockedTitles.forEach(t => t && merged.add(t));
+    if (Array.isArray(state.titles)) state.titles.forEach(t => t && merged.add(t));
+    if (state.activeTitle) merged.add(state.activeTitle);
+    if (state.title) merged.add(state.title);
+
+    const chars = window.MF_DATA?.CHARACTERS || {};
+    const ownedSet = new Set([
+      ...(state.ownedChars || []),
+      ...Object.keys(state.bonds || {}),
+      ...Object.keys(state.bondPoints || {}),
+      ...Object.keys(state.charBonds || {})
+    ]);
+
+    const newlyAdded = [];
+    ownedSet.forEach(charId => {
+      if (!charId || charId === "protagonist") return;
+      const ch = chars[charId];
+      if (!ch?.name) return;
+      const lv = getUnifiedBondLv(charId);
+      BOND_TITLE_TIERS.forEach(tier => {
+        if (lv >= tier.lv) {
+          const titleStr = tier.fmt(ch.name);
+          if (!merged.has(titleStr)) {
+            merged.add(titleStr);
+            newlyAdded.push(titleStr);
+          }
+        }
+      });
+    });
+
+    const list = Array.from(merged);
+    state.unlockedTitles = list;
+    state.titles = list;
+
+    // 装備中称号のキー（activeTitle / title）も同期
+    const curTitle = state.activeTitle || state.title || list[0];
+    state.activeTitle = curTitle;
+    state.title = curTitle;
+
+    if (newlyAdded.length > 0) {
+      if (typeof saveGame === "function") try { saveGame(); } catch (_) {}
+      if (showNotify && typeof showToast === "function") {
+        showToast(
+          newlyAdded.length === 1
+            ? `🏅 絆称号『${newlyAdded[0]}』を解放しました！`
+            : `🏅 絆レベルに応じた称号を ${newlyAdded.length}件 解放しました！`
+        );
+      }
+    }
+    return newlyAdded.length;
+  }
+
+  // 絆加算・称号モーダル・IDカード画面・ホーム描画のたびに自動同期
+  ["boAddPts", "boOpenTitleModal", "cfRenderIdCardModal", "openTitleModal", "cfRenderHomeWidgets"].forEach(fnName => {
+    if (typeof window[fnName] === "function" && !window[fnName]._bondTitleSynced) {
+      const orig = window[fnName];
+      window[fnName] = function() {
+        syncBondTitlesNow(false);
+        const r = orig.apply(this, arguments);
+        if (fnName === "boAddPts") syncBondTitlesNow(true);
+        return r;
+      };
+      window[fnName]._bondTitleSynced = true;
+    }
+  });
+
+  window.syncBondTitlesNow = syncBondTitlesNow;
+
+  const boot = () => setTimeout(() => syncBondTitlesNow(false), 360);
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
