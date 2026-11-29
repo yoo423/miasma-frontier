@@ -1,5 +1,5 @@
 // =========================================================
-// 🏅 戦術報酬ハブ（2.実績・アチーブメント / 3.前線派遣 / 5.週替わり戦術チャレンジ）
+// 🏅 戦術報酬ハブ（2.実績92項目 / 3.前線派遣 / 5.週替わり戦術チャレンジ）
 // =========================================================
 let rhActiveTab = "ach"; // "ach" | "dispatch" | "weekly"
 let rhAchFilter = "all"; // "all" | "battle" | "growth" | "collect" | "endgame"
@@ -45,7 +45,7 @@ function rhEnsureState() {
   }
 }
 
-// ---------- 🏆 2. 実績・アチーブメント定義（序盤〜終焉まで全36項目） ----------
+// ---------- 🏆 2. 実績・アチーブメント用ヘルパー ----------
 function rhCountCharsWithLv(minLv) {
   return Object.values(state?.charLevels || {}).filter(v => Number(v || 0) >= minLv).length;
 }
@@ -63,67 +63,169 @@ function rhCountBondsAt(minPt) {
 function rhCountOwnedCards() {
   return Object.values(state?.ownedCards || {}).filter(v => Number(v || 0) > 0).length;
 }
+function rhCountMaxLvCards() {
+  const lvMap = state?.cardLevels || state?.ownedCards || {};
+  return Object.values(lvMap).filter(v => Number(v || 0) >= 5).length;
+}
+function rhGetTeamPower() {
+  if (typeof calcCharPower !== "function") return 0;
+  return (state?.party || []).reduce((s, id) => s + Number(calcCharPower(id) || 0), 0);
+}
+function rhCountUrChars() {
+  const owned = state?.ownedChars || [];
+  return owned.filter(id => typeof window.isUrCharacter === "function" ? window.isUrCharacter(id) : !!window.MF_DATA?.CHARACTERS?.[id]?.limited).length;
+}
+function rhGetCampSumLv() {
+  const c = state?.camp || {};
+  return Number(c.minerLv || 1) + Number(c.smelterLv || 1) + Number(c.labLv || 1);
+}
+function rhGetTowerBest() {
+  return Number(state?.endgame?.towerClearedFloor ?? state?.towerMaxFloor ?? 0);
+}
+function rhGetRaidBest() {
+  return Number(state?.endgame?.raidBestScore ?? state?.raidBestScore ?? 0);
+}
+function rhGetRaidSecretCnt() {
+  return Array.isArray(state?.endgame?.discoveredRaidRanks) ? state.endgame.discoveredRaidRanks.length : 0;
+}
+function rhGetReclaimPct() {
+  try {
+    if (window.MF_GOALS?.calcReclaimRate) return Math.floor(window.MF_GOALS.calcReclaimRate().pct || 0);
+  } catch (_) {}
+  return 0;
+}
 
+// ---------- 🏆 実績・アチーブメント定義（全92項目：序盤〜無限深淵まで完全網羅） ----------
 const RH_ACHIEVEMENTS = [
-  // バトル戦術
-  { id: "react_15",   cat: "battle",  title: "元素共鳴の入門者",    desc: "元素反応を累計15回発動",      target: 15,   get: () => state.achStats.reactions, gems: 160, tk: 2, cr: 0, rb: 0 },
-  { id: "react_80",   cat: "battle",  title: "元素反応マスター",    desc: "元素反応を累計80回発動",      target: 80,   get: () => state.achStats.reactions, gems: 320, tk: 3, cr: 0, rb: 0 },
-  { id: "react_250",  cat: "battle",  title: "元素を統べる指揮官",  desc: "元素反応を累計250回発動",     target: 250,  get: () => state.achStats.reactions, gems: 480, tk: 5, cr: 10, rb: 0 },
-  { id: "react_600",  cat: "battle",  title: "六元素の極致",        desc: "元素反応を累計600回発動",     target: 600,  get: () => state.achStats.reactions, gems: 800, tk: 8, cr: 20, rb: 0 },
-  { id: "chain_15",   cat: "battle",  title: "三連撃の呼吸",        desc: "3連チェインを累計15回発動",   target: 15,   get: () => state.achStats.chains3,   gems: 160, tk: 2, cr: 0, rb: 0 },
-  { id: "chain_100",  cat: "battle",  title: "途切れぬ連撃陣",      desc: "3連チェインを累計100回発動",  target: 100,  get: () => state.achStats.chains3,   gems: 360, tk: 4, cr: 0, rb: 0 },
-  { id: "chain_300",  cat: "battle",  title: "神速タクティシャン",  desc: "3連チェインを累計300回発動",  target: 300,  get: () => state.achStats.chains3,   gems: 640, tk: 6, cr: 15, rb: 0 },
-  { id: "part_5",     cat: "battle",  title: "弱点粉砕ハンター",    desc: "ボスの部位破壊を累計5回達成", target: 5,    get: () => state.achStats.partBreaks, gems: 200, tk: 2, cr: 0, rb: 0 },
-  { id: "part_30",    cat: "battle",  title: "解体スペシャリスト",  desc: "ボスの部位破壊を累計30回達成",target: 30,   get: () => state.achStats.partBreaks, gems: 420, tk: 4, cr: 10, rb: 0 },
-  { id: "part_100",   cat: "battle",  title: "完全粉砕の狩人",      desc: "ボスの部位破壊を累計100回達成",target: 100, get: () => state.achStats.partBreaks, gems: 800, tk: 8, cr: 25, rb: 0 },
-  { id: "hunt_15",    cat: "battle",  title: "霧獣掃討・初段",      desc: "討伐バトルに累計15勝",        target: 15,   get: () => state.achStats.hunts,     gems: 160, tk: 2, cr: 0, rb: 0 },
-  { id: "hunt_80",    cat: "battle",  title: "歴戦の討伐隊長",      desc: "討伐バトルに累計80勝",        target: 80,   get: () => state.achStats.hunts,     gems: 400, tk: 4, cr: 10, rb: 0 },
-  { id: "hunt_250",   cat: "battle",  title: "不敗の開拓英雄",      desc: "討伐バトルに累計250勝",       target: 250,  get: () => state.achStats.hunts,     gems: 800, tk: 8, cr: 25, rb: 0 },
+  // ===== ⚔️ バトル戦術（22項目） =====
+  { id: "react_15",   cat: "battle",  title: "元素共鳴の入門者",      desc: "元素反応を累計15回発動",        target: 15,    get: () => state.achStats.reactions,  gems: 80,  tk: 1, cr: 0,  rb: 0 },
+  { id: "react_80",   cat: "battle",  title: "元素反応マスター",      desc: "元素反応を累計80回発動",        target: 80,    get: () => state.achStats.reactions,  gems: 140, tk: 2, cr: 0,  rb: 0 },
+  { id: "react_250",  cat: "battle",  title: "元素を統べる指揮官",    desc: "元素反応を累計250回発動",       target: 250,   get: () => state.achStats.reactions,  gems: 220, tk: 3, cr: 10, rb: 0 },
+  { id: "react_600",  cat: "battle",  title: "六元素の極致",          desc: "元素反応を累計600回発動",       target: 600,   get: () => state.achStats.reactions,  gems: 320, tk: 5, cr: 20, rb: 0 },
+  { id: "react_1500", cat: "battle",  title: "万象共鳴の覇者",        desc: "元素反応を累計1,500回発動",     target: 1500,  get: () => state.achStats.reactions,  gems: 450, tk: 6, cr: 35, rb: 0 },
+  { id: "react_3000", cat: "battle",  title: "星晶元素の絶対神",      desc: "元素反応を累計3,000回発動",     target: 3000,  get: () => state.achStats.reactions,  gems: 650, tk: 8, cr: 60, rb: 1 },
 
-  // 育成・開拓
-  { id: "lv40_1",     cat: "growth",  title: "精鋭への第一歩",      desc: "Lv.40以上の隊員を1名育成",    target: 1,    get: () => rhCountCharsWithLv(40),   gems: 160, tk: 2, cr: 0, rb: 0 },
-  { id: "lv40_4",     cat: "growth",  title: "主力小隊・確立",      desc: "Lv.40以上の隊員を4名育成",    target: 4,    get: () => rhCountCharsWithLv(40),   gems: 320, tk: 3, cr: 0, rb: 0 },
-  { id: "lv60_1",     cat: "growth",  title: "熟練オペレーター",    desc: "Lv.60以上の隊員を1名育成",    target: 1,    get: () => rhCountCharsWithLv(60),   gems: 240, tk: 3, cr: 0, rb: 0 },
-  { id: "lv60_4",     cat: "growth",  title: "最前線の精鋭部隊",    desc: "Lv.60以上の隊員を4名育成",    target: 4,    get: () => rhCountCharsWithLv(60),   gems: 480, tk: 5, cr: 10, rb: 0 },
-  { id: "lv80_1",     cat: "growth",  title: "極みに達した一振",    desc: "Lv.80到達の隊員を1名育成",    target: 1,    get: () => rhCountCharsWithLv(80),   gems: 480, tk: 5, cr: 15, rb: 0 },
-  { id: "lv80_4",     cat: "growth",  title: "最強小隊・完成",      desc: "Lv.80到達の隊員を4名育成",    target: 4,    get: () => rhCountCharsWithLv(80),   gems: 960, tk: 10, cr: 30, rb: 1 },
-  { id: "lv80_8",     cat: "growth",  title: "伝説の大隊指揮官",    desc: "Lv.80到達の隊員を8名育成",    target: 8,    get: () => rhCountCharsWithLv(80),   gems: 1600, tk: 15, cr: 50, rb: 1 },
-  { id: "dupe_5",     cat: "growth",  title: "共鳴の開花",          desc: "隊員の限界突破を累計5回達成", target: 5,    get: () => rhCountTotalDupes(),      gems: 320, tk: 3, cr: 0, rb: 0 },
-  { id: "dupe_20",    cat: "growth",  title: "覚醒の指揮官",        desc: "隊員の限界突破を累計20回達成",target: 20,   get: () => rhCountTotalDupes(),      gems: 640, tk: 6, cr: 20, rb: 0 },
-  { id: "pio_10",     cat: "growth",  title: "前線基地の拡大",      desc: "開拓Lv.10に到達",             target: 10,   get: () => Number(state.playerRank || 1), gems: 320, tk: 3, cr: 0, rb: 0 },
-  { id: "pio_16",     cat: "growth",  title: "極限開拓領域の主",    desc: "開拓Lv.16に到達",             target: 16,   get: () => Number(state.playerRank || 1), gems: 640, tk: 6, cr: 15, rb: 0 },
-  { id: "pio_25",     cat: "growth",  title: "新世界の開拓王",      desc: "開拓Lv.25に到達",             target: 25,   get: () => Number(state.playerRank || 1), gems: 1200, tk: 10, cr: 30, rb: 1 },
+  { id: "chain_15",   cat: "battle",  title: "三連撃の呼吸",          desc: "3連チェインを累計15回発動",     target: 15,    get: () => state.achStats.chains3,    gems: 80,  tk: 1, cr: 0,  rb: 0 },
+  { id: "chain_100",  cat: "battle",  title: "途切れぬ連撃陣",        desc: "3連チェインを累計100回発動",    target: 100,   get: () => state.achStats.chains3,    gems: 160, tk: 2, cr: 0,  rb: 0 },
+  { id: "chain_300",  cat: "battle",  title: "神速タクティシャン",    desc: "3連チェインを累計300回発動",    target: 300,   get: () => state.achStats.chains3,    gems: 280, tk: 4, cr: 15, rb: 0 },
+  { id: "chain_800",  cat: "battle",  title: "疾風怒濤の戦術家",      desc: "3連チェインを累計800回発動",    target: 800,   get: () => state.achStats.chains3,    gems: 420, tk: 6, cr: 30, rb: 0 },
+  { id: "chain_2000", cat: "battle",  title: "無限連撃の伝説",        desc: "3連チェインを累計2,000回発動",  target: 2000,  get: () => state.achStats.chains3,    gems: 600, tk: 8, cr: 50, rb: 1 },
 
-  // 収集・絆・派遣
-  { id: "card_30",    cat: "collect", title: "戦術書コレクター",    desc: "戦術カードを30種収集",        target: 30,   get: () => rhCountOwnedCards(),      gems: 200, tk: 3, cr: 0, rb: 0 },
-  { id: "card_65",    cat: "collect", title: "戦術アーカイブ司書",  desc: "戦術カードを65種収集",        target: 65,   get: () => rhCountOwnedCards(),      gems: 480, tk: 5, cr: 10, rb: 0 },
-  { id: "card_95",    cat: "collect", title: "全戦術の究明者",      desc: "戦術カードを95種収集",        target: 95,   get: () => rhCountOwnedCards(),      gems: 960, tk: 10, cr: 25, rb: 0 },
-  { id: "bond5_1",    cat: "collect", title: "揺るがぬ誓い",        desc: "絆Lv.5の隊員を1名達成",       target: 1,    get: () => rhCountBondsAt(100),      gems: 320, tk: 3, cr: 0, rb: 0 },
-  { id: "bond5_5",    cat: "collect", title: "小隊の絶対的絆",      desc: "絆Lv.5の隊員を5名達成",       target: 5,    get: () => rhCountBondsAt(100),      gems: 800, tk: 8, cr: 20, rb: 0 },
-  { id: "disp_5",     cat: "collect", title: "遠征ロジスティクス",  desc: "前線派遣を累計5回完了",       target: 5,    get: () => state.achStats.dispatchesDone, gems: 160, tk: 2, cr: 0, rb: 0 },
-  { id: "disp_30",    cat: "collect", title: "広域補給網の司令塔",  desc: "前線派遣を累計30回完了",      target: 30,   get: () => state.achStats.dispatchesDone, gems: 480, tk: 5, cr: 15, rb: 0 },
+  { id: "part_5",     cat: "battle",  title: "弱点粉砕ハンター",      desc: "ボスの部位破壊を累計5回達成",   target: 5,     get: () => state.achStats.partBreaks, gems: 100, tk: 1, cr: 0,  rb: 0 },
+  { id: "part_30",    cat: "battle",  title: "解体スペシャリスト",    desc: "ボスの部位破壊を累計30回達成",  target: 30,    get: () => state.achStats.partBreaks, gems: 180, tk: 3, cr: 10, rb: 0 },
+  { id: "part_100",   cat: "battle",  title: "完全粉砕の狩人",        desc: "ボスの部位破壊を累計100回達成", target: 100,   get: () => state.achStats.partBreaks, gems: 320, tk: 5, cr: 25, rb: 0 },
+  { id: "part_250",   cat: "battle",  title: "装甲解体の鬼神",        desc: "ボスの部位破壊を累計250回達成", target: 250,   get: () => state.achStats.partBreaks, gems: 480, tk: 7, cr: 45, rb: 0 },
+  { id: "part_500",   cat: "battle",  title: "万獣破壊の覇王",        desc: "ボスの部位破壊を累計500回達成", target: 500,   get: () => state.achStats.partBreaks, gems: 700, tk: 10, cr: 70, rb: 1 },
 
-  // 超難度エンドコンテンツ（極限・災厄・終焉）
-  { id: "t2_3",       cat: "endgame", title: "極限を歩む者",        desc: "★★極限を累計3回撃破",         target: 3,    get: () => state.achStats.tier2Clears, gems: 400, tk: 4, cr: 10, rb: 0 },
-  { id: "t3_1",       cat: "endgame", title: "災厄を退けし刃",      desc: "★★★災厄を初めて撃破",         target: 1,    get: () => state.achStats.tier3Clears, gems: 640, tk: 6, cr: 15, rb: 0 },
-  { id: "t3_10",      cat: "endgame", title: "災厄殲滅プロトコル",  desc: "★★★災厄を累計10回撃破",       target: 10,   get: () => state.achStats.tier3Clears, gems: 1200, tk: 10, cr: 30, rb: 1 },
-  { id: "t4_1",       cat: "endgame", title: "終焉を越えし開拓者",  desc: "★★★★終焉を初めて撃破",        target: 1,    get: () => state.achStats.tier4Clears, gems: 1600, tk: 12, cr: 40, rb: 1 },
-  { id: "t4_5",       cat: "endgame", title: "神域のタクティカル王",desc: "★★★★終焉を累計5回撃破",       target: 5,    get: () => state.achStats.tier4Clears, gems: 3200, tk: 20, cr: 80, rb: 2 }
+  { id: "hunt_15",    cat: "battle",  title: "霧獣掃討・初段",        desc: "討伐バトルに累計15勝",          target: 15,    get: () => state.achStats.hunts,      gems: 80,  tk: 1, cr: 0,  rb: 0 },
+  { id: "hunt_80",    cat: "battle",  title: "歴戦の討伐隊長",        desc: "討伐バトルに累計80勝",          target: 80,    get: () => state.achStats.hunts,      gems: 180, tk: 3, cr: 10, rb: 0 },
+  { id: "hunt_250",   cat: "battle",  title: "不敗の開拓英雄",        desc: "討伐バトルに累計250勝",         target: 250,   get: () => state.achStats.hunts,      gems: 320, tk: 5, cr: 25, rb: 0 },
+  { id: "hunt_600",   cat: "battle",  title: "千戦練磨の守護者",      desc: "討伐バトルに累計600勝",         target: 600,   get: () => state.achStats.hunts,      gems: 500, tk: 7, cr: 45, rb: 0 },
+  { id: "hunt_1200",  cat: "battle",  title: "霧獣絶滅の象徴",        desc: "討伐バトルに累計1,200勝",       target: 1200,  get: () => state.achStats.hunts,      gems: 750, tk: 10, cr: 80, rb: 1 },
+  { id: "craft_3",    cat: "battle",  title: "武装鍛造の匠",          desc: "キャンプで討伐武器を3種作成",   target: 3,     get: () => (state.craftedWeapons || []).length, gems: 200, tk: 3, cr: 10, rb: 0 },
+
+  // ===== 📈 育成・開拓（26項目） =====
+  { id: "lv20_4",     cat: "growth",  title: "新米小隊の旅立ち",      desc: "Lv.20以上の隊員を4名育成",      target: 4,     get: () => rhCountCharsWithLv(20),  gems: 80,  tk: 1, cr: 0,  rb: 0 },
+  { id: "lv40_1",     cat: "growth",  title: "精鋭への第一歩",        desc: "Lv.40以上の隊員を1名育成",      target: 1,     get: () => rhCountCharsWithLv(40),  gems: 80,  tk: 1, cr: 0,  rb: 0 },
+  { id: "lv40_4",     cat: "growth",  title: "主力小隊・確立",        desc: "Lv.40以上の隊員を4名育成",      target: 4,     get: () => rhCountCharsWithLv(40),  gems: 140, tk: 2, cr: 0,  rb: 0 },
+  { id: "lv60_1",     cat: "growth",  title: "熟練オペレーター",      desc: "Lv.60以上の隊員を1名育成",      target: 1,     get: () => rhCountCharsWithLv(60),  gems: 120, tk: 2, cr: 0,  rb: 0 },
+  { id: "lv60_4",     cat: "growth",  title: "最前線の精鋭部隊",      desc: "Lv.60以上の隊員を4名育成",      target: 4,     get: () => rhCountCharsWithLv(60),  gems: 220, tk: 3, cr: 10, rb: 0 },
+  { id: "lv80_1",     cat: "growth",  title: "極みに達した一振",      desc: "Lv.80到達の隊員を1名育成",      target: 1,     get: () => rhCountCharsWithLv(80),  gems: 200, tk: 3, cr: 15, rb: 0 },
+  { id: "lv80_4",     cat: "growth",  title: "最強小隊・完成",        desc: "Lv.80到達の隊員を4名育成",      target: 4,     get: () => rhCountCharsWithLv(80),  gems: 360, tk: 5, cr: 25, rb: 0 },
+  { id: "lv80_8",     cat: "growth",  title: "伝説の大隊指揮官",      desc: "Lv.80到達の隊員を8名育成",      target: 8,     get: () => rhCountCharsWithLv(80),  gems: 550, tk: 8, cr: 40, rb: 1 },
+  { id: "lv100_1",    cat: "growth",  title: "限界突破の到達者",      desc: "Lv.100到達の隊員を1名育成",     target: 1,     get: () => rhCountCharsWithLv(100), gems: 260, tk: 4, cr: 20, rb: 0 },
+  { id: "lv100_4",    cat: "growth",  title: "究極精鋭小隊",          desc: "Lv.100到達の隊員を4名育成",     target: 4,     get: () => rhCountCharsWithLv(100), gems: 500, tk: 7, cr: 45, rb: 1 },
+  { id: "lv100_10",   cat: "growth",  title: "百戦百勝の大元帥",      desc: "Lv.100到達の隊員を10名育成",    target: 10,    get: () => rhCountCharsWithLv(100), gems: 800, tk: 10, cr: 80, rb: 1 },
+
+  { id: "dupe_5",     cat: "growth",  title: "共鳴の開花",            desc: "隊員の限界突破を累計5回達成",   target: 5,     get: () => rhCountTotalDupes(),     gems: 140, tk: 2, cr: 0,  rb: 0 },
+  { id: "dupe_20",    cat: "growth",  title: "覚醒の指揮官",          desc: "隊員の限界突破を累計20回達成",  target: 20,    get: () => rhCountTotalDupes(),     gems: 280, tk: 4, cr: 20, rb: 0 },
+  { id: "dupe_50",    cat: "growth",  title: "星晶共鳴の極み",        desc: "隊員の限界突破を累計50回達成",  target: 50,    get: () => rhCountTotalDupes(),     gems: 500, tk: 7, cr: 45, rb: 1 },
+  { id: "dupe_100",   cat: "growth",  title: "全隊員覚醒の覇者",      desc: "隊員の限界突破を累計100回達成", target: 100,   get: () => rhCountTotalDupes(),     gems: 800, tk: 10, cr: 80, rb: 1 },
+
+  { id: "pio_10",     cat: "growth",  title: "前線基地の拡大",        desc: "開拓Lv.10に到達",               target: 10,    get: () => Number(state.playerRank || 1), gems: 120, tk: 2, cr: 0,  rb: 0 },
+  { id: "pio_16",     cat: "growth",  title: "極限開拓領域の主",      desc: "開拓Lv.16に到達",               target: 16,    get: () => Number(state.playerRank || 1), gems: 220, tk: 3, cr: 15, rb: 0 },
+  { id: "pio_25",     cat: "growth",  title: "新世界の開拓王",        desc: "開拓Lv.25に到達",               target: 25,    get: () => Number(state.playerRank || 1), gems: 360, tk: 5, cr: 25, rb: 0 },
+  { id: "pio_40",     cat: "growth",  title: "フロンティア総司令",    desc: "開拓Lv.40に到達",               target: 40,    get: () => Number(state.playerRank || 1), gems: 500, tk: 7, cr: 45, rb: 1 },
+  { id: "pio_60",     cat: "growth",  title: "星晶時代の開祖",        desc: "開拓Lv.60に到達",               target: 60,    get: () => Number(state.playerRank || 1), gems: 700, tk: 10, cr: 70, rb: 1 },
+
+  { id: "camp_10",    cat: "growth",  title: "前線拠点の整備",        desc: "キャンプ施設合計Lv.10に到達",   target: 10,    get: () => rhGetCampSumLv(),        gems: 150, tk: 2, cr: 10, rb: 0 },
+  { id: "camp_20",    cat: "growth",  title: "難攻不落の前線要塞",    desc: "キャンプ施設合計Lv.20に到達",   target: 20,    get: () => rhGetCampSumLv(),        gems: 320, tk: 5, cr: 25, rb: 0 },
+
+  { id: "pwr_10k",    cat: "growth",  title: "精鋭小隊の証明",        desc: "編成小隊の総戦力 10,000 到達",  target: 10000, get: () => rhGetTeamPower(),        gems: 150, tk: 2, cr: 10, rb: 0 },
+  { id: "pwr_25k",    cat: "growth",  title: "蒼穹の主力部隊",        desc: "編成小隊の総戦力 25,000 到達",  target: 25000, get: () => rhGetTeamPower(),        gems: 280, tk: 4, cr: 20, rb: 0 },
+  { id: "pwr_45k",    cat: "growth",  title: "終焉へ挑む最強陣",      desc: "編成小隊の総戦力 45,000 到達",  target: 45000, get: () => rhGetTeamPower(),        gems: 480, tk: 6, cr: 40, rb: 0 },
+  { id: "pwr_55k",    cat: "growth",  title: "神域到達の極限小隊",    desc: "編成小隊の総戦力 55,000 到達",  target: 55000, get: () => rhGetTeamPower(),        gems: 750, tk: 10, cr: 75, rb: 1 },
+
+  // ===== 🃏 収集・絆・派遣・物語（22項目） =====
+  { id: "char_8",     cat: "collect", title: "広がる仲間の輪",        desc: "隊員を累計8名招集",             target: 8,     get: () => (state.ownedChars || []).length, gems: 100, tk: 2, cr: 0,  rb: 0 },
+  { id: "char_16",    cat: "collect", title: "多彩なる精鋭陣",        desc: "隊員を累計16名招集",            target: 16,    get: () => (state.ownedChars || []).length, gems: 220, tk: 3, cr: 10, rb: 0 },
+  { id: "char_24",    cat: "collect", title: "第7小隊・大集結",       desc: "隊員を累計24名招集",            target: 24,    get: () => (state.ownedChars || []).length, gems: 400, tk: 6, cr: 25, rb: 0 },
+  { id: "ur_1",       cat: "collect", title: "特異点との邂逅",        desc: "UR隊員を1名以上所持（または覚醒）", target: 1, get: () => rhCountUrChars(),        gems: 200, tk: 3, cr: 15, rb: 0 },
+  { id: "ur_4",       cat: "collect", title: "UR精鋭カルテット",      desc: "UR隊員を4名以上所持",           target: 4,     get: () => rhCountUrChars(),        gems: 480, tk: 6, cr: 40, rb: 0 },
+  { id: "ur_7",       cat: "collect", title: "星煌のオールスター",    desc: "UR隊員を7名以上所持",           target: 7,     get: () => rhCountUrChars(),        gems: 800, tk: 10, cr: 80, rb: 1 },
+
+  { id: "card_30",    cat: "collect", title: "戦術書コレクター",      desc: "戦術カードを30種収集",          target: 30,    get: () => rhCountOwnedCards(),     gems: 100, tk: 2, cr: 0,  rb: 0 },
+  { id: "card_65",    cat: "collect", title: "戦術アーカイブ司書",    desc: "戦術カードを65種収集",          target: 65,    get: () => rhCountOwnedCards(),     gems: 220, tk: 4, cr: 10, rb: 0 },
+  { id: "card_95",    cat: "collect", title: "全戦術の究明者",        desc: "戦術カードを95種収集",          target: 95,    get: () => rhCountOwnedCards(),     gems: 420, tk: 6, cr: 25, rb: 0 },
+  { id: "cardlv5_3",  cat: "collect", title: "極めし戦術札",          desc: "Lv.5（MAX）の戦術カードを3種所持", target: 3,  get: () => rhCountMaxLvCards(),     gems: 160, tk: 3, cr: 10, rb: 0 },
+  { id: "cardlv5_15", cat: "collect", title: "究極デッキビルダー",    desc: "Lv.5（MAX）の戦術カードを15種所持",target: 15, get: () => rhCountMaxLvCards(),     gems: 360, tk: 5, cr: 30, rb: 0 },
+  { id: "cardlv5_35", cat: "collect", title: "戦術書庫の絶対管理者",  desc: "Lv.5（MAX）の戦術カードを35種所持",target: 35, get: () => rhCountMaxLvCards(),     gems: 600, tk: 8, cr: 55, rb: 1 },
+
+  { id: "bond5_1",    cat: "collect", title: "揺るがぬ誓い",          desc: "絆Lv.5の隊員を1名達成",         target: 1,     get: () => rhCountBondsAt(100),     gems: 120, tk: 2, cr: 0,  rb: 0 },
+  { id: "bond5_5",    cat: "collect", title: "小隊の絶対的絆",        desc: "絆Lv.5の隊員を5名達成",         target: 5,     get: () => rhCountBondsAt(100),     gems: 300, tk: 4, cr: 20, rb: 0 },
+  { id: "bond5_12",   cat: "collect", title: "全員の信頼を背負う者",  desc: "絆Lv.5の隊員を12名達成",        target: 12,    get: () => rhCountBondsAt(100),     gems: 550, tk: 8, cr: 45, rb: 1 },
+
+  { id: "disp_5",     cat: "collect", title: "遠征ロジスティクス",    desc: "前線派遣を累計5回完了",         target: 5,     get: () => state.achStats.dispatchesDone, gems: 80,  tk: 1, cr: 0,  rb: 0 },
+  { id: "disp_30",    cat: "collect", title: "広域補給網の司令塔",    desc: "前線派遣を累計30回完了",        target: 30,    get: () => state.achStats.dispatchesDone, gems: 200, tk: 3, cr: 15, rb: 0 },
+  { id: "disp_100",   cat: "collect", title: "大陸補給線の支配者",    desc: "前線派遣を累計100回完了",       target: 100,   get: () => state.achStats.dispatchesDone, gems: 400, tk: 6, cr: 35, rb: 0 },
+  { id: "disp_250",   cat: "collect", title: "永遠なる遠征指揮官",    desc: "前線派遣を累計250回完了",       target: 250,   get: () => state.achStats.dispatchesDone, gems: 650, tk: 8, cr: 60, rb: 1 },
+
+  { id: "story_20",   cat: "collect", title: "物語の語り部・序章",    desc: "メインストーリーを累計20話読了",target: 20,    get: () => (state.clearedStories || []).length, gems: 120, tk: 2, cr: 0,  rb: 0 },
+  { id: "story_60",   cat: "collect", title: "開拓史の編纂者",        desc: "メインストーリーを累計60話読了",target: 60,    get: () => (state.clearedStories || []).length, gems: 260, tk: 4, cr: 15, rb: 0 },
+  { id: "story_100",  cat: "collect", title: "星煌年代記の証人",      desc: "メインストーリーを累計100話読了",target: 100,  get: () => (state.clearedStories || []).length, gems: 480, tk: 6, cr: 35, rb: 0 },
+
+  // ===== 👑 超難度エンドコンテンツ（22項目：終焉・無限タワー・レイド・奪還率） =====
+  { id: "t2_3",       cat: "endgame", title: "極限を歩む者",          desc: "★★極限を累計3回撃破",           target: 3,     get: () => state.achStats.tier2Clears, gems: 180, tk: 2, cr: 10, rb: 0 },
+  { id: "t3_1",       cat: "endgame", title: "災厄を退けし刃",        desc: "★★★災厄を初めて撃破",           target: 1,     get: () => state.achStats.tier3Clears, gems: 260, tk: 4, cr: 15, rb: 0 },
+  { id: "t3_10",      cat: "endgame", title: "災厄殲滅プロトコル",    desc: "★★★災厄を累計10回撃破",         target: 10,    get: () => state.achStats.tier3Clears, gems: 450, tk: 6, cr: 30, rb: 0 },
+  { id: "t4_1",       cat: "endgame", title: "終焉を越えし開拓者",    desc: "★★★★終焉を初めて撃破",          target: 1,     get: () => state.achStats.tier4Clears, gems: 500, tk: 6, cr: 40, rb: 1 },
+  { id: "t4_5",       cat: "endgame", title: "神域のタクティカル王",  desc: "★★★★終焉を累計5回撃破",         target: 5,     get: () => state.achStats.tier4Clears, gems: 800, tk: 10, cr: 70, rb: 1 },
+  { id: "t4_20",      cat: "endgame", title: "終焉を狩り尽くす者",    desc: "★★★★終焉を累計20回撃破",        target: 20,    get: () => state.achStats.tier4Clears, gems: 1200, tk: 15, cr: 120, rb: 1 },
+
+  { id: "tw_20",      cat: "endgame", title: "瘴霧タワー・登頂開始",  desc: "無限の瘴霧タワー 20F 踏破",     target: 20,    get: () => rhGetTowerBest(),        gems: 120, tk: 2, cr: 10, rb: 0 },
+  { id: "tw_50",      cat: "endgame", title: "中層突破の挑戦者",      desc: "無限の瘴霧タワー 50F 踏破",     target: 50,    get: () => rhGetTowerBest(),        gems: 240, tk: 3, cr: 20, rb: 0 },
+  { id: "tw_100",     cat: "endgame", title: "天蓋の頂・百階制覇",    desc: "無限の瘴霧タワー 100F 踏破",    target: 100,   get: () => rhGetTowerBest(),        gems: 500, tk: 6, cr: 45, rb: 1 },
+  { id: "tw_125",     cat: "endgame", title: "無限深淵の開拓者",      desc: "無限の瘴霧タワー 125F 踏破",    target: 125,   get: () => rhGetTowerBest(),        gems: 650, tk: 8, cr: 60, rb: 0 },
+  { id: "tw_150",     cat: "endgame", title: "深淵百五十層の覇者",    desc: "無限の瘴霧タワー 150F 踏破",    target: 150,   get: () => rhGetTowerBest(),        gems: 850, tk: 10, cr: 85, rb: 1 },
+  { id: "tw_200",     cat: "endgame", title: "無限の頂点に立つ神話",  desc: "無限の瘴霧タワー 200F 踏破",    target: 200,   get: () => rhGetTowerBest(),        gems: 1200, tk: 15, cr: 130, rb: 1 },
+
+  { id: "rd_220k",    cat: "endgame", title: "レイド・SS級火力",      desc: "極限レイド 220,000 DMG 到達",   target: 220000,  get: () => rhGetRaidBest(),       gems: 160, tk: 2, cr: 10, rb: 0 },
+  { id: "rd_1m",      cat: "endgame", title: "百万ダメージの閃光",    desc: "極限レイド 1,000,000 DMG 到達", target: 1000000, get: () => rhGetRaidBest(),       gems: 320, tk: 4, cr: 25, rb: 0 },
+  { id: "rd_3m",      cat: "endgame", title: "神域火力の顕現",        desc: "極限レイド 3,200,000 DMG 到達", target: 3200000, get: () => rhGetRaidBest(),       gems: 550, tk: 7, cr: 50, rb: 0 },
+  { id: "rd_11m",     cat: "endgame", title: "ZERO-BREAKERの伝説",    desc: "極限レイド 11,000,000 DMG 到達",target: 11000000,get: () => rhGetRaidBest(),       gems: 1000, tk: 12, cr: 100, rb: 1 },
+
+  { id: "rsec_1",     cat: "endgame", title: "未知領域の発見者",      desc: "レイド隠しランクを1種発見",     target: 1,     get: () => rhGetRaidSecretCnt(),    gems: 160, tk: 2, cr: 15, rb: 0 },
+  { id: "rsec_6",     cat: "endgame", title: "深淵ランクの探究者",    desc: "レイド隠しランクを6種発見",     target: 6,     get: () => rhGetRaidSecretCnt(),    gems: 450, tk: 6, cr: 45, rb: 0 },
+  { id: "rsec_12",    cat: "endgame", title: "全隠しランク完全踏破",  desc: "レイド隠しランク全12種を発見",  target: 12,    get: () => rhGetRaidSecretCnt(),    gems: 1000, tk: 12, cr: 120, rb: 1 },
+
+  { id: "rec_40",     cat: "endgame", title: "蒼空を取り戻す者",      desc: "地上奪還率 40% 到達",           target: 40,    get: () => rhGetReclaimPct(),       gems: 180, tk: 2, cr: 15, rb: 0 },
+  { id: "rec_80",     cat: "endgame", title: "黄金の夜明けの英雄",    desc: "地上奪還率 80% 到達",           target: 80,    get: () => rhGetReclaimPct(),       gems: 400, tk: 5, cr: 40, rb: 0 },
+  { id: "rec_100",    cat: "endgame", title: "星煌の楽園・完全奪還",  desc: "地上奪還率 100% 達成",          target: 100,   get: () => rhGetReclaimPct(),       gems: 800, tk: 10, cr: 90, rb: 1 }
 ];
 
-// ---------- 🚁 3. 控え隊員の前線派遣コース（序盤〜最終盤Lv.70まで6種） ----------
+// ---------- 🚁 3. 控え隊員の前線派遣コース（時間4h〜24h・石10〜50の適正バランス） ----------
 const RH_DISPATCH_COURSES = [
-  { id: "ore_shallow", icon: "💎", name: "結晶鉱脈・浅層採掘",     hours: 2,  recLv: 1,  gems: 55,  tk: 0, credits: 3000,  books: 5,  cores: 0, gifts: 0, crests: 0 },
-  { id: "archive_old", icon: "🎟️", name: "旧文明アーカイブ回収",   hours: 3,  recLv: 10, gems: 30,  tk: 2, credits: 4500,  books: 10, cores: 1, gifts: 0, crests: 0 },
-  { id: "flower_hill", icon: "💐", name: "アーク花畑の巡回探索",   hours: 4,  recLv: 15, gems: 70,  tk: 1, credits: 5000,  books: 8,  cores: 0, gifts: 3, crests: 0 },
-  { id: "ore_abyss",   icon: "💎", name: "深淵結晶坑道・強行採掘", hours: 8,  recLv: 35, gems: 160, tk: 2, credits: 12000, books: 18, cores: 4, gifts: 0, crests: 0 },
-  { id: "vault_taboo", icon: "🎟️", name: "禁忌データ保管庫の解読", hours: 10, recLv: 52, gems: 140, tk: 5, credits: 18000, books: 25, cores: 6, gifts: 2, crests: 5 },
-  { id: "end_sector",  icon: "👑", name: "終焉領域・極限物資回収", hours: 12, recLv: 70, gems: 280, tk: 5, credits: 32000, books: 40, cores: 10,gifts: 3, crests: 12 }
+  { id: "ore_shallow", icon: "💎", name: "結晶鉱脈・浅層採掘",     hours: 4,  recLv: 1,  gems: 10, tk: 0, credits: 5000,  books: 8,  cores: 1,  gifts: 0, crests: 0 },
+  { id: "archive_old", icon: "🎟️", name: "旧文明アーカイブ回収",   hours: 6,  recLv: 12, gems: 0,  tk: 2, credits: 8000,  books: 14, cores: 2,  gifts: 0, crests: 0 },
+  { id: "flower_hill", icon: "💐", name: "アーク花畑の巡回探索",   hours: 8,  recLv: 20, gems: 15, tk: 1, credits: 10000, books: 12, cores: 1,  gifts: 4, crests: 0 },
+  { id: "ore_abyss",   icon: "💎", name: "深淵結晶坑道・強行採掘", hours: 12, recLv: 40, gems: 25, tk: 2, credits: 18000, books: 24, cores: 5,  gifts: 1, crests: 2 },
+  { id: "vault_taboo", icon: "🎟️", name: "禁忌データ保管庫の解読", hours: 18, recLv: 60, gems: 30, tk: 5, credits: 28000, books: 36, cores: 8,  gifts: 2, crests: 6 },
+  { id: "end_sector",  icon: "👑", name: "終焉領域・極限物資回収", hours: 24, recLv: 80, gems: 50, tk: 6, credits: 48000, books: 55, cores: 14, gifts: 4, crests: 15 }
 ];
 
 const RH_DISPATCH_SLOT_REQ = [1, 5, 10]; // 枠1:Lv1 / 枠2:開拓Lv5 / 枠3:開拓Lv10
 
-// ---------- 🎯 5. 週替わり戦術チャレンジ（毎週月曜自動切替・初級〜終焉） ----------
+// ---------- 🎯 5. 週替わり戦術チャレンジ（週間合計 💎550：月間バランス対応） ----------
 function rhGetWeeklyChallengeList() {
   const wk = rhGetWeekKey();
   const seed = rhGetWeekSeed(wk);
@@ -140,31 +242,31 @@ function rhGetWeeklyChallengeList() {
     {
       id: "wk_react", rank: "初級", title: "元素連携テスト",
       desc: "1回の手動バトル中に元素反応を3回以上発動して勝利",
-      target: 1, gems: 160, tk: 2, cr: 0,
+      target: 1, gems: 40, tk: 2, cr: 0,
       check: (b) => b.isManual && b.reactions >= 3
     },
     {
       id: "wk_ban", rank: "中級", title: `${ban.icon}${ban.name}封印戦`,
       desc: `${ban.name}の隊員・カードを使わずに手動で2回勝利`,
-      target: 2, gems: 240, tk: 3, cr: 0,
+      target: 2, gems: 60, tk: 3, cr: 0,
       check: (b) => b.isManual && !b.partyElements.includes(ban.el) && !b.usedElements.includes(ban.el)
     },
     {
       id: "wk_part", rank: "上級", title: "精密部位解体",
       desc: `${needPartTier === 2 ? "★★極限" : "★強敵"}以上の討伐で部位破壊を成功させ手動勝利`,
-      target: 1, gems: 360, tk: 4, cr: 5,
+      target: 1, gems: 80, tk: 4, cr: 5,
       check: (b) => b.isManual && b.tierId >= needPartTier && b.partBreaks >= 1
     },
     {
       id: "wk_speed", rank: "極限", title: "極限スピード討伐",
       desc: "★★極限以上の討伐を手動・12ターン以内で撃破",
-      target: 1, gems: 520, tk: 5, cr: 10,
+      target: 1, gems: 100, tk: 5, cr: 10,
       check: (b) => b.isManual && b.tierId >= 2 && b.turns <= 12
     },
     {
       id: "wk_end", rank: "災厄/終焉", title: "極限領域の突破",
       desc: "★★★災厄 または ★★★★終焉 の霧獣を手動で1体撃破",
-      target: 1, gems: 880, tk: 8, cr: 20,
+      target: 1, gems: 120, tk: 8, cr: 20,
       check: (b) => b.isManual && b.tierId >= 3
     }
   ];
@@ -327,7 +429,7 @@ function rhBoostDispatch(slotIdx) {
   if (state.en >= 30) state.en -= 30;
   else { const lack = 30 - state.en; state.en = 0; state.reserveEn = Math.max(0, (state.reserveEn || 0) - lack); }
 
-  d.endAt -= 2 * 3600 * 1000; // 2時間短縮
+  d.endAt -= 2 * 3600 * 1000;
   if (typeof saveGame === "function") saveGame();
   if (typeof playSfx === "function") playSfx("switch");
   if (typeof renderTopBar === "function") renderTopBar();
@@ -408,7 +510,7 @@ function rhClaimWeeklyComplete() {
   const allDone = list.every(c => Number(state.weeklyChallenges.progress[c.id] || 0) >= c.target);
   if (!allDone || state.weeklyChallenges.compClaimed) return;
   state.weeklyChallenges.compClaimed = true;
-  state.gems = (state.gems || 0) + 500;
+  state.gems = (state.gems || 0) + 150;
   state.cardTickets = (state.cardTickets || 0) + 5;
   state.arcCrests = (state.arcCrests || 0) + 15;
   if (typeof saveGame === "function") saveGame();
@@ -416,7 +518,7 @@ function rhClaimWeeklyComplete() {
   if (typeof renderTopBar === "function") renderTopBar();
   rhRenderModal();
   rhRenderEntryBanners();
-  showToast("👑 今週の戦術チャレンジ完全制覇！💎+500 / 🎟️+5 / 💠クレスト+15！");
+  showToast("👑 今週の戦術チャレンジ完全制覇！💎+150 / 🎟️+5 / 💠クレスト+15！");
 }
 
 // ---------- ⚔️ バトル勝利フック（battle.js から自動呼び出し） ----------
@@ -503,12 +605,13 @@ function rhRenderModal() {
   // ===== TAB 1: 実績・アチーブメント =====
   if (rhActiveTab === "ach") {
     const cats = [
-      { id: "all",     label: "すべて" },
+      { id: "all",     label: `すべて(${RH_ACHIEVEMENTS.length})` },
       { id: "battle",  label: "⚔️戦術" },
       { id: "growth",  label: "📈育成" },
       { id: "collect", label: "🃏収集" },
       { id: "endgame", label: "👑終焉" }
     ];
+    const doneTotal = RH_ACHIEVEMENTS.filter(a => state.claimedAchievements.includes(a.id)).length;
     const items = RH_ACHIEVEMENTS
       .filter(a => rhAchFilter === "all" || a.cat === rhAchFilter)
       .sort((a, b) => {
@@ -518,6 +621,9 @@ function rhRenderModal() {
       });
 
     contentHtml = `
+      <div style="font-size:10px; font-weight:900; color:var(--muted); text-align:left; margin-bottom:5px;">
+        🏆 達成済み：<strong>${doneTotal} / ${RH_ACHIEVEMENTS.length}</strong>
+      </div>
       <div style="display:flex; justify-content:space-between; align-items:center; gap:5px; margin-bottom:7px;">
         <div style="display:flex; gap:3px; flex-wrap:wrap;">
           ${cats.map(c => `<button class="btn-xs ${rhAchFilter === c.id ? "btn-primary" : ""}" style="font-size:9.5px; padding:4px 6px;" onclick="rhAchFilter='${c.id}'; playSfx('tap'); rhRenderModal();">${c.label}</button>`).join("")}
@@ -535,7 +641,7 @@ function rhRenderModal() {
               <div style="flex:1; min-width:0; text-align:left;">
                 <div class="top-row" style="margin-bottom:2px;">
                   <strong style="font-size:11.5px;">${rhEsc(a.title)}</strong>
-                  <span style="font-size:10px; font-weight:900;">${cur} / ${a.target}</span>
+                  <span style="font-size:10px; font-weight:900;">${cur.toLocaleString()} / ${a.target.toLocaleString()}</span>
                 </div>
                 <div style="font-size:10px; color:var(--muted);">${rhEsc(a.desc)}</div>
                 <div class="gauge-bar" style="height:5px; margin:4px 0;"><div style="background:${ready ? "#f3cf00" : "#18b88a"}; width:${pct}%;"></div></div>
@@ -668,7 +774,7 @@ function rhRenderModal() {
           <span class="tag">${wk.weekKey}</span>
         </div>
         <div style="font-size:10.5px; font-weight:900; color:var(--accent); margin-bottom:5px;">
-          全5お題達成：💎+500 ／ 🎟️パック券+5 ／ 💠クレスト+15
+          全5お題達成：💎+150 ／ 🎟️パック券+5 ／ 💠クレスト+15
         </div>
         <button class="${compReady ? "btn-accent2" : "btn-xs"}" style="width:100%; padding:7px;" ${compReady ? "" : "disabled"} onclick="rhClaimWeeklyComplete()">
           ${wk.compClaimed ? "✓ 今週のコンプリート報酬を受取済" : (compReady ? "🎁 コンプリート報酬を受け取る！" : "※毎週月曜0時に新しいお題へ更新")}
