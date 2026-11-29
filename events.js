@@ -1,5 +1,5 @@
 // =========================================================
-// 🎪 特別作戦・大型イベントシステム（青天井Pt・メタ排除・ホームバナー強化版）
+// 🎪 特別作戦・大型イベントシステム（石バランス調整・継続ボーナス石上限付き）
 // =========================================================
 let currentEventSubTab = "story"; // "story" | "quest" | "ex" | "rewards" | "shop"
 let activeEventNovel = null;
@@ -48,7 +48,7 @@ function ensurePreLaunchEventData() {
       { num: 2, unlockDate: "2026-11-25", label: "本演習（解放済）", newCards: [] },
       { num: 3, unlockDate: "2026-11-28", label: "総力戦（解放済）", newCards: [] }
     ],
-        stories: [
+    stories: [
       {
         id: "e11_s1", phase: 1, title: "第一話：白銀の風と特別演習の幕開け",
         rewardMedals: 60, rewardGems: 140,
@@ -116,8 +116,6 @@ function ensurePreLaunchEventData() {
         ]
       }
     ],
-
-    
     quests: [
       { id: "e11_q1", phase: 1, title: "【初級】白銀の雪狼・偵察演習",   enCost: 15, enemyId: "wolf_pack",       hpMult: 1.0,  atkMult: 1.0,  recPower: 400,  medals: 45 },
       { id: "e11_q2", phase: 2, title: "【上級】結晶重装甲虫・迎撃演習", enCost: 22, enemyId: "crystal_beetle",  hpMult: 1.35, atkMult: 1.25, recPower: 950,  medals: 90 },
@@ -227,25 +225,26 @@ function calcEventPartyBonusPct(ev) {
   return Math.min(125, total);
 }
 
-// ---------- 🏆 累計功績Pt報酬（青天井：5,000Pt以降も1,000Ptごとに継続報酬） ----------
+// ---------- 🏆 累計功績Pt報酬（5,000Pt以降：石は10回まで💎+30、以降は🪙+20,000＆💠コア+2） ----------
 const EV_REPEAT_START_PT = 5000;
 const EV_REPEAT_STEP_PT  = 1000;
+const EV_REPEAT_GEM_CAP  = 10; // 継続ボーナスの石付与は最大10回（計💎300）まで
 
 function getEventPtMilestones(ev) {
   const icon = ev?.icon || "🎪";
   const prefix = String(ev?.title || "特別作戦").slice(0, 6);
   return [
-    { pt: 150,  icon: "💎", label: "結晶石 ×160",          kind: "gems",     qty: 160 },
+    { pt: 150,  icon: "💎", label: "結晶石 ×150",          kind: "gems",     qty: 150 },
     { pt: 350,  icon: "🎟️", label: "戦術パック券 ×3",      kind: "tickets",  qty: 3 },
     { pt: 600,  icon: "🪙", label: "クレジット ×40,000",   kind: "credits",  qty: 40000 },
     { pt: 900,  icon: "💐", label: "アーク花のブーケ ×5",  kind: "gift",     qty: 5 },
-    { pt: 1250, icon: "💎", label: "結晶石 ×320",          kind: "gems",     qty: 320 },
+    { pt: 1250, icon: "💎", label: "結晶石 ×250",          kind: "gems",     qty: 250 },
     { pt: 1650, icon: "💠", label: "元素コア ×10",         kind: "cores",    qty: 10 },
     { pt: 2100, icon: "🎟️", label: "戦術パック券 ×5",      kind: "tickets",  qty: 5 },
     { pt: 2600, icon: "📘", label: "作戦記録 ×80",         kind: "books",    qty: 80 },
-    { pt: 3200, icon: "💎", label: "結晶石 ×480",          kind: "gems",     qty: 480 },
+    { pt: 3200, icon: "💎", label: "結晶石 ×400",          kind: "gems",     qty: 400 },
     { pt: 3800, icon: "💐", label: "アーク花のブーケ ×10", kind: "gift",     qty: 10 },
-    { pt: 4400, icon: "💎", label: "結晶石 ×640",          kind: "gems",     qty: 640 },
+    { pt: 4400, icon: "💎", label: "結晶石 ×500",          kind: "gems",     qty: 500 },
     { pt: 5000, icon: "🌈", label: "虹の共鳴コア ×1 ＋ 限定称号", kind: "rainbow", qty: 1, titleName: `${icon}${prefix}・功績覇者` }
   ];
 }
@@ -255,6 +254,21 @@ function getEventRepeatReadyCount(prog) {
     ? Math.floor((prog.points - EV_REPEAT_START_PT) / EV_REPEAT_STEP_PT)
     : 0;
   return Math.max(0, totalEarned - (prog.claimedRepeatCount || 0));
+}
+
+function calcRepeatBatchReward(prevClaimed, count) {
+  let gems = 0, credits = 0, cores = 0;
+  for (let i = 1; i <= count; i++) {
+    const idx = prevClaimed + i;
+    if (idx <= EV_REPEAT_GEM_CAP) {
+      gems += 30;
+      credits += 15000;
+    } else {
+      credits += 20000;
+      cores += 2;
+    }
+  }
+  return { gems, credits, cores };
 }
 
 function getNextPtGoalInfo(ev, prog) {
@@ -269,24 +283,28 @@ function getNextPtGoalInfo(ev, prog) {
   const doneLoops = Math.floor((prog.points - EV_REPEAT_START_PT) / EV_REPEAT_STEP_PT);
   const nextTarget = EV_REPEAT_START_PT + (doneLoops + 1) * EV_REPEAT_STEP_PT;
   const curInLoop = (prog.points - EV_REPEAT_START_PT) % EV_REPEAT_STEP_PT;
+  const nextLoopNum = doneLoops + 1;
+  const label = nextLoopNum <= EV_REPEAT_GEM_CAP
+    ? `🎁 継続功績ボーナス（💎+30 / 🪙+15,000）`
+    : `🎁 継続功績ボーナス（🪙+20,000 / 💠コア+2）`;
   return {
     nextTarget,
     remain: nextTarget - prog.points,
     pct: Math.min(100, Math.round((curInLoop / EV_REPEAT_STEP_PT) * 100)),
-    label: "🎁 継続功績ボーナス（💎+80 / 🪙+15,000）"
+    label
   };
 }
 
-// ---------- 📋 特別作戦任務 ----------
+// ---------- 📋 特別作戦任務（合計 💎900） ----------
 function getEventMissions(ev, prog) {
   const totalStories = (ev.stories || []).length;
   return [
-    { id: "m_st1",   title: "作戦物語を1話読む",        cur: prog.clearedStories.length, max: 1,            rewardText: `💎+100 / ${ev.currencyIcon}+60`, gems: 100, medals: 60,  pts: 120 },
+    { id: "m_st1",   title: "作戦物語を1話読む",        cur: prog.clearedStories.length, max: 1,            rewardText: `💎+60 / ${ev.currencyIcon}+60`,  gems: 60,  medals: 60, pts: 120 },
     { id: "m_q3",    title: "霧獣討伐を3回クリア",      cur: prog.questWins,             max: 3,            rewardText: `🎟️+2 / ${ev.currencyIcon}+80`,  tickets: 2, medals: 80, pts: 180 },
-    { id: "m_q10",   title: "霧獣討伐を10回クリア",     cur: prog.questWins,             max: 10,           rewardText: `💎+240 / 💐+4`,                 gems: 240, gift: 4,     pts: 350 },
-    { id: "m_stall", title: "作戦物語をすべて読了する", cur: prog.clearedStories.length, max: totalStories, rewardText: `💎+320 / 🎟️+3`,                gems: 320, tickets: 3,  pts: 400 },
-    { id: "m_ex1",   title: "高難度EX討伐を1つ突破",    cur: prog.clearedEx.length,      max: 1,            rewardText: `💎+300 / 💠+8`,                 gems: 300, cores: 8,    pts: 450 },
-    { id: "m_ex3",   title: "高難度EX討伐を全3種制覇",  cur: prog.clearedEx.length,      max: 3,            rewardText: `💎+600 / 🎟️+5`,                gems: 600, tickets: 5,  pts: 800 }
+    { id: "m_q10",   title: "霧獣討伐を10回クリア",     cur: prog.questWins,             max: 10,           rewardText: `💎+120 / 💐+4`,                 gems: 120, gift: 4,     pts: 350 },
+    { id: "m_stall", title: "作戦物語をすべて読了する", cur: prog.clearedStories.length, max: totalStories, rewardText: `💎+180 / 🎟️+3`,                gems: 180, tickets: 3,  pts: 400 },
+    { id: "m_ex1",   title: "高難度EX討伐を1つ突破",    cur: prog.clearedEx.length,      max: 1,            rewardText: `💎+180 / 💠+8`,                 gems: 180, cores: 8,    pts: 450 },
+    { id: "m_ex3",   title: "高難度EX討伐を全3種制覇",  cur: prog.clearedEx.length,      max: 3,            rewardText: `💎+360 / 🎟️+5`,                gems: 360, tickets: 5,  pts: 800 }
   ];
 }
 
@@ -304,19 +322,19 @@ function getEventExChallenges(ev) {
       id: `${ev.id}_ex1`, phase: 1, rank: "EX-I", title: "【EX-I】精鋭融光・強襲戦",
       enemyId: bossPool[0], hpMult: 1.35, atkMult: 1.15, recPower: 2200,
       note: "強固な体勢を誇る融光種。元素の連携を重ねて一気に崩せ。",
-      reward: { gems: 260, medals: 220, pts: 350, cores: 6 }
+      reward: { gems: 200, medals: 220, pts: 350, cores: 6 }
     },
     {
       id: `${ev.id}_ex2`, phase: 2, rank: "EX-II", title: "【EX-II】極限災厄・猛攻戦",
       enemyId: bossPool[1], hpMult: 1.65, atkMult: 1.32, recPower: 3400,
       note: "苛烈な大技を繰り出す強敵。的確な防御と部位破壊が勝利の鍵。",
-      reward: { gems: 420, medals: 360, pts: 550, tickets: 4 }
+      reward: { gems: 300, medals: 360, pts: 550, tickets: 4 }
     },
     {
       id: `${ev.id}_ex3`, phase: 3, rank: "EX-FINAL", title: "【EX-FINAL】終焉級・超決戦",
       enemyId: bossPool[2], hpMult: 2.0, atkMult: 1.48, recPower: 5000,
       note: "極限の脅威が待ち受ける最終試練。小隊の総力を挙げて挑め。",
-      reward: { gems: 700, medals: 550, pts: 900, cores: 15, titleName: `💀${String(ev.title).slice(0, 6)}・極限突破` }
+      reward: { gems: 500, medals: 550, pts: 900, cores: 15, titleName: `💀${String(ev.title).slice(0, 6)}・極限突破` }
     }
   ];
 }
@@ -511,7 +529,6 @@ function renderEventView() {
           <strong style="font-size:13px; color:${bonusPct > 0 ? "#ffd13b" : "#fff"};">+${bonusPct}%</strong>
         </div>
       </div>
-
       <div class="gauge-bar" style="height:6px; background:rgba(0,0,0,0.38); margin-bottom:3px;">
         <div style="background:linear-gradient(90deg,#18e0a8,#ffd13b); width:${nextGoal.pct}%;"></div>
       </div>
@@ -620,7 +637,7 @@ function renderEventExList(ev, phase, prog) {
   document.getElementById("ev-body").innerHTML = `
     <div class="card" style="padding:9px; margin-bottom:8px; background:linear-gradient(135deg, rgba(255,77,90,0.16), rgba(139,70,232,0.16)); border-color:#ff4d5a; font-size:11px;">
       💀 <strong>高難度EX討伐（EN消費なし）</strong><br>
-      強大な霧獣に挑む腕試し作戦。初回撃破で大量の結晶石・交換物資・功績Pt・限定称号を獲得できます（現在小隊戦力：${teamPower.toLocaleString()}）。
+      強大な霧獣に挑む腕試し作戦。初回撃破で結晶石・交換物資・功績Pt・クレスト・限定称号を獲得できます（現在小隊戦力：${teamPower.toLocaleString()}）。
     </div>
     ${list.map(ex => {
       const locked = ex.phase > phase;
@@ -631,6 +648,7 @@ function renderEventExList(ev, phase, prog) {
       const rwParts = [`💎+${ex.reward.gems}`, `${ev.currencyIcon}+${ex.reward.medals}`, `🏆+${ex.reward.pts}Pt`];
       if (ex.reward.cores) rwParts.push(`💠+${ex.reward.cores}`);
       if (ex.reward.tickets) rwParts.push(`🎟️+${ex.reward.tickets}`);
+      if (ex.reward.crests) rwParts.push(`💠クレスト+${ex.reward.crests}`);
       if (ex.reward.titleName) rwParts.push(`🏅極称号`);
 
       return `
@@ -657,13 +675,15 @@ function renderEventExList(ev, phase, prog) {
   `;
 }
 
-// ---------- 🏆 4. 累計功績Pt報酬（青天井ループ付き）＆ 特別任務 ----------
+// ---------- 🏆 4. 累計功績Pt報酬（継続ループ付き）＆ 特別任務 ----------
 function renderEventRewardsAndMissions(ev, prog) {
   const milestones = getEventPtMilestones(ev);
   const missions = getEventMissions(ev, prog);
   const readyCount = getEventUnclaimedCount(ev);
   const repReady = getEventRepeatReadyCount(prog);
-  const nextRepPt = EV_REPEAT_START_PT + ((prog.claimedRepeatCount || 0) + repReady + 1) * EV_REPEAT_STEP_PT;
+  const claimedRep = prog.claimedRepeatCount || 0;
+  const nextRepPt = EV_REPEAT_START_PT + (claimedRep + repReady + 1) * EV_REPEAT_STEP_PT;
+  const gemLeft = Math.max(0, EV_REPEAT_GEM_CAP - claimedRep);
 
   document.getElementById("ev-body").innerHTML = `
     <div class="card" style="padding:10px; margin-bottom:9px;">
@@ -697,7 +717,10 @@ function renderEventRewardsAndMissions(ev, prog) {
           <div>
             <strong style="font-size:12px;">♾️ 継続功績ボーナス（5,000Pt以降・1,000Ptごとに何度でも）</strong>
             <div style="font-size:10.5px; color:var(--muted); margin-top:2px;">
-              1回あたり：💎結晶石+80 ／ 🪙クレジット+15,000（受取済：${prog.claimedRepeatCount || 0}回 ／ 次回：${nextRepPt.toLocaleString()}Pt）
+              ${gemLeft > 0
+                ? `1〜${EV_REPEAT_GEM_CAP}回目：💎+30 ／ 🪙+15,000（石枠 残${gemLeft}回）｜11回目〜：🪙+20,000 ／ 💠コア+2`
+                : `11回目以降：🪙クレジット+20,000 ／ 💠元素コア+2（石枠10回受取済）`}
+              <br>受取済：${claimedRep}回 ／ 次回：${nextRepPt.toLocaleString()}Pt
             </div>
           </div>
           <button class="btn-xs ${repReady > 0 ? "btn-accent2" : ""}" ${repReady > 0 ? "" : "disabled"} onclick="claimEventRepeatRewards()">
@@ -781,6 +804,7 @@ function applyEventRewardGrant(obj) {
   if (obj.tickets) state.cardTickets = (state.cardTickets || 0) + obj.tickets;
   if (obj.books) state.expBooks = (state.expBooks || 0) + obj.books;
   if (obj.cores) state.cores = (state.cores || 0) + obj.cores;
+  if (obj.crests) state.arcCrests = (state.arcCrests || 0) + obj.crests;
   if (obj.gift) state.bondGifts = (state.bondGifts || 0) + obj.gift;
   if (obj.rainbow) state.rainbowCores = (state.rainbowCores || 0) + obj.rainbow;
   if (obj.ore) {
@@ -819,12 +843,19 @@ function claimEventRepeatRewards() {
   const cnt = getEventRepeatReadyCount(prog);
   if (cnt <= 0) return;
 
-  prog.claimedRepeatCount = (prog.claimedRepeatCount || 0) + cnt;
-  applyEventRewardGrant({ gems: 80 * cnt, credits: 15000 * cnt });
+  const prev = prog.claimedRepeatCount || 0;
+  const rw = calcRepeatBatchReward(prev, cnt);
+  prog.claimedRepeatCount = prev + cnt;
+  applyEventRewardGrant(rw);
   saveGame(); playSfx("gift");
   renderEventView();
   renderHomeEventBanner();
-  showToast(`♾️ 継続功績ボーナス ${cnt}回分を受取！💎+${80 * cnt} / 🪙+${(15000 * cnt).toLocaleString()}`);
+
+  const parts = [];
+  if (rw.gems) parts.push(`💎+${rw.gems}`);
+  if (rw.credits) parts.push(`🪙+${rw.credits.toLocaleString()}`);
+  if (rw.cores) parts.push(`💠コア+${rw.cores}`);
+  showToast(`♾️ 継続功績ボーナス ${cnt}回分を受取！${parts.join(" / ")}`);
 }
 
 function claimEventMission(missionId) {
@@ -872,8 +903,10 @@ function claimAllEventRewards() {
   });
   const repCnt = getEventRepeatReadyCount(prog);
   if (repCnt > 0) {
-    prog.claimedRepeatCount = (prog.claimedRepeatCount || 0) + repCnt;
-    applyEventRewardGrant({ gems: 80 * repCnt, credits: 15000 * repCnt });
+    const prev = prog.claimedRepeatCount || 0;
+    const rw = calcRepeatBatchReward(prev, repCnt);
+    prog.claimedRepeatCount = prev + repCnt;
+    applyEventRewardGrant(rw);
     count += repCnt;
   }
 
@@ -1091,18 +1124,7 @@ syncEventUnlockedCards();
     });
   }
 
-  // applyEventRewardGrant にクレスト付与も対応
-  if (typeof window.applyEventRewardGrant === "function" && !window.applyEventRewardGrant._crestAdded) {
-    const origGrant = window.applyEventRewardGrant;
-    window.applyEventRewardGrant = function(obj) {
-      origGrant.apply(this, arguments);
-      if (obj && obj.crests) state.arcCrests = (state.arcCrests || 0) + obj.crests;
-    };
-    window.applyEventRewardGrant._crestAdded = true;
-    try { applyEventRewardGrant = window.applyEventRewardGrant; } catch (_) {}
-  }
-
-  // 高難度EX討伐3段階を新ステータス基準へ更新（各イベント固有の exBosses も維持）
+  // 高難度EX討伐3段階を新ステータス基準へ更新（石合計 💎1,000）
   window.getEventExChallenges = function(ev) {
     const defaultBosses = {
       ev_2026_11_pre: ["radiant_behemoth", "radiant_mammoth", "spire_seraph"],
@@ -1117,25 +1139,24 @@ syncEventUnlockedCards();
         id: `${ev.id}_ex1`, phase: 1, rank: "EX-I", title: "【EX-I】精鋭融光・強襲戦",
         enemyId: bosses[0], overrideLv: 84, hpMult: 1.65, atkMult: 1.22, huntTier: 2, recPower: 32000,
         note: "強固な体勢を誇る融光種。元素の連携を重ねて一気に崩せ。",
-        reward: { gems: 320, medals: 240, pts: 400, cores: 8 }
+        reward: { gems: 200, medals: 240, pts: 400, cores: 8 }
       },
       {
         id: `${ev.id}_ex2`, phase: 2, rank: "EX-II", title: "【EX-II】極限災厄・猛攻戦",
         enemyId: bosses[1], overrideLv: 93, hpMult: 2.15, atkMult: 1.32, huntTier: 3, recPower: 43000,
         note: "苛烈な大技を繰り出す強敵。的確な防御と部位破壊が勝利の鍵。",
-        reward: { gems: 520, medals: 380, pts: 650, tickets: 5, crests: 15 }
+        reward: { gems: 300, medals: 380, pts: 650, tickets: 5, crests: 15 }
       },
       {
         id: `${ev.id}_ex3`, phase: 3, rank: "EX-FINAL", title: "【EX-FINAL】終焉級・超決戦",
         enemyId: bosses[2], overrideLv: 100, hpMult: 2.60, atkMult: 1.40, huntTier: 4, recPower: 52000,
         note: "極限の脅威が待ち受ける最終試練。鍛え抜いた主力小隊の総力で挑め。",
-        reward: { gems: 1000, medals: 600, pts: 1100, cores: 20, crests: 30, titleName: `💀${String(ev.title).slice(0, 6)}・極限突破` }
+        reward: { gems: 500, medals: 600, pts: 1100, cores: 20, crests: 30, titleName: `💀${String(ev.title).slice(0, 6)}・極限突破` }
       }
     ];
   };
   try { getEventExChallenges = window.getEventExChallenges; } catch (_) {}
 
-  // startEventQuest / startEventExBattle から overrideLv・huntTier を確実に startBattle へ渡す
   let pendingEvOpt = null;
   function installEventBattleHooks() {
     rescaleAllEventQuests();
