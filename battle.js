@@ -1416,3 +1416,149 @@ window.enhanceGrowthQuestSweepButtons = enhanceGrowthQuestSweepButtons;
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => setTimeout(attach, 120));
   else setTimeout(attach, 120);
 })();
+
+// =========================================================
+// 🛡️ チェイン発動フリーズ完全修正・安全進行パッチ
+// =========================================================
+(function installBattleExecutionSafetyPatch() {
+  let execWatchdog = null;
+
+  function clearExecWatchdog() {
+    if (execWatchdog) {
+      clearTimeout(execWatchdog);
+      execWatchdog = null;
+    }
+  }
+
+  function safeElInfo(elementKey) {
+    return window.MF_DATA?.ELEMENTS?.[elementKey] || { icon: "✨", name: "煌", color: "#ffd000" };
+  }
+
+  function safeHud() {
+    try {
+      if (typeof window.renderBattleHUD === "function") window.renderBattleHUD();
+      else if (typeof renderBattleHUD === "function") renderBattleHUD();
+    } catch (err) {
+      console.error("[renderBattleHUD error]", err);
+      const execBtn = document.getElementById("btn-btl-exec");
+      if (execBtn && btl) execBtn.disabled = !!(btl.resolving || btl.finished);
+    }
+  }
+
+  // 1. カード個別解決（resolveSingleCard）の欠損補完＆例外保護
+  const origResolveSingle = typeof window.resolveSingleCard === "function" ? window.resolveSingleCard : null;
+  window.resolveSingleCard = function(card, isThirdChain) {
+    if (!btl || !card) return;
+    if (!card.element || !window.MF_DATA?.ELEMENTS?.[card.element]) {
+      card.element = btl.members?.[0]?.element || "arc";
+    }
+    if (!card.icon) card.icon = "✨";
+    if (!card.name) card.name = "戦術行動";
+    if (!Array.isArray(btl.members) || btl.members.length === 0) {
+      btl.members = [{ id: "protagonist", name: "隊長", emoji: "⚔️", element: "arc", atk: 300, maxHp: 1500, def: 100 }];
+    }
+
+    try {
+      if (origResolveSingle) origResolveSingle.call(this, card, isThirdChain);
+    } catch (err) {
+      console.error("[resolveSingleCard error]", err, card);
+      const elInfo = safeElInfo(card.element);
+      pushBattleLog(`⚠️ 処理補正：${card.name}（${err?.message || "err"}）`);
+      if (typeof showToast === "function") showToast(`⚠️ カード処理エラー補正：${err?.message || err}`);
+      if (card.power && !btl.finished) {
+        const atk = btl.members[0]?.atk || 300;
+        const dmg = Math.max(1, Math.round(atk * Number(card.power || 1)));
+        dealDamageToEnemy(dmg);
+        spawnBattleFloat(`-${dmg.toLocaleString()}`, elInfo.color);
+      }
+    }
+  };
+  try { resolveSingleCard = window.resolveSingleCard; } catch (_) {}
+
+  // 2. 敵ターン処理（resolveEnemyTurn）の例外保護＆自動復帰ウォッチドッグ
+  const origResolveEnemy = typeof window.resolveEnemyTurn === "function" ? window.resolveEnemyTurn : null;
+  window.resolveEnemyTurn = function() {
+    clearExecWatchdog();
+    if (!btl || btl.finished) return;
+    const turnAtCall = btl.turn;
+
+    try {
+      if (origResolveEnemy) origResolveEnemy.call(this);
+    } catch (err) {
+      console.error("[resolveEnemyTurn error]", err);
+      pushBattleLog(`⚠️ 敵ターン処理補正：${err?.message || "err"}`);
+      if (typeof showToast === "function") showToast(`⚠️ 敵ターンエラー補正：${err?.message || err}`);
+      btl.turn = (btl.turn || 1) + 1;
+      btl.ap = btl.maxAp || 4;
+      btl.turnBaseAp = btl.ap;
+      btl.apGainThisTurn = 0;
+      btl.resolving = false;
+      try { drawCards(Math.max(2, 5 - btl.hand.length)); } catch (_) {}
+      safeHud();
+      return;
+    }
+
+    execWatchdog = setTimeout(() => {
+      if (btl && !btl.finished && btl.resolving && btl.turn === turnAtCall) {
+        btl.turn += 1;
+        btl.ap = btl.maxAp || 4;
+        btl.turnBaseAp = btl.ap;
+        btl.apGainThisTurn = 0;
+        btl.resolving = false;
+        try { drawCards(Math.max(2, 5 - btl.hand.length)); } catch (_) {}
+        safeHud();
+      }
+    }, Math.max(2800, getStepDelay(2600)));
+  };
+  try { resolveEnemyTurn = window.resolveEnemyTurn; } catch (_) {}
+
+  // 3. チェイン発動（executeTurnQueue）の完全保護版
+  window.executeTurnQueue = function() {
+    if (!btl || btl.resolving || btl.finished) return;
+    if (btl.queue.length === 0 && !confirm("カードを1枚も出さずにターン終了しますか？")) return;
+
+    clearExecWatchdog();
+    btl.resolving = true;
+    btl.counterMult = 0;
+    btl.apGainThisTurn = 0;
+
+    const cardsToRun = [...btl.queue];
+    btl.queue = [];
+    const hasFullChain = cardsToRun.length === 3;
+    if (hasFullChain && btl.stats) btl.stats.chains3 += 1;
+
+    safeHud();
+
+    let step = 0;
+    const runNext = () => {
+      clearExecWatchdog();
+      if (!btl || btl.finished) return;
+
+      if (step >= cardsToRun.length) {
+        setTimeout(() => window.resolveEnemyTurn(), getStepDelay(1200));
+        return;
+      }
+
+      const card = cardsToRun[step];
+      const isHeavy = !!(card && (card.isUlt || card.isLimitedCard || card.cost >= 2 || card.type === "break" || card.counterMult || card.rarity === "SSR" || card.rarity === "UR"));
+
+      try {
+        window.resolveSingleCard(card, hasFullChain && step === 2);
+        if (card && !card.isUlt) btl.discardPile.push(card);
+      } catch (err) {
+        console.error("[runNext error]", err);
+        pushBattleLog(`⚠️ 行動処理エラー：${err?.message || "err"}`);
+      }
+
+      safeHud();
+      step += 1;
+
+      if (btl && !btl.finished) {
+        setTimeout(runNext, getStepDelay(isHeavy ? 1800 : 1350));
+      }
+    };
+
+    setTimeout(runNext, getStepDelay(400));
+  };
+  try { executeTurnQueue = window.executeTurnQueue; } catch (_) {}
+})();
