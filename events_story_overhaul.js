@@ -1,4 +1,92 @@
 // =========================================================
+// 🛡️ 11月前夜祭＆12月聖夜イベント 長編データ直接注入（events.js依存の構文崩れ回避）
+// =========================================================
+(function injectGuaranteedLongEventStories() {
+  const GUARANTEED_STORIES = {
+    ev_2026_11_pre: [
+      {
+        id: "e11_s1", phase: 1, title: "第一話：白銀の風と特別演習の幕開け",
+        rewardMedals: 60, rewardGems: 140,
+        scenes: [
+          { bg: "camp_dusk", bgm: "home", speaker: "narrator", text: "十一月の終わり。ヴェルデ平原の前線キャンプにも、冬の訪れを告げる澄んだ冷気が吹き込み始めていた。" },
+          { bg: "camp_dusk", speaker: "kaede", text: "はーい、みんな集合！まもなく十二月の『聖夜祭』を迎えるけど、その前に基地全体で特別演習『白銀前夜祭』を開くことになったよ！" },
+          { bg: "camp_dusk", speaker: "momo", text: "わぁーっ、前夜祭だって！お祭りってことは、温かいごちそうとかご褒美がいっぱいあるんだよね、隊長！？" },
+          { bg: "camp_dusk", speaker: "aoi", text: "ふふ、方舟の補給部からも特別物資が届けられています。冬本番へ向けて霧獣たちの動きも活発になっているので、実戦訓練と冬支度を兼ねた大切な作戦なんです。" },
+          { bg: "camp_dusk", speaker: "chloe", text: "演習エリアの雪原寄りに『前夜祭エンブレム』の回収ポイントをいくつか設置しました。冬の地形に詳しいメンバーと歩調を合わせれば、回収作業もぐっと捗るはずです！" },
+          { bg: "camp_dusk", speaker: "mikoto", text: "冬の冷気が満ちる季節は、白狐である私の最も得意とするところですわ。隊長殿の指揮のもと、小隊の連携を一段階引き上げましょう。" },
+          { bg: "camp_dusk", speaker: "lunaria", text: "冬だからって氷ばっかり目立たせないわよ！寒い時こそ、あたしの炎で凍えた霧獣ごとまとめて焼き払ってあげるんだから！" },
+          { bg: "camp_dusk", speaker: "haruto", text: "ハハッ、炎と氷の競演だな！こりゃあ前夜祭から景気よく燃え上がりそうだぜ！" },
+          {
+            bg: "camp_dusk", speaker: "aoi", text: "特別演習の初陣です、隊長！まずはどちらの方針で前線へ出ましょうか？",
+            choices: [
+              { label: "「ミコトの先導で冷気の流れを読み、的確に演習目標を制圧しよう」", replySpeaker: "mikoto", reply: "ふふ、光栄ですわ隊長殿。雪の舞う戦場へ、優雅にご案内いたしましょう。", bondChar: "mikoto" },
+              { label: "「ルナリアの炎を軸に一気に攻め込み、寒さごと吹き飛ばすぞ！」", replySpeaker: "lunaria", reply: "よく言ったわ隊長！あたしの隣でしっかり見てなさいよね！", bondChar: "lunaria" }
+            ]
+          },
+          { bg: "camp_dusk", sfx: "alarm", fx: "flash", speaker: "chloe", text: "あっ、演習開始のサイレンと同時に、北の森林地帯から本物の霧獣反応を複数キャッチ！さっそく実戦形式の幕開けになりそうです！" }
+        ]
+      },
+      {
+        id: "e11_s2", phase: 2, title: "第二話：雪原の模擬ビーコンと霧獣の襲来",
+        rewardMedals: 80, rewardGems: 160,
+        scenes: [
+          { bg: "frost_field", bgm: "tension", speaker: "narrator", text: "初雪が薄く積もる演習エリア。補給物資を積んだ模擬ビーコンの周囲に、鋭い牙を光らせた霧獣の群れが集結していた。" },
+          { bg: "frost_field", speaker: "valeria", text: "模擬ビーコンの微弱なアーク光に引き寄せられたようですわね。訓練とはいえ、補給物資を傷つけるわけには参りませんわ！" },
+          { bg: "frost_field", speaker: "rikka", text: "足元が凍り始めています……皆さん、滑りやすいので気をつけてください。私の氷壁で進路を狭めますね。" },
+          { bg: "frost_field", speaker: "ran", text: "素晴らしい判断です、リッカさん。敵の動きを中央へ誘導できれば、一網打尽にできます。" },
+          { bg: "frost_field", sfx: "roar", fx: "shake", speaker: "narrator", text: "ガァァッ！！ 群れの後方から、分厚い結晶殻を背負った大型の甲虫種が地響きを上げて突進してきた！" },
+          { bg: "frost_field", speaker: "haruto", text: "うおっ、重装の結晶甲虫まで混ざってやがる！正面から力任せに叩いても弾かれちまう、まずは体勢を崩してから畳み掛けるぞ！" },
+          { bg: "frost_field", speaker: "mikoto", text: "慌てる必要はございませんわ。私が氷華で動きを鈍らせますので、その隙に皆様の息を合わせた一撃を叩き込んでくださいませ。" },
+          { bg: "frost_field", speaker: "chloe", text: "ターゲットの装甲に亀裂を確認！今ならみんなの元素の力を重ねて一気に撃破できます！" },
+          {
+            bg: "frost_field", speaker: "valeria", text: "絶好の好機ですわ、隊長！とどめの号令をお願いします！",
+            choices: [
+              { label: "「ヴァレリア、正面から突撃して装甲を貫いてくれ！」", replySpeaker: "valeria", reply: "承知いたしましたわ！名門の槍捌き、篤とご覧あそばせ！", bondChar: "valeria" },
+              { label: "「リッカとランで防壁を固め、全員の総攻撃で一気に押し切るぞ！」", replySpeaker: "rikka", reply: "はいっ！絶対に一歩も通しませんから、安心してください隊長！", bondChar: "rikka" }
+            ]
+          },
+          { bg: "frost_field", sfx: "boom", fx: "flash", speaker: "narrator", text: "息の合った連撃が炸裂し、重装甲虫は光の粒子となって霧散。模擬ビーコンと補給物資は無傷で守り抜かれた。" }
+        ]
+      },
+      {
+        id: "e11_s3", phase: 3, title: "最終話：星降る冬の約束と前夜祭の宴",
+        rewardMedals: 120, rewardGems: 220,
+        scenes: [
+          { bg: "camp_night", bgm: "home", speaker: "narrator", text: "特別演習を無事に完遂した夜。キャンプ中央の広場には大きな焚き火が焚かれ、前夜祭の温かな祝宴が開かれていた。" },
+          { bg: "camp_night", speaker: "kaede", text: "みんなお疲れさまー！特製チキンのクリームシチューと、ホクホクの焼き芋ができたよ！遠慮しないでどんどん食べてね！" },
+          { bg: "camp_night", speaker: "momo", text: "はふはふっ、おいしーい！寒い外で食べる温かいシチューって、どうしてこんなに最高なんだろうねっ！" },
+          { bg: "camp_night", speaker: "koharu", text: "見て見て隊長！演習で集めたエンブレム結晶を繋いで、十二月の聖夜ツリーに使う試作ランタンも作ってみたんだよ！" },
+          { bg: "camp_night", sfx: "gift", fx: "flash", speaker: "narrator", text: "コハルがスイッチを入れると、金と蒼の柔らかな光が広場全体を包み込み、隊員たちから小さな歓声が上がった。" },
+          { bg: "camp_night", speaker: "aoi", text: "すごく綺麗……！この光があれば、これから始まる長い冬も、きっとみんなで乗り越えていけますね。" },
+          { bg: "camp_night", speaker: "mikoto", text: "……ふふ、不思議なものですね。かつての私なら、こうして大勢の輪の中で笑い合う冬など想像もしておりませんでしたわ。" },
+          { bg: "camp_night", speaker: "mikoto", text: "すべては貴方が私たちを繋いでくださったおかげです、隊長殿。まもなく訪れる十二月の聖夜も、どうか傍にいさせてくださいませ。" },
+          {
+            bg: "camp_night", speaker: "protagonist", text: "満天の冬空の下、仲間たちの笑い声が心地よく響いている。これからの冬へ向けて想いを言葉にした。",
+            choices: [
+              { label: "「ああ、十二月の聖夜祭も、最高の冬をみんなで作ろうな、ミコト」", replySpeaker: "mikoto", reply: "ええ、喜んで。星降る夜の奇蹟を、貴方と共に迎えましょう。", bondChar: "mikoto" },
+              { label: "「アオイもみんなも本当にありがとう。この小隊ならどんな冬も越えられる」", replySpeaker: "aoi", reply: "はいっ！これからもずっと、隊長の隣で全力で支え続けます！", bondChar: "aoi" }
+            ]
+          },
+          { bg: "camp_night", speaker: "narrator", text: "温かな灯火と揺るがぬ絆を胸に、第7クリアラー小隊は星降る十二月——聖夜の舞台へと踏み出すのだった。" }
+        ]
+      }
+    ]
+  };
+
+  function applyNow() {
+    if (typeof ensurePreLaunchEventData === "function") ensurePreLaunchEventData();
+    const list = window.MF_EVENTS_DATA?.EVENTS;
+    if (!Array.isArray(list)) return;
+    list.forEach(ev => {
+      if (GUARANTEED_STORIES[ev.id]) ev.stories = GUARANTEED_STORIES[ev.id];
+    });
+  }
+
+  applyNow();
+  setTimeout(applyNow, 150);
+})();
+
+// =========================================================
 // 🎪 特別作戦・長編物語（メタ発言ゼロの自然な会話＋選択肢＆演出）
 //    ＋ SSR基礎ステータス倍率の明確化
 // =========================================================
