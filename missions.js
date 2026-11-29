@@ -20,15 +20,15 @@ const WEEKLY_MISSIONS = [
 ];
 
 const DAILY_MILESTONES = [
-  { count: 3, reward: { gems: 100 },            label: "3個達成" },
-  { count: 8, reward: { gems: 200 },            label: "8個達成" },
-  { count: 12, reward: { gems: 300, tickets: 2 }, label: "全12個達成" }
+  { count: 3, reward: { gems: 50 },            label: "3個達成" },
+  { count: 8, reward: { gems: 100 },            label: "8個達成" },
+  { count: 12, reward: { gems: 200, tickets: 2 }, label: "全12個達成" }
 ];
 
 const WEEKLY_MILESTONES = [
-  { count: 4, reward: { gems: 300 },            label: "4個達成" },
-  { count: 8, reward: { gems: 600 },            label: "8個達成" },
-  { count: 13, reward: { gems: 900, tickets: 5 }, label: "全13個達成" }
+  { count: 4, reward: { gems: 200 },            label: "4個達成" },
+  { count: 8, reward: { gems: 400 },            label: "8個達成" },
+  { count: 13, reward: { gems: 700, tickets: 5 }, label: "全13個達成" }
 ];
 
 function getTodayKey() {
