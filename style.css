@@ -3339,3 +3339,67 @@ body.pc-overlay-active .pc-side-nav {
   border-color: #ff66b2 !important;
   box-shadow: 0 0 14px rgba(255, 77, 166, 0.55), 0 0 24px rgba(0, 240, 255, 0.35) !important;
 }
+
+/* =========================================================
+   🛡️ 背景・演出・発光枠のはみ出し完全防止パッチ
+   ========================================================= */
+html, body {
+  overflow-x: hidden !important;
+  max-width: 100vw !important;
+}
+
+.app-shell,
+.view {
+  max-width: 100% !important;
+  overflow-x: clip !important;
+  box-sizing: border-box !important;
+}
+
+.card,
+.modal-box {
+  max-width: 100% !important;
+  overflow-x: hidden !important;
+  box-sizing: border-box !important;
+}
+
+/* ステージ・バナー・カード枠・立ち絵枠の背景はみ出しを完全クリップ */
+.novel-stage,
+.battle-stage,
+.go-banner-hero,
+.event-home-banner,
+.tcg-card,
+.tcg-art-box,
+.go-res-tile,
+.portrait-frame,
+.go-banner-art,
+.go-det-portrait,
+.ef-cine-portrait-wrap,
+.go-drop-overlay,
+.go-ur-cataclysm {
+  overflow: hidden !important;
+  background-size: cover !important;
+  background-position: center !important;
+  background-repeat: no-repeat !important;
+  box-sizing: border-box !important;
+}
+
+.go-drop-overlay {
+  position: fixed !important;
+  inset: 0 !important;
+}
+
+/* UR発光枠を画面外・隣カードへはみ出さないクリーンな光彩へ調整 */
+@keyframes urPulseGlow {
+  0%, 100% { box-shadow: 0 0 6px rgba(255, 77, 166, 0.45), inset 0 0 8px rgba(0, 240, 255, 0.22); }
+  50%      { box-shadow: 0 0 11px rgba(255, 209, 59, 0.65), inset 0 0 12px rgba(199, 125, 255, 0.32); }
+}
+
+.ur-card-glow {
+  border-color: #ff66b2 !important;
+  animation: urPulseGlow 2.8s ease-in-out infinite !important;
+}
+
+.tcg-card.ur-tactic-card {
+  border-color: #ff66b2 !important;
+  box-shadow: 0 0 7px rgba(255, 77, 166, 0.5), inset 0 0 8px rgba(0, 240, 255, 0.25) !important;
+}
