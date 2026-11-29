@@ -2752,3 +2752,80 @@ body.theme-tactical .cf-extra-btn {
     display: none !important;
   }
 }
+
+/* =========================================================
+   🖥️ PCレイアウト微調整：OP/読込中の左コンソール非表示・秘書官ドンと縦拡張・右下タブレット主要機能
+   ========================================================= */
+.pc-home-tablet-panel {
+  display: none;
+}
+
+/* オープニング＆読み込み画面は必ず最前面にし、表示中は左コンソールを完全に隠す */
+#opening-overlay,
+#loading-overlay {
+  z-index: 9500 !important;
+}
+body.pc-overlay-active .pc-side-nav {
+  display: none !important;
+}
+
+@media (min-width: 1024px) {
+  body.pc-desktop-mode .pc-side-nav {
+    z-index: 400 !important;
+  }
+
+  /* ホーム画面：左右の高さを揃えて、左の秘書官ステージを画面縦いっぱいへドンと伸ばす */
+  body.pc-desktop-mode #view-home.active {
+    display: grid !important;
+    grid-template-columns: minmax(440px, 1.12fr) minmax(420px, 0.88fr) !important;
+    gap: 16px !important;
+    align-items: stretch !important;
+  }
+
+  body.pc-desktop-mode #view-home .home-hero-stage {
+    height: auto !important;
+    min-height: calc(100dvh - 96px) !important;
+    max-height: none !important;
+    margin-bottom: 0 !important;
+    display: flex !important;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+  body.pc-desktop-mode #view-home .home-hero-stage .hero-art-layer,
+  body.pc-desktop-mode #view-home .home-hero-stage .hero-art-layer img {
+    height: 100% !important;
+    width: 100% !important;
+    object-fit: contain !important;
+    object-position: center bottom !important;
+  }
+
+  /* 右カラムの下部スペースにタブレット主要機能を展開 */
+  body.pc-desktop-mode #view-home .pc-home-right-col {
+    display: flex !important;
+    flex-direction: column;
+    gap: 10px;
+    min-height: calc(100dvh - 96px);
+  }
+
+  body.pc-desktop-mode #view-home .pc-home-tablet-panel {
+    display: flex !important;
+    flex-direction: column;
+    flex: 1;
+    margin-bottom: 0 !important;
+    padding: 12px 14px !important;
+  }
+
+  body.pc-desktop-mode .pc-home-tablet-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    flex: 1;
+    align-content: start;
+  }
+
+  body.pc-desktop-mode .pc-home-tablet-grid .menu-btn {
+    padding: 12px 6px !important;
+    min-height: 76px;
+    font-size: 11.5px !important;
+  }
+}
