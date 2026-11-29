@@ -1347,7 +1347,7 @@
             .replace(/限定SSRピックアップ/g, "限定URピックアップ")
             .replace(/過去限定SSR/g, "過去限定UR")
             .replace(/SSR\s*1\.6%（60連〜UP\s*\/\s*80連天井）｜\s*SR\s*8\.4%/g,
-              "🌌 限定UR 0.40% ＋ 恒常SSR 0.40%（計0.80%・120連〜UP / 150連天井）｜ SR 6.20%");
+              "🌌 限定UR ＋ 恒常SSR 0.80%（120連〜UP / 150連天井）｜ SR 6.20%");
         } else {
           hero.innerHTML = hero.innerHTML
             .replace(/限定SSRは含まれません/g, "限定URは含まれません")
