@@ -19,13 +19,13 @@ const LB_CREST_RATES = {
 
 // 交換所コスト大幅調整（虹コア300＋育成素材も簡単レベリング防止バランスへ）
 const LB_SHOP_ITEMS = [
-  { id: "rainbow_core", icon: "🌈", name: "虹の共鳴コア ×1",    desc: "どの隊員（主人公・限定SSR含む）でも手動で1段階限界突破できる最高位万能コア", cost: 300 },
-  { id: "gems_160",     icon: "💎", name: "結晶石 ×160",        desc: "隊員スカウト1回分の結晶石", cost: 45 },
-  { id: "tickets_5",    icon: "🎟️", name: "戦術パック券 ×5",    desc: "戦術カードパック用チケット5枚", cost: 40 },
-  { id: "cores_15",     icon: "💠", name: "元素コア ×15",       desc: "隊員の昇格・ランク解放＆カード強化素材", cost: 35 },
-  { id: "bouquet_5",    icon: "💐", name: "アーク花のブーケ ×5", desc: "隊員の絆ポイントを深める贈り物", cost: 35 },
-  { id: "books_60",     icon: "📘", name: "作戦記録 ×60",       desc: "隊員のレベル強化用アイテム", cost: 30 },
-  { id: "credits_30k",  icon: "🪙", name: "クレジット ×30,000", desc: "強化・ショップ用の軍資金", cost: 25 }
+  { id: "rainbow_core", icon: "🌈", name: "虹の共鳴コア ×1",    desc: "どの隊員（主人公・限定SSR含む）でも手動で1段階限界突破できる最高位万能コア", cost: 1000 },
+  { id: "gems_160",     icon: "💎", name: "結晶石 ×160",        desc: "隊員スカウト1回分の結晶石", cost: 150 },
+  { id: "tickets_5",    icon: "🎟️", name: "戦術パック券 ×5",    desc: "戦術カードパック用チケット5枚", cost: 120 },
+  { id: "cores_15",     icon: "💠", name: "元素コア ×15",       desc: "隊員の昇格・ランク解放＆カード強化素材", cost: 100 },
+  { id: "bouquet_5",    icon: "💐", name: "アーク花のブーケ ×5", desc: "隊員の絆ポイントを深める贈り物", cost: 100 },
+  { id: "books_60",     icon: "📘", name: "作戦記録 ×60",       desc: "隊員のレベル強化用アイテム", cost: 80 },
+  { id: "credits_30k",  icon: "🪙", name: "クレジット ×30,000", desc: "強化・ショップ用の軍資金", cost: 70 }
 ];
 
 function lbEsc(s) {
