@@ -9,21 +9,21 @@ let goActiveSeq = null;
 
 // 排出確率（合計 100%）
 const GO_CHAR_RATES = {
-  SSR: 0.016,
-  SR:  0.084,
-  R:   0.500,
-  N:   0.400,
-  SOFT_PITY_START: 60,
-  HARD_PITY: 80
+  SSR: 0.008,
+  SR:  0.062,
+  R:   0.480,
+  N:   0.450,
+  SOFT_PITY_START: 120,
+  HARD_PITY: 150
 };
 
 const GO_CARD_RATES = {
-  SSR: 0.012,
-  SR:  0.078,
-  R:   0.460,
-  N:   0.450,
-  SOFT_PITY_START: 38,
-  HARD_PITY: 50
+  SSR: 0.007,
+  SR:  0.058,
+  R:   0.465,
+  N:   0.470,
+  SOFT_PITY_START: 65,
+  HARD_PITY: 80
 };
 
 const GO_LIMITED_ORDER = ["mikoto", "celestia", "sylphy", "serina", "lily", "marina", "iris"];
@@ -121,7 +121,7 @@ function goPickRandom(arr, fallback) {
 function goGetCharSsrProb(nextPity) {
   if (nextPity >= GO_CHAR_RATES.HARD_PITY) return 1.0;
   if (nextPity >= GO_CHAR_RATES.SOFT_PITY_START) {
-    return Math.min(0.95, GO_CHAR_RATES.SSR + (nextPity - GO_CHAR_RATES.SOFT_PITY_START + 1) * 0.045);
+    return Math.min(0.95, GO_CHAR_RATES.SSR + (nextPity - GO_CHAR_RATES.SOFT_PITY_START + 1) * 0.032);
   }
   return GO_CHAR_RATES.SSR;
 }
@@ -129,10 +129,11 @@ function goGetCharSsrProb(nextPity) {
 function goGetCardSsrProb(nextPity) {
   if (nextPity >= GO_CARD_RATES.HARD_PITY) return 1.0;
   if (nextPity >= GO_CARD_RATES.SOFT_PITY_START) {
-    return Math.min(0.92, GO_CARD_RATES.SSR + (nextPity - GO_CARD_RATES.SOFT_PITY_START + 1) * 0.075);
+    return Math.min(0.92, GO_CARD_RATES.SSR + (nextPity - GO_CARD_RATES.SOFT_PITY_START + 1) * 0.060);
   }
   return GO_CARD_RATES.SSR;
 }
+
 
 function goRollOneChar(mode, puId, forceSrPlus = false) {
   goEnsureState();
