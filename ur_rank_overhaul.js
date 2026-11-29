@@ -413,65 +413,89 @@
     return names;
   }
 
+    function markSingleCardTileAsUr(tile) {
+    if (!tile) return;
+    if (tile.classList.contains("card") || tile.classList.contains("dex-card") || tile.classList.contains("deck-card") || tile.style.borderRadius) {
+      tile.classList.add("ur-card-glow");
+    }
+    tile.querySelectorAll(".rank-pill, .tag, .tcg-rar-badge, span, strong").forEach(el => {
+      if (el.children.length > 0) return;
+      const t = el.textContent.trim();
+      if (/^(🌟\s*|👑\s*)?(限定\s*)?SSR(\s*Lv\.\d+)?$/.test(t)) {
+        el.textContent = t.replace(/(🌟\s*|👑\s*)?(限定\s*)?SSR/, "🌌 UR");
+        el.classList.add("rank-pill-ur", "ur-card-badge");
+      } else if (t.includes("【SSR】")) {
+        el.textContent = t.replace(/【SSR】/g, "【🌌UR】");
+      }
+    });
+  }
+
   function applyUrCardBadgesInRoot(rootEl) {
     if (!rootEl) return;
+    // ガチャ一覧・結果詳細モーダルは専用ロジックで処理するため対象外
+    if (["modal-go-lineup", "modal-go-detail", "modal-go-preview-detail", "modal-go-rates"].includes(rootEl.id)) return;
+
     const urNames = getUrCardNameSet();
+    const triggerSel = "[data-card-id], [onclick*='openTacticCardDetail'], [onclick*='openGachaCardPreview'], [onclick*='toggleDeckCard'], [onclick*='addCardToDeck'], [onclick*='removeCardFromDeck']";
 
-    // 1. カード詳細ボタン・カード要素のonclickやdata属性からURカードを検出
-    rootEl.querySelectorAll("[data-card-id], .card, .dex-card, .deck-card, div").forEach(box => {
-      if (box.children.length > 14) return;
-      let cid = box.dataset?.cardId || "";
+    // 1. カードIDを持つ個別トリガーから「その1枚だけのカード枠」を正確に特定して処理
+    const triggers = Array.from(rootEl.querySelectorAll(triggerSel));
+    const visitedTiles = new Set();
+
+    triggers.forEach(tr => {
+      let cid = tr.dataset?.cardId || "";
       if (!cid) {
-        const btn = box.querySelector("[onclick*='openTacticCardDetail'], [onclick*='openGachaCardPreview'], [onclick*='toggleDeckCard'], [onclick*='addCardToDeck']");
-        if (btn) {
-          const m = (btn.getAttribute("onclick") || "").match(/['"]([a-zA-Z0-9_-]+)['"]/);
-          if (m) cid = m[1];
-        }
+        const m = (tr.getAttribute("onclick") || "").match(/['"]([a-zA-Z0-9_-]+)['"]/);
+        if (m) cid = m[1];
       }
-      let isUr = cid ? window.isUrCard(cid) : false;
-      if (!isUr) {
-        const txt = box.textContent || "";
-        if (/【極】/.test(txt)) isUr = true;
-        else {
-          for (const n of urNames) {
-            if (n.length >= 4 && txt.includes(n)) { isUr = true; break; }
+      if (!cid) return;
+
+      // 他のカードIDを含まない最小のカード枠まで遡る（親コンテナには絶対に当てない）
+      let tile = tr;
+      let cur = tr.parentElement;
+      for (let step = 0; step < 4 && cur && cur !== rootEl; step++) {
+        if (cur.classList.contains("modal-box") || cur.id === "view-deck" || cur.id === "view-card_dex" || cur.id === "view-event") break;
+        const innerIds = new Set();
+        cur.querySelectorAll(triggerSel).forEach(el => {
+          let id2 = el.dataset?.cardId || "";
+          if (!id2) {
+            const m2 = (el.getAttribute("onclick") || "").match(/['"]([a-zA-Z0-9_-]+)['"]/);
+            if (m2) id2 = m2[1];
           }
-        }
+          if (id2) innerIds.add(id2);
+        });
+        if (innerIds.size > 1) break;
+        tile = cur;
+        cur = cur.parentElement;
       }
-      if (!isUr) return;
 
-      if (box.classList.contains("card") || box.style.borderRadius) {
-        box.classList.add("ur-card-glow");
+      if (visitedTiles.has(tile)) return;
+      visitedTiles.add(tile);
+
+      if (window.isUrCard(cid)) {
+        markSingleCardTileAsUr(tile);
+      } else {
+        tile.classList.remove("ur-card-glow");
       }
-      box.querySelectorAll(".rank-pill, .tag, .tcg-rar-badge, span, strong").forEach(el => {
-        if (el.children.length > 0) return;
+    });
+
+    // 2. トリガーを持たない究極鍛造・開拓パス等の単独カード表示のみ、見出し完全一致でUR化
+    rootEl.querySelectorAll(".card, div[style*='border-radius']").forEach(box => {
+      if (visitedTiles.has(box)) return;
+      if (box.classList.contains("modal-box") || box.querySelector(".card") || box.querySelector(triggerSel)) return;
+      const titles = Array.from(box.querySelectorAll("strong, h3, h4, .tcg-name"));
+      const isUrTitle = titles.some(el => {
         const t = el.textContent.trim();
-        if (/^(🌟\s*|👑\s*)?(限定\s*)?SSR(\s*Lv\.\d+)?$/.test(t)) {
-          el.textContent = t.replace(/(🌟\s*|👑\s*)?(限定\s*)?SSR/, "🌌 UR");
-          el.classList.add("rank-pill-ur", "ur-card-badge");
-        } else if (t.includes("【SSR】")) {
-          el.textContent = t.replace(/【SSR】/g, "【🌌UR】");
+        if (/【極】/.test(t)) return true;
+        for (const n of urNames) {
+          if (n.length >= 4 && (t === n || t.includes(`【SSR】${n}`) || t.includes(`【🌌UR】${n}`))) return true;
         }
+        return false;
       });
+      if (isUrTitle) markSingleCardTileAsUr(box);
     });
   }
 
-  function patchBattleHandUrCards() {
-    if (typeof btl === "undefined" || !btl || !Array.isArray(btl.hand)) return;
-    const tray = document.getElementById("btl-hand-tray");
-    if (!tray) return;
-    btl.hand.forEach(c => {
-      if (!window.isUrCard(c)) return;
-      const el = tray.querySelector(`.tcg-card[data-uid="${c.uid}"]`);
-      if (!el) return;
-      el.classList.add("ur-tactic-card");
-      const badge = el.querySelector(".tcg-rar-badge");
-      if (badge) {
-        badge.textContent = "UR";
-        badge.classList.add("ur-badge");
-      }
-    });
-  }
 
   function hookUiUrDisplay() {
     if (typeof window.renderCharDetailView === "function" && !window.renderCharDetailView._urHooked) {
@@ -508,12 +532,11 @@
     }
 
     // カード表示系ビュー（デッキ・図鑑・イベント・バトル手札・詳細モーダル）にURバッジを自動適用
+        // デッキ・図鑑・イベント画面
     [
-      { fn: "renderDeckView",      root: () => document.getElementById("view-deck") },
-      { fn: "renderCardDexView",   root: () => document.getElementById("view-card_dex") },
-      { fn: "renderEventView",     root: () => document.getElementById("view-event") },
-      { fn: "openTacticCardDetail",root: () => document.querySelector(".modal-overlay.active") },
-      { fn: "openCardDetailModal", root: () => document.querySelector(".modal-overlay.active") }
+      { fn: "renderDeckView",    root: () => document.getElementById("view-deck") },
+      { fn: "renderCardDexView", root: () => document.getElementById("view-card_dex") },
+      { fn: "renderEventView",   root: () => document.getElementById("view-event") }
     ].forEach(({ fn, root }) => {
       if (typeof window[fn] === "function" && !window[fn]._urCardHooked) {
         const orig = window[fn];
@@ -525,6 +548,37 @@
         window[fn]._urCardHooked = true;
       }
     });
+
+    // カード詳細モーダル：開いた1枚がURのときだけUR表示（通常SSRはURクラスを解除）
+    ["openTacticCardDetail", "openCardDetailModal"].forEach(fn => {
+      if (typeof window[fn] === "function" && !window[fn]._urCardHooked) {
+        const orig = window[fn];
+        window[fn] = function(cardOrId) {
+          const r = orig.apply(this, arguments);
+          setTimeout(() => {
+            const modal = document.querySelector(".modal-overlay.active");
+            if (!modal) return;
+            if (window.isUrCard(cardOrId)) {
+              modal.querySelectorAll(".rank-pill, .tag, span").forEach(el => {
+                if (el.children.length > 0) return;
+                const t = el.textContent.trim();
+                if (/^(🌟\s*|👑\s*)?(限定\s*)?SSR(\s*Lv\.\d+)?$/.test(t)) {
+                  el.textContent = t.replace(/(🌟\s*|👑\s*)?(限定\s*)?SSR/, "🌌 UR");
+                  el.classList.add("rank-pill-ur", "ur-card-badge");
+                }
+              });
+            } else {
+              modal.querySelectorAll(".rank-pill-ur, .ur-card-badge").forEach(el => {
+                el.classList.remove("rank-pill-ur", "ur-card-badge");
+              });
+            }
+          }, 0);
+          return r;
+        };
+        window[fn]._urCardHooked = true;
+      }
+    });
+
 
     if (typeof window.renderBattleHUD === "function" && !window.renderBattleHUD._urCardHooked) {
       const orig = window.renderBattleHUD;
