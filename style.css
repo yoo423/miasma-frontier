@@ -2993,3 +2993,145 @@ body.pc-overlay-active .pc-side-nav {
     margin-bottom: 0 !important;
   }
 }
+
+/* =========================================================
+   🖥️ PC版：物語＆戦闘画面のフルサイズ固定（文字数・選択肢・ログで伸縮させない）
+   ========================================================= */
+@media (min-width: 1024px) {
+  /* ---------- 📖 物語パネル（メイン・イベント・絆） ---------- */
+  body.pc-desktop-mode #story-novel-panel,
+  body.pc-desktop-mode #ev-novel-panel,
+  body.pc-desktop-mode #bd-story-panel {
+    max-width: none !important;
+    width: 100% !important;
+    height: calc(100dvh - 88px) !important;
+    min-height: 600px !important;
+    margin: 0 !important;
+    padding: 14px 18px !important;
+    box-sizing: border-box !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+  }
+
+  /* 表示されているときだけ flex レイアウトを適用（display:none を壊さない） */
+  body.pc-desktop-mode #story-novel-panel[style*="block"],
+  body.pc-desktop-mode #ev-novel-panel[style*="block"],
+  body.pc-desktop-mode #bd-story-panel[style*="block"] {
+    display: flex !important;
+  }
+
+  body.pc-desktop-mode #novel-stage-wrap {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+  }
+
+  /* 背景＆立ち絵ステージ：余白いっぱいを使い、選択肢が出てもパネル全体の外寸は不変 */
+  body.pc-desktop-mode #story-novel-panel .novel-stage,
+  body.pc-desktop-mode #ev-novel-panel .novel-stage,
+  body.pc-desktop-mode #bd-story-panel .novel-stage {
+    flex: 1 1 auto !important;
+    min-height: 240px !important;
+    height: auto !important;
+    max-height: none !important;
+    display: flex !important;
+    align-items: flex-end !important;
+    justify-content: center !important;
+  }
+
+  body.pc-desktop-mode #story-novel-panel .novel-stage img,
+  body.pc-desktop-mode #ev-novel-panel .novel-stage img,
+  body.pc-desktop-mode #bd-story-panel .novel-stage img {
+    height: 100% !important;
+    max-height: 100% !important;
+    width: auto !important;
+    object-fit: contain !important;
+  }
+
+  /* セリフ枠：1行でも長文でも高さを完全に固定 */
+  body.pc-desktop-mode #story-novel-panel .novel-box,
+  body.pc-desktop-mode #ev-novel-panel .novel-box,
+  body.pc-desktop-mode #bd-story-panel .novel-box {
+    flex: 0 0 148px !important;
+    height: 148px !important;
+    min-height: 148px !important;
+    max-height: 148px !important;
+    overflow-y: auto !important;
+    padding: 14px 18px !important;
+    box-sizing: border-box !important;
+  }
+
+  body.pc-desktop-mode #novel-dialogue-text,
+  body.pc-desktop-mode #ev-novel-text,
+  body.pc-desktop-mode #bd-story-text {
+    font-size: 15px !important;
+    line-height: 1.7 !important;
+  }
+
+  body.pc-desktop-mode #novel-choices,
+  body.pc-desktop-mode #ev-novel-choices {
+    flex: 0 0 auto !important;
+  }
+
+  /* ---------- ⚔️ 戦闘アリーナ（討伐・極限・イベント）＆ 対人アリーナ ---------- */
+  body.pc-desktop-mode #btl-arena-panel,
+  body.pc-desktop-mode #arena-board-panel {
+    max-width: none !important;
+    width: 100% !important;
+    min-height: calc(100dvh - 88px) !important;
+    margin: 0 !important;
+    padding: 14px 20px !important;
+    box-sizing: border-box !important;
+  }
+
+  /* 戦闘中の各パーツを固定サイズ化して、ログ増減・手札増減・部位破壊でも一切ガタつかせない */
+  body.pc-desktop-mode #btl-enemy-status {
+    min-height: 20px !important;
+    line-height: 20px !important;
+  }
+
+  body.pc-desktop-mode #btl-stage {
+    height: 210px !important;
+    min-height: 210px !important;
+    max-height: 210px !important;
+  }
+
+  body.pc-desktop-mode #btl-parts-row {
+    min-height: 30px !important;
+    align-items: center;
+  }
+
+  body.pc-desktop-mode #btl-intent-box {
+    min-height: 36px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+
+  body.pc-desktop-mode #btl-preview {
+    height: 44px !important;
+    min-height: 44px !important;
+    max-height: 44px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    overflow: hidden !important;
+  }
+
+  body.pc-desktop-mode #btl-log-box,
+  body.pc-desktop-mode #arena-log {
+    height: 112px !important;
+    min-height: 112px !important;
+    max-height: 112px !important;
+    overflow-y: auto !important;
+  }
+
+  body.pc-desktop-mode #btl-hand-tray,
+  body.pc-desktop-mode #arena-hand-tray {
+    min-height: 150px !important;
+    align-items: stretch !important;
+    justify-content: center !important;
+    gap: 10px !important;
+  }
+}
