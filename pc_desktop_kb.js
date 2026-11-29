@@ -581,3 +581,56 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();
+
+// =========================================================
+// 🧩 PCホーム画面レイアウト完全固定パッチ（動的追加パネルを右カラムへ自動集約）
+// =========================================================
+(function fixPcHomeColumnsLayout() {
+  let homeSyncing = false;
+
+  function syncHomeDynamicNodes() {
+    if (homeSyncing) return;
+    const home = document.getElementById("view-home");
+    if (!home) return;
+    const rightCol = home.querySelector(".pc-home-right-col");
+    if (!rightCol) return;
+
+    homeSyncing = true;
+    try {
+      let topSlot = rightCol.querySelector(".pc-home-dynamic-top");
+      if (!topSlot) {
+        topSlot = document.createElement("div");
+        topSlot.className = "pc-home-dynamic-top";
+        rightCol.prepend(topSlot);
+      }
+
+      // #view-home 直下に後から追加された要素（奪還率・実績・派遣・IDカード等）を右カラム上部へ自動移動
+      Array.from(home.children).forEach(el => {
+        if (el.classList.contains("home-hero-stage")) return;
+        if (el === rightCol) return;
+        topSlot.appendChild(el);
+      });
+    } finally {
+      homeSyncing = false;
+    }
+  }
+
+  function startHomeObserver() {
+    const home = document.getElementById("view-home");
+    if (!home || home._pcHomeColObserved) return;
+    home._pcHomeColObserved = true;
+
+    syncHomeDynamicNodes();
+    const obs = new MutationObserver(() => syncHomeDynamicNodes());
+    obs.observe(home, { childList: true });
+
+    // 他のスクリプトが遅延描画した場合も確実に吸い込む
+    [150, 500, 1200].forEach(ms => setTimeout(syncHomeDynamicNodes, ms));
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => setTimeout(startHomeObserver, 60));
+  } else {
+    setTimeout(startHomeObserver, 60);
+  }
+})();
