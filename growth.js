@@ -637,25 +637,79 @@ function attemptAscensionTrial(charId) {
 }
 
 // =========================================================
-// 📊 キャラ別基礎ステータス共通エンジン（隊員詳細・バトル・ガチャ詳細で完全同期）
+// 📊 キャラ別ステータス共通エンジン（キリのよい数値・全員個別差・SSR＆限定完凸の圧倒的強化）
 // =========================================================
 (function installUnifiedCharStats() {
-  function getRoleStatProfile(ch) {
-    const id = ch?.id || "";
-    const wp = ch?.weapon || "sword";
-    const isShielder = ["chloe", "ran", "lily", "rikka", "guardko"].includes(id);
-    const isHealer   = wp === "staff" || ["fiona", "serina", "medibot", "belle"].includes(id);
-    const isStriker  = ["sniper", "dual", "greatsword"].includes(wp) || ["iris", "celestia", "marina", "sylphy", "lunaria", "crow", "kaede"].includes(id);
-    const isBruiser  = wp === "hammer" || wp === "spear" || ["haruto", "koharu", "valeria", "driller"].includes(id);
+  // 全主要キャラの個別性能バランス（全員で明確な差をつける）
+  const CHAR_STAT_PROFILES = {
+    // --- 👑 限定SSR（圧倒的スペック＋個性特化） ---
+    iris:        { label: "🔥 極限双剣アタッカー", pwr: 1.05, hp: 0.90, atk: 1.38, def: 0.84 },
+    celestia:    { label: "⚡ 精密雷撃スナイパー", pwr: 1.04, hp: 0.88, atk: 1.34, def: 0.86 },
+    marina:      { label: "🐚 蒼海部位破壊スナイパー", pwr: 1.03, hp: 0.93, atk: 1.28, def: 0.92 },
+    sylphy:      { label: "🐺 疾風速攻アタッカー", pwr: 1.03, hp: 0.96, atk: 1.24, def: 0.94 },
+    mikoto:      { label: "❄️ 白狐・氷華の覇者", pwr: 1.04, hp: 1.12, atk: 1.16, def: 1.10 },
+    serina:      { label: "🌸 桜風・聖域の歌姫", pwr: 1.02, hp: 1.24, atk: 0.95, def: 1.16 },
+    lily:        { label: "🤍 純白・不落の守護姫", pwr: 1.04, hp: 1.38, atk: 0.88, def: 1.44 },
 
-    if (isShielder) return { label: "🛡️ 重装・守護型", hp: 1.24, atk: 0.86, def: 1.32 };
-    if (isHealer)   return { label: "💚 支援・回復型", hp: 1.12, atk: 0.92, def: 1.08 };
-    if (isStriker)  return { label: "⚔️ 高火力・速攻型", hp: 0.92, atk: 1.18, def: 0.90 };
-    if (isBruiser)  return { label: "💥 突破・前衛型", hp: 1.08, atk: 1.06, def: 1.04 };
-    return { label: "⚖️ 万能バランス型", hp: 1.00, atk: 1.00, def: 1.00 };
+    // --- 🌟 恒常SSR・主要メンバー ---
+    protagonist: { label: "🧭 万能指揮官型", pwr: 1.03, hp: 1.06, atk: 1.08, def: 1.04 },
+    valeria:     { label: "👑 蒼銀・攻防一体騎士", pwr: 1.03, hp: 1.14, atk: 1.12, def: 1.16 },
+    lunaria:     { label: "🔥 紅蓮・突撃アタッカー", pwr: 1.02, hp: 0.94, atk: 1.22, def: 0.90 },
+    aoi:         { label: "💧 副官・戦術バランス型", pwr: 1.01, hp: 1.05, atk: 1.02, def: 1.06 },
+    ran:         { label: "🛡️ 鉄壁・前衛守護型", pwr: 1.02, hp: 1.30, atk: 0.86, def: 1.36 },
+    chloe:       { label: "📡 重装・管制守護型", pwr: 1.00, hp: 1.22, atk: 0.88, def: 1.28 },
+    crow:        { label: "🗡️ 隠密・高火力暗殺型", pwr: 1.02, hp: 0.88, atk: 1.26, def: 0.86 },
+    noah:        { label: "📘 戦術解析・技巧型", pwr: 1.01, hp: 1.02, atk: 1.14, def: 0.98 },
+    fiona:       { label: "💚 聖光・回復支援型", pwr: 1.00, hp: 1.18, atk: 0.90, def: 1.10 },
+    kaede:       { label: "🍲 炎槍・前衛支援型", pwr: 1.00, hp: 1.08, atk: 1.10, def: 1.00 },
+    haruto:      { label: "🔨 剛腕・重撃突破型", pwr: 1.01, hp: 1.16, atk: 1.14, def: 1.08 },
+    koharu:      { label: "⚙️ 機関・重槌ブレイカー", pwr: 1.00, hp: 1.12, atk: 1.08, def: 1.12 },
+    rikka:       { label: "❄️ 氷壁・防戦守護型", pwr: 1.00, hp: 1.24, atk: 0.90, def: 1.26 },
+    melissa:     { label: "⚡ 高圧・雷撃砲手型", pwr: 1.01, hp: 0.92, atk: 1.20, def: 0.90 },
+    leila:       { label: "🎯 長距離・精密狙撃型", pwr: 1.01, hp: 0.90, atk: 1.22, def: 0.88 },
+    sakura:      { label: "🌸 春風・回復バランス型", pwr: 0.99, hp: 1.14, atk: 0.94, def: 1.06 },
+    mint:        { label: "🌿 偵察・機動支援型", pwr: 0.99, hp: 1.04, atk: 0.98, def: 1.02 },
+    yuzu:        { label: "🌊 急流・機動遊撃型", pwr: 1.00, hp: 0.98, atk: 1.12, def: 0.96 },
+    belle:       { label: "🔮 占星・煌術支援型", pwr: 1.00, hp: 1.08, atk: 1.06, def: 1.04 },
+    momo:        { label: "🍑 元気・遊撃バランス型", pwr: 0.99, hp: 1.02, atk: 1.04, def: 0.98 }
+  };
+
+  function getCharStatProfile(ch) {
+    const id = ch?.id || "unknown";
+    if (CHAR_STAT_PROFILES[id]) return CHAR_STAT_PROFILES[id];
+
+    // 未登録キャラ・メカ系などもIDごとの固有ハッシュで被らない個性差を付与
+    let hash = 0;
+    for (let i = 0; i < id.length; i++) hash = ((hash << 5) - hash + id.charCodeAt(i)) | 0;
+    const h = Math.abs(hash);
+    const wp = ch?.weapon || "sword";
+
+    let base = { label: "⚖️ 万能バランス型", pwr: 1.00, hp: 1.00, atk: 1.00, def: 1.00 };
+    if (wp === "staff") base = { label: "💚 支援・回復型", pwr: 0.99, hp: 1.14, atk: 0.92, def: 1.08 };
+    else if (["sniper", "dual", "greatsword"].includes(wp)) base = { label: "⚔️ 高火力・速攻型", pwr: 1.01, hp: 0.92, atk: 1.18, def: 0.90 };
+    else if (["hammer", "spear"].includes(wp)) base = { label: "💥 突破・前衛型", pwr: 1.01, hp: 1.10, atk: 1.08, def: 1.06 };
+
+    return {
+      label: base.label,
+      pwr: +(base.pwr + ((h % 7) - 3) * 0.008).toFixed(3),
+      hp:  +(base.hp  + (((h >> 3) % 9) - 4) * 0.015).toFixed(3),
+      atk: +(base.atk + (((h >> 6) % 9) - 4) * 0.015).toFixed(3),
+      def: +(base.def + (((h >> 9) % 9) - 4) * 0.015).toFixed(3)
+    };
   }
 
-  // 任意の育成状態（Lv / 昇格ランク / 凸 / スキルツリー）でステータスを算出
+  // キリのよい数字へ整形（HPは100/50/10刻み、戦力・攻撃・防御は50/10刻み）
+  function roundCleanStat(val, isHp = false) {
+    const n = Math.max(10, Number(val || 0));
+    if (isHp) {
+      if (n >= 10000) return Math.round(n / 100) * 100;
+      if (n >= 1000)  return Math.round(n / 50) * 50;
+      return Math.round(n / 10) * 10;
+    }
+    if (n >= 5000) return Math.round(n / 50) * 50;
+    return Math.round(n / 10) * 10;
+  }
+
   window.calcCharStatsAt = function(charId, opts = {}) {
     const ch = typeof getCharProfile === "function"
       ? getCharProfile(charId)
@@ -668,19 +722,35 @@ function attemptAscensionTrial(charId) {
     const treeStage = Math.max(0, Math.min(nodes.length, Number(opts.treeStage ?? 0)));
     const treeBonus = nodes.slice(0, treeStage).reduce((s, n) => s + (n.powerBonus || 0), 0);
 
-    const rarityMult = ch.rarity === "SSR" ? 1.35 : (ch.rarity === "SR" ? 1.18 : (ch.rarity === "R" ? 1.05 : 1.0));
-    const limitedMult = ch.limited ? 1.08 : 1.0;
-    const power = Math.round((80 + lv * 14 + rank * 45 + treeBonus) * rarityMult * limitedMult * (1 + dupe * 0.08));
-    const prof = getRoleStatProfile(ch);
+    const isLimited = !!ch.limited;
+    const rar = ch.rarity || "R";
+
+    // レアリティ格差（SSR・限定SSRを圧倒的な別格へ）
+    const rarityMult = isLimited
+      ? 3.10
+      : (rar === "SSR" ? 2.35 : (rar === "SR" ? 1.55 : (rar === "R" ? 1.20 : 1.00)));
+
+    // 限界突破（凸）倍率：SSR・限定SSRは完凸(+5)で爆発的に覚醒
+    let dupeMult = 1 + dupe * 0.08;
+    if (isLimited) dupeMult = 1 + dupe * 0.18 + (dupe >= 5 ? 0.25 : 0);
+    else if (rar === "SSR") dupeMult = 1 + dupe * 0.14 + (dupe >= 5 ? 0.15 : 0);
+    else if (rar === "SR")  dupeMult = 1 + dupe * 0.10;
+    else if (rar === "R")   dupeMult = 1 + dupe * 0.09;
+
+    const prof = getCharStatProfile(ch);
+    const baseCore = 100 + (lv - 1) * 14 + rank * 65 + treeBonus;
+    const rawPower = baseCore * rarityMult * dupeMult * prof.pwr;
 
     return {
-      power,
-      hp:  Math.round(power * 3.2  * prof.hp),
-      atk: Math.round(power * 0.42 * prof.atk),
-      def: Math.round(power * 0.24 * prof.def),
+      power: roundCleanStat(rawPower, false),
+      hp:    roundCleanStat(rawPower * 3.15 * prof.hp, true),
+      atk:   roundCleanStat(rawPower * 0.42 * prof.atk, false),
+      def:   roundCleanStat(rawPower * 0.24 * prof.def, false),
       profileLabel: prof.label
     };
   };
+  // events_story_overhaul.js の旧追加補正が二重にかからないようマーク
+  window.calcCharStatsAt._ssrBoosted = true;
 
   window.calcCharPower = function(charId) {
     const lv = state?.charLevels?.[charId] || 1;
@@ -689,6 +759,7 @@ function attemptAscensionTrial(charId) {
     const treeStage = typeof getSkillTreeStage === "function" ? getSkillTreeStage(charId) : 0;
     return window.calcCharStatsAt(charId, { lv, rank, dupe, treeStage }).power;
   };
+  window.calcCharPower._mfBoosted = true;
 
   window.getCharStats = function(charId) {
     const lv = state?.charLevels?.[charId] || 1;
@@ -701,3 +772,4 @@ function attemptAscensionTrial(charId) {
   try { calcCharPower = window.calcCharPower; } catch (_) {}
   try { getCharStats = window.getCharStats; } catch (_) {}
 })();
+
