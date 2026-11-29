@@ -644,3 +644,283 @@ function claimDexMilestone(targetCount) {
   renderCardDexView();
   showToast(`🎉 ${m.label}受取！💎結晶石+${m.gems}！`);
     }
+
+// =========================================================
+// ✨ 戦術カード全効果レベル強化エンジン（攻撃・回復・防壁・反撃・バフ・崩し・EX・弱体すべて同期）
+// =========================================================
+(function installFullCardLevelScaling() {
+  if (!window.MF_CARDS) return;
+
+  function getCardGrowthRates(card) {
+    const isUr = typeof window.isUrCard === "function" ? window.isUrCard(card) : card?.rarity === "UR";
+    if (isUr) return { main: 0.22, heal: 0.16, buff: 0.24, ex: 0.18, stag: 0.16, brk: 0.14 };
+    const r = card?.rarity || "R";
+    if (r === "SSR") return { main: 0.18, heal: 0.14, buff: 0.20, ex: 0.15, stag: 0.14, brk: 0.12 };
+    if (r === "SR")  return { main: 0.15, heal: 0.12, buff: 0.17, ex: 0.12, stag: 0.12, brk: 0.10 };
+    if (r === "R")   return { main: 0.12, heal: 0.10, buff: 0.14, ex: 0.10, stag: 0.10, brk: 0.08 };
+    return { main: 0.10, heal: 0.08, buff: 0.12, ex: 0.08, stag: 0.08, brk: 0.06 };
+  }
+
+  function buildScaledSummary(base, sc, lv) {
+    if (lv <= 1) return base.summary || "";
+    const el = window.MF_DATA?.ELEMENTS?.[sc.element] || { icon: "✨", name: "" };
+    const parts = [];
+
+    if (sc.power) {
+      const pct = Math.round(sc.power * 100);
+      if (sc.guardBreakMult) {
+        parts.push(`💥${el.name}崩し${sc.guardBreakMult.toFixed(2)}倍(${pct}%)`);
+      } else {
+        parts.push(`${el.icon}${el.name}${pct}%`);
+      }
+    }
+    if (sc.healRatio) parts.push(`💚${Math.round(sc.healRatio * 100)}%回復`);
+    if (sc.shield) parts.push(`🛡️防壁(${Math.round(sc.shield * 100)}%)`);
+    if (sc.counterMult) parts.push(`🪞${Math.round(sc.counterMult * 100)}%反撃`);
+    if (sc.nextAtkMult && sc.nextAtkMult > 1) parts.push(`🔥次撃${sc.nextAtkMult.toFixed(2)}倍`);
+    if (sc.apGain) parts.push(`⚡AP+${sc.apGain}`);
+    if (sc.draw) parts.push(`🃏${sc.draw}ドロー`);
+    if (sc.shredTurns) parts.push(`🎯防御DOWN(${sc.shredTurns}T)`);
+    if (sc.exGain) parts.push(`🌟EX+${sc.exGain}%`);
+
+    return parts.join(" / ") || base.summary || "";
+  }
+
+  function computeScaledTacticCard(baseCard, lvInput) {
+    if (!baseCard) return null;
+    const lv = Math.max(1, Math.min(5, Number(lvInput || 1)));
+    const step = lv - 1;
+    const sc = { ...baseCard, level: lv };
+    if (step === 0) return sc;
+
+    const g = getCardGrowthRates(baseCard);
+
+    if (baseCard.power) {
+      sc.power = Number((baseCard.power * (1 + step * g.main)).toFixed(2));
+    }
+    if (baseCard.healRatio) {
+      sc.healRatio = Math.min(1.0, Number((baseCard.healRatio * (1 + step * g.heal)).toFixed(2)));
+    }
+    if (baseCard.shield) {
+      sc.shield = Number((baseCard.shield * (1 + step * g.main)).toFixed(2));
+    }
+    if (baseCard.counterMult) {
+      sc.counterMult = Number((baseCard.counterMult * (1 + step * g.main)).toFixed(2));
+    }
+    if (baseCard.nextAtkMult && baseCard.nextAtkMult > 1) {
+      const bonus = (baseCard.nextAtkMult - 1) * (1 + step * g.buff);
+      sc.nextAtkMult = Number((1 + bonus).toFixed(2));
+    }
+    if (baseCard.stagger) {
+      sc.stagger = Math.round(baseCard.stagger * (1 + step * g.stag));
+    }
+    if (baseCard.guardBreakMult) {
+      sc.guardBreakMult = Number((baseCard.guardBreakMult * (1 + step * g.brk)).toFixed(2));
+    }
+    if (baseCard.exGain) {
+      sc.exGain = Math.round(baseCard.exGain * (1 + step * g.ex));
+    }
+    if (baseCard.shredTurns && lv >= 4) {
+      sc.shredTurns = baseCard.shredTurns + 1;
+    }
+
+    // AP回復・ドローのみの純粋支援札も強化で確実に恩恵が出るようEX加速を付与
+    if (!baseCard.power && !baseCard.healRatio && !baseCard.shield && !baseCard.counterMult && !(baseCard.nextAtkMult > 1) && !baseCard.exGain) {
+      sc.exGain = step * 8;
+    }
+
+    sc.summary = buildScaledSummary(baseCard, sc, lv);
+    return sc;
+  }
+
+  function getLevelSafe(cardId) {
+    if (typeof window.MF_CARDS.getCardLevel === "function") {
+      return Math.max(1, Number(window.MF_CARDS.getCardLevel(cardId) || 1));
+    }
+    if (typeof state !== "undefined" && state) {
+      const lv = state.cardLevels?.[cardId] ?? state.ownedCards?.[cardId] ?? 1;
+      return Math.max(1, Math.min(5, Number(lv || 1)));
+    }
+    return 1;
+  }
+
+  // 1. getLeveledTacticCard を全効果強化版へ統一
+  window.MF_CARDS.getLeveledTacticCard = function(cardId, overrideLv) {
+    const pool = typeof window.MF_CARDS.ensurePool === "function"
+      ? window.MF_CARDS.ensurePool()
+      : (window.MF_CARDS.TACTIC_CARDS || {});
+    const base = typeof cardId === "object" ? cardId : pool[cardId];
+    if (!base) return null;
+    const lv = overrideLv != null ? overrideLv : getLevelSafe(base.id);
+    return computeScaledTacticCard(base, lv);
+  };
+  window.MF_CARDS.computeScaledTacticCard = computeScaledTacticCard;
+
+  // 2. バトル出撃デッキ（buildActiveDeck）の全戦術カードへ全効果強化を確実に反映
+  if (typeof window.MF_CARDS.buildActiveDeck === "function" && !window.MF_CARDS.buildActiveDeck._fullScaleHooked) {
+    const origBuild = window.MF_CARDS.buildActiveDeck;
+    window.MF_CARDS.buildActiveDeck = function() {
+      const deck = origBuild.apply(this, arguments);
+      if (!Array.isArray(deck)) return deck;
+      const pool = window.MF_CARDS.TACTIC_CARDS || {};
+      return deck.map(c => {
+        if (!c || !c.id || !pool[c.id]) return c;
+        if (c.isUlt || (c.charId && !String(c.ownerName || "").startsWith("戦術札"))) return c;
+        const scaled = window.MF_CARDS.getLeveledTacticCard(c.id);
+        return scaled ? { ...c, ...scaled } : c;
+      });
+    };
+    window.MF_CARDS.buildActiveDeck._fullScaleHooked = true;
+  }
+
+  // 3. デッキ画面・図鑑のカードサマリー表記を強化後の実数値へリアルタイム同期
+  function syncScaledSummariesInRoot(rootEl) {
+    if (!rootEl) return;
+    const pool = window.MF_CARDS.TACTIC_CARDS || {};
+    rootEl.querySelectorAll(".deck-visual-card, .dex-card, [data-card-id]").forEach(tile => {
+      let cid = tile.dataset?.cardId || "";
+      if (!cid) {
+        const trigger = tile.querySelector("[onclick*='openTacticCardDetail'], [onclick*='toggleDeckCard'], [onclick*='addCardToDeck']") || tile;
+        const m = (trigger.getAttribute?.("onclick") || "").match(/['"]([a-zA-Z0-9_-]+)['"]/);
+        if (m) cid = m[1];
+      }
+      if (!cid || !pool[cid]) return;
+
+      const lv = getLevelSafe(cid);
+      if (lv <= 1) return;
+      const base = pool[cid];
+      const scaled = window.MF_CARDS.getLeveledTacticCard(cid, lv);
+      if (!scaled || !scaled.summary) return;
+
+      const sumEl = tile.querySelector(".dvc-sum, .dex-sum, .tcg-sum");
+      if (sumEl) {
+        sumEl.textContent = scaled.summary;
+        return;
+      }
+      // クラス名がない場合、元サマリー文字列と一致する要素を差し替え
+      if (base.summary) {
+        tile.querySelectorAll("div, span").forEach(el => {
+          if (el.children.length === 0 && el.textContent.trim() === base.summary.trim()) {
+            el.textContent = scaled.summary;
+          }
+        });
+      }
+    });
+  }
+
+  // 4. カード詳細モーダルに「現在Lvの全効果 ＆ 次Lvへの伸び幅」パネルを自動表示
+  function buildStatComparisonHtml(cardId) {
+    const pool = window.MF_CARDS.TACTIC_CARDS || {};
+    const base = typeof cardId === "object" ? cardId : pool[cardId];
+    if (!base) return "";
+
+    const lv = getLevelSafe(base.id);
+    const cur = computeScaledTacticCard(base, lv);
+    const next = lv < 5 ? computeScaledTacticCard(base, lv + 1) : null;
+    const rows = [];
+
+    const pushRow = (icon, label, curVal, nextVal) => {
+      rows.push(`
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:3px 0; border-bottom:1px dashed rgba(255,255,255,0.1); font-size:11px;">
+          <span>${icon} ${label}</span>
+          <strong>
+            <span style="color:var(--accent);">${curVal}</span>
+            ${nextVal && nextVal !== curVal ? ` <span style="color:#ffd13b;">▶ ${nextVal}</span>` : ""}
+          </strong>
+        </div>
+      `);
+    };
+
+    if (cur.power) pushRow("⚔️", "攻撃倍率", `${Math.round(cur.power * 100)}%`, next ? `${Math.round(next.power * 100)}%` : null);
+    if (cur.healRatio) pushRow("💚", "HP回復量", `${Math.round(cur.healRatio * 100)}%`, next ? `${Math.round(next.healRatio * 100)}%` : null);
+    if (cur.shield) pushRow("🛡️", "結晶防壁強度", `${Math.round(cur.shield * 100)}%`, next ? `${Math.round(next.shield * 100)}%` : null);
+    if (cur.counterMult) pushRow("🪞", "反撃倍率", `${Math.round(cur.counterMult * 100)}%`, next ? `${Math.round(next.counterMult * 100)}%` : null);
+    if (cur.nextAtkMult > 1) pushRow("🔥", "次撃バフ倍率", `${cur.nextAtkMult.toFixed(2)}倍`, next ? `${next.nextAtkMult.toFixed(2)}倍` : null);
+    if (cur.stagger) pushRow("💫", "体勢崩し値", `${cur.stagger}`, next ? `${next.stagger}` : null);
+    if (cur.guardBreakMult) pushRow("💥", "装甲貫通倍率", `${cur.guardBreakMult.toFixed(2)}倍`, next ? `${next.guardBreakMult.toFixed(2)}倍` : null);
+    if (cur.exGain || next?.exGain) pushRow("🌟", "EXゲージ獲得", `+${cur.exGain || 0}%`, next ? `+${next.exGain || 0}%` : null);
+    if (cur.shredTurns) pushRow("🎯", "防御DOWN持続", `${cur.shredTurns}ターン`, next ? `${next.shredTurns}ターン` : null);
+    if (cur.apGain) pushRow("⚡", "AP即時還元", `+${cur.apGain}`, null);
+    if (cur.draw) pushRow("🃏", "手札ドロー", `${cur.draw}枚`, null);
+
+    if (rows.length === 0) return "";
+    return `
+      <div class="mf-card-scale-box" style="background:var(--surface-sub); border:1.5px solid var(--border); border-radius:10px; padding:8px 10px; margin:8px 0; text-align:left;">
+        <div style="font-size:11px; font-weight:900; margin-bottom:4px; color:#ffd13b;">
+          📊 強化ステータス詳細（現在 Lv.${lv}${next ? ` ▶ 次 Lv.${lv + 1}` : "・MAX"}）
+        </div>
+        ${rows.join("")}
+      </div>
+    `;
+  }
+
+  function injectCardModalScaling(cardOrId) {
+    const modal = document.querySelector(".modal-overlay.active");
+    if (!modal) return;
+    const pool = window.MF_CARDS.TACTIC_CARDS || {};
+    const base = typeof cardOrId === "object" ? cardOrId : pool[cardOrId];
+    if (!base || !base.id || !pool[base.id]) return;
+
+    const lv = getLevelSafe(base.id);
+    const scaled = computeScaledTacticCard(base, lv);
+
+    // モーダル内の元サマリー表記を強化後へ置換
+    if (lv > 1 && base.summary && scaled.summary) {
+      modal.querySelectorAll("div, span, strong").forEach(el => {
+        if (el.children.length === 0 && el.textContent.includes(base.summary)) {
+          el.textContent = el.textContent.replace(base.summary, scaled.summary);
+        }
+      });
+    }
+
+    const box = modal.querySelector(".modal-box");
+    if (!box) return;
+    box.querySelectorAll(".mf-card-scale-box").forEach(el => el.remove());
+
+    const html = buildStatComparisonHtml(base);
+    if (!html) return;
+    const wrap = document.createElement("div");
+    wrap.innerHTML = html;
+    const panel = wrap.firstElementChild;
+
+    // 強化ボタンの直前（なければ末尾）に差し込む
+    const upgBtn = Array.from(box.querySelectorAll("button")).find(b => /強化|レベルアップ|Lv\./.test(b.textContent || ""));
+    if (upgBtn && upgBtn.parentNode) upgBtn.parentNode.insertBefore(panel, upgBtn);
+    else box.appendChild(panel);
+  }
+
+  function attachDisplayHooks() {
+    [
+      { fn: "renderDeckView",    root: () => document.getElementById("view-deck") },
+      { fn: "renderCardDexView", root: () => document.getElementById("view-card_dex") }
+    ].forEach(({ fn, root }) => {
+      if (typeof window[fn] === "function" && !window[fn]._scaleSyncHooked) {
+        const orig = window[fn];
+        window[fn] = function() {
+          const r = orig.apply(this, arguments);
+          setTimeout(() => syncScaledSummariesInRoot(root()), 0);
+          return r;
+        };
+        window[fn]._scaleSyncHooked = true;
+      }
+    });
+
+    ["openTacticCardDetail", "openCardDetailModal"].forEach(fn => {
+      if (typeof window[fn] === "function" && !window[fn]._scaleModalHooked) {
+        const orig = window[fn];
+        window[fn] = function(cardOrId) {
+          const r = orig.apply(this, arguments);
+          setTimeout(() => injectCardModalScaling(cardOrId), 0);
+          return r;
+        };
+        window[fn]._scaleModalHooked = true;
+      }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => setTimeout(attachDisplayHooks, 90));
+  } else {
+    setTimeout(attachDisplayHooks, 90);
+  }
+})();
