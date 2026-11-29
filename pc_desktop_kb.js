@@ -1,5 +1,5 @@
 // =========================================================
-// 🖥️ 完全PCゲーム仕様レイアウト（左サイドバー・中央秘書官パネル・右操作パネル）＆ キーボード全対応
+// 🖥️ 完全PCゲーム仕様レイアウト（1024px以上限定・スマホDOM完全保護）＆ キーボード全対応
 // =========================================================
 (function initPcDesktopEdition() {
   const LS_KEY = "mf_pc_desktop_mode_v2";
@@ -70,7 +70,12 @@
     return window.innerWidth >= 1024;
   }
 
-  // ---------- 0. オープニング／読み込み画面中は左コンソールを完全非表示 ----------
+  function isPcActiveNow() {
+    const saved = localStorage.getItem(LS_KEY);
+    const wantPc = saved === null ? true : saved === "1";
+    return isDesktopWidth() && wantPc;
+  }
+
   function isOverlayVisible(el) {
     if (!el) return false;
     const cs = getComputedStyle(el);
@@ -109,7 +114,7 @@
     syncBlockingOverlayState();
   }
 
-  // ---------- 1. ホーム画面：中央カラム（奪還率＋秘書官パネル）＆ 右カラム（小隊・出撃・タブレット） ----------
+  // ---------- 1. ホーム画面PC2カラム化（PC幅ONのときだけ実行・スマホ時は完全に元構造へ戻す） ----------
   let homeSyncing = false;
 
   function isOriginalRightHomeEl(el) {
@@ -120,7 +125,6 @@
     return false;
   }
 
-  // 中央カラムに入った秘書官カードの立ち絵枠をPC向けに大きく伸びるよう自動マーク
   function tagSecretaryCardElements(centerCol) {
     if (!centerCol) return;
     Array.from(centerCol.children).forEach(child => {
@@ -138,7 +142,45 @@
     });
   }
 
+  // スマホ幅またはPCモードOFF時：PC用カラムを解体して #view-home 直下の元の順序へ完全復元
+  function restoreHomeMobileDom() {
+    if (homeSyncing) return;
+    const home = document.getElementById("view-home");
+    if (!home) return;
+    const centerCol = home.querySelector(".pc-home-center-col");
+    const rightCol = home.querySelector(".pc-home-right-col");
+    if (!centerCol && !rightCol) return;
+
+    homeSyncing = true;
+    try {
+      const heroStage = home.querySelector(".home-hero-stage");
+      if (centerCol) {
+        Array.from(centerCol.children).forEach(el => {
+          el.classList.remove("pc-secretary-card");
+          el.querySelectorAll(".pc-secretary-art-wrap, .pc-secretary-main-row").forEach(n => {
+            n.classList.remove("pc-secretary-art-wrap", "pc-secretary-main-row");
+          });
+          if (heroStage) home.insertBefore(el, heroStage);
+          else home.prepend(el);
+        });
+        centerCol.remove();
+      }
+      if (rightCol) {
+        const tabPanel = rightCol.querySelector("#pc-home-tablet-panel");
+        if (tabPanel) tabPanel.remove();
+        Array.from(rightCol.children).forEach(el => home.appendChild(el));
+        rightCol.remove();
+      }
+    } finally {
+      homeSyncing = false;
+    }
+  }
+
   function ensureHomePcColumns() {
+    if (!isPcActiveNow()) {
+      restoreHomeMobileDom();
+      return;
+    }
     if (homeSyncing) return;
     const home = document.getElementById("view-home");
     if (!home) return;
@@ -159,19 +201,16 @@
         home.appendChild(rightCol);
       }
 
-      // #view-home 直下の要素を適切に振り分け
       Array.from(home.children).forEach(el => {
         if (el.classList.contains("home-hero-stage")) return;
         if (el === centerCol || el === rightCol) return;
         if (isOriginalRightHomeEl(el)) {
           rightCol.appendChild(el);
         } else {
-          // 奪還率バー・秘書官パネル（実績・派遣・週次挑戦・IDカード等）はすべて中央カラムへ
           centerCol.appendChild(el);
         }
       });
 
-      // 右カラム末尾にタブレット主要機能パネルを常設
       let tabPanel = rightCol.querySelector("#pc-home-tablet-panel");
       if (!tabPanel) {
         tabPanel = document.createElement("div");
@@ -218,19 +257,17 @@
     if (!home || home._pcHomeObserved) return;
     home._pcHomeObserved = true;
 
-    const obs = new MutationObserver(() => ensureHomePcColumns());
+    const obs = new MutationObserver(() => {
+      if (isPcActiveNow()) ensureHomePcColumns();
+    });
     obs.observe(home, { childList: true });
 
-    const centerCol = home.querySelector(".pc-home-center-col");
-    if (centerCol) {
-      const cObs = new MutationObserver(() => tagSecretaryCardElements(centerCol));
-      cObs.observe(centerCol, { childList: true, subtree: true });
-    }
-
-    [120, 400, 1000].forEach(ms => setTimeout(ensureHomePcColumns, ms));
+    [150, 450, 1100].forEach(ms => setTimeout(() => {
+      if (isPcActiveNow()) ensureHomePcColumns();
+    }, ms));
   }
 
-  // ---------- 2. 左固定コマンドサイドバー生成＆上部ヘッダーPC切替ボタン ----------
+  // ---------- 2. 左固定コマンドサイドバー生成＆切替ボタン ----------
   function mountPcSidebar() {
     if (document.getElementById("pc-side-nav")) return;
     const shell = document.querySelector(".app-shell");
@@ -344,9 +381,7 @@
   }
 
   function applyPcDesktopMode() {
-    const saved = localStorage.getItem(LS_KEY);
-    const wantPc = saved === null ? true : saved === "1";
-    const active = isDesktopWidth() && wantPc;
+    const active = isPcActiveNow();
     document.body.classList.toggle("pc-desktop-mode", active);
 
     const tgl = document.getElementById("btn-pc-mode-toggle");
@@ -355,6 +390,10 @@
       tgl.textContent = active ? "📱" : "🖥️";
       tgl.title = active ? "スマホ幅表示へ切り替え" : "PC大画面仕様へ切り替え";
     }
+
+    if (active) ensureHomePcColumns();
+    else restoreHomeMobileDom();
+
     syncBlockingOverlayState();
     syncPcNavState();
   }
@@ -366,7 +405,7 @@
     if (typeof playSfx === "function") playSfx("tap");
   };
 
-  // ---------- 3. 攻略Wikiのキーボード入力完全対応（IME保護＋タブ切替） ----------
+  // ---------- 3. 攻略Wikiのキーボード入力完全対応 ----------
   let wikiComposing = false;
 
   function enhanceWikiKeyboardAndLayout() {
@@ -458,7 +497,6 @@
     return true;
   }
 
-  // ---------- 4. グローバルキーボード操作 ----------
   window.addEventListener("keydown", (e) => {
     if (e.isComposing || wikiComposing) return;
 
@@ -614,7 +652,10 @@
       setTimeout(() => {
         syncBlockingOverlayState();
         syncPcNavState(viewId);
-        if (viewId === "home") ensureHomePcColumns();
+        if (viewId === "home") {
+          if (isPcActiveNow()) ensureHomePcColumns();
+          else restoreHomeMobileDom();
+        }
         if (viewId === "wiki") enhanceWikiKeyboardAndLayout();
       }, 20);
       return r;
@@ -635,15 +676,13 @@
   window.addEventListener("resize", applyPcDesktopMode);
 
   const boot = () => {
-    ensureHomePcColumns();
-    observeHomeDynamicNodes();
     mountPcSidebar();
     observeBlockingOverlays();
+    observeHomeDynamicNodes();
     installWikiHooks();
     applyPcDesktopMode();
     setTimeout(() => {
-      ensureHomePcColumns();
-      syncBlockingOverlayState();
+      applyPcDesktopMode();
       enhanceWikiKeyboardAndLayout();
       syncPcNavState();
     }, 260);
