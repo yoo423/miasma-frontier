@@ -2829,3 +2829,86 @@ body.pc-overlay-active .pc-side-nav {
     font-size: 11.5px !important;
   }
 }
+
+/* =========================================================
+   🧩 PCホーム2カラム厳格固定 ＆ 上部バー1行スリム化
+   ========================================================= */
+.pc-home-dynamic-top {
+  display: contents; /* スマホ幅では透過 */
+}
+
+@media (min-width: 1024px) {
+  /* 上部ヘッダーを必ず横1行のスリムバーに統一 */
+  body.pc-desktop-mode .top-bar {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 12px !important;
+    padding: 8px 14px !important;
+  }
+  body.pc-desktop-mode .top-bar .top-row {
+    flex: 1 1 auto !important;
+    min-width: 0;
+    margin: 0 !important;
+  }
+  body.pc-desktop-mode .top-bar .resource-strip {
+    flex: 0 0 auto !important;
+    width: auto !important;
+    min-width: 430px !important;
+    margin: 0 !important;
+  }
+
+  /* ホーム画面：左(1列目)＝大きい立ち絵を常に画面いっぱいに固定 ／ 右(2列目)＝全操作パネル */
+  body.pc-desktop-mode #view-home.active {
+    display: grid !important;
+    grid-template-columns: minmax(430px, 1.05fr) minmax(460px, 0.95fr) !important;
+    gap: 14px !important;
+    align-items: start !important;
+  }
+
+  body.pc-desktop-mode #view-home .home-hero-stage {
+    grid-column: 1 !important;
+    grid-row: 1 !important;
+    position: sticky !important;
+    top: 66px !important;
+    height: calc(100dvh - 82px) !important;
+    min-height: 540px !important;
+    max-height: none !important;
+    margin: 0 !important;
+  }
+
+  body.pc-desktop-mode #view-home .pc-home-right-col {
+    grid-column: 2 !important;
+    grid-row: 1 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 9px !important;
+    min-height: calc(100dvh - 82px) !important;
+  }
+
+  body.pc-desktop-mode #view-home .pc-home-dynamic-top {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 8px !important;
+  }
+  body.pc-desktop-mode #view-home .pc-home-dynamic-top > * {
+    margin-bottom: 0 !important;
+  }
+
+  /* 右カラムのボタン・カードをコンパクトに整えて1画面に収めやすく */
+  body.pc-desktop-mode #view-home .home-play-row button {
+    padding: 13px 10px !important;
+    font-size: 15px !important;
+  }
+  body.pc-desktop-mode #view-home .pc-home-tablet-panel {
+    margin-top: auto !important;
+    padding: 10px 12px !important;
+  }
+  body.pc-desktop-mode .pc-home-tablet-grid .menu-btn {
+    padding: 9px 4px !important;
+    min-height: 62px !important;
+    font-size: 11px !important;
+  }
+}
