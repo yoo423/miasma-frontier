@@ -3614,3 +3614,9 @@ body:has(#view-home.active) {
 #view-home [class*="quick"] {
   gap: 5px !important;
 }
+
+/* 🎉 正式リリース記念：祝祭ゴールドIDカードフレーム */
+.cf-idcard-plate.gs-frame-festival {
+  border: 2.5px solid #ffd13b !important;
+  box-shadow: 0 0 16px rgba(255, 209, 59, 0.85), 0 0 26px rgba(255, 77, 121, 0.45), inset 0 0 14px rgba(255, 243, 176, 0.45) !important;
+}
