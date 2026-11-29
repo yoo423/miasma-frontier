@@ -1,18 +1,16 @@
 // =========================================================
-// 🌌 URランク完全導入（限定7名＋最終試練突破後の主人公）
-//    ＋ 重厚な軌道降下＆UR確定演出＆「N▶▶▶UR」奇跡の大逆転演出
-//    ＋ 全画面UR表記統一＆スカウト提供割合・排出一覧同期
+// 🌌 URランク完全版（限定隊員7名＋主人公ランク4覚醒＋限定/極戦術カード）
+//    ＋ 全ランクからの昇格演出（全10パターン：N/R/SR/SSR → 上位＆UR）
+//    ＋ ショップの【極】・限定カード誤販売の完全修正
 // =========================================================
-(function initUrRankAndHeavyGacha() {
-  // ---------- 1. 共通UR判定＆表示レアリティ関数 ----------
+(function initUrRankFullOverhaul() {
+  // ---------- 1. キャラ＆カードの共通UR判定 ----------
   window.isUrCharacter = function(charOrId, opts = null) {
     const ch = typeof charOrId === "string"
       ? (typeof getCharProfile === "function" ? getCharProfile(charOrId) : window.MF_DATA?.CHARACTERS?.[charOrId])
       : charOrId;
     if (!ch) return false;
-    // 限定SSR7名は常にUR
     if (ch.limited && ch.rarity === "SSR") return true;
-    // 主人公は最終試練（昇格ランク4＝Lv上限100解放）突破でURへ覚醒
     if (ch.id === "protagonist" || ch.isProtagonist) {
       const rank = opts && typeof opts.rank === "number"
         ? opts.rank
@@ -31,7 +29,273 @@
     return ch.rarity || "R";
   };
 
-  // ---------- 2. 主人公UR覚醒時のステータス連動（ランク4突破で限定UR級へ昇華） ----------
+  function collectUrCardIdSet() {
+    const set = new Set();
+    try {
+      // 究極鍛造【極】カード
+      if (typeof GAF_LEGEND_CARDS !== "undefined" && GAF_LEGEND_CARDS) {
+        const list = Array.isArray(GAF_LEGEND_CARDS) ? GAF_LEGEND_CARDS : Object.values(GAF_LEGEND_CARDS);
+        list.forEach(c => {
+          if (!c) return;
+          if (c.id) set.add(c.id);
+          if (c.cardId) set.add(c.cardId);
+          if (c.card?.id) set.add(c.card.id);
+        });
+      }
+    } catch (_) {}
+    try {
+      // 月次開拓パス限定カード
+      if (typeof GSP_MONTHLY_THEMES !== "undefined" && GSP_MONTHLY_THEMES) {
+        const list = Array.isArray(GSP_MONTHLY_THEMES) ? GSP_MONTHLY_THEMES : Object.values(GSP_MONTHLY_THEMES);
+        list.forEach(th => {
+          if (!th) return;
+          if (th.cardId) set.add(th.cardId);
+          if (th.card?.id) set.add(th.card.id);
+          if (th.rewardCard?.id) set.add(th.rewardCard.id);
+        });
+      }
+    } catch (_) {}
+    try {
+      // 季節イベント限定SSRカード
+      const seasonal = window.MF_EVENTS_DATA?.SEASONAL_CARDS || [];
+      seasonal.forEach(c => {
+        if (c && c.id && c.rarity === "SSR") set.add(c.id);
+      });
+    } catch (_) {}
+    try {
+      // 限定UR隊員の固有カード
+      const limChar = window.MF_CARDS?.LIMITED_CHAR_CARDS;
+      if (limChar && typeof limChar === "object") {
+        Object.values(limChar).forEach(arr => {
+          if (Array.isArray(arr)) arr.forEach(c => c && c.id && set.add(c.id));
+        });
+      }
+    } catch (_) {}
+    return set;
+  }
+
+  function resolveCardObj(cardOrId) {
+    if (!cardOrId) return null;
+    if (typeof cardOrId === "object") return cardOrId;
+    const pool = window.MF_CARDS?.TACTIC_CARDS || {};
+    if (pool[cardOrId]) return pool[cardOrId];
+    const seasonal = window.MF_EVENTS_DATA?.SEASONAL_CARDS || [];
+    const hitS = seasonal.find(c => c && c.id === cardOrId);
+    if (hitS) return hitS;
+    return { id: String(cardOrId), rarity: "R", name: "" };
+  }
+
+  // カードが「限定SSR」または「究極鍛造【極】SSR」か判定してUR化
+  window.isUrCard = function(cardOrId) {
+    const card = resolveCardObj(cardOrId);
+    if (!card) return false;
+    if (card.rarity === "UR") return true;
+
+    const id = String(card.id || "");
+    const name = String(card.name || "");
+    const desc = String(card.desc || "") + " " + String(card.summary || "");
+
+    // 究極鍛造【極】カードはすべてUR
+    if (
+      /【極】/.test(name) ||
+      /^(gaf_|leg_|legend_|forge_)/i.test(id) ||
+      card.isLegend || card.isForge || card.isForgeCard || card.forgeOnly || card.source === "forge"
+    ) {
+      return true;
+    }
+
+    // 限定URキャラの固有カード・超必殺
+    if (card.isLimitedCard || (card.charId && window.isUrCharacter(card.charId) && (card.rarity === "SSR" || card.isUlt))) {
+      return true;
+    }
+
+    // SSRのうち、イベント限定・月次パス限定・その他限定フラグ付きはすべてUR
+    const isSsr = card.rarity === "SSR";
+    const urSet = collectUrCardIdSet();
+    if (urSet.has(id) && (isSsr || /【極】/.test(name) || /^(sp_card_|sp_|pass_|gaf_|leg_|forge_)/i.test(id))) {
+      return true;
+    }
+    if (isSsr) {
+      if (
+        /^(sp_card_|sp_|pass_|ev_|event_|season_|limited_)/i.test(id) ||
+        card.limited || card.exclusive || card.isPass || card.isPassCard || card.isSeasonPass ||
+        card.isEvent || card.isEventCard || card.eventOnly || card.passOnly ||
+        card.source === "pass" || card.source === "event" ||
+        /開拓パス限定|パス限定|究極鍛造|イベント限定|報酬限定/.test(`${name} ${desc}`)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  window.getDisplayCardRarity = function(cardOrId) {
+    const card = resolveCardObj(cardOrId);
+    if (!card) return "R";
+    if (window.isUrCard(card)) return "UR";
+    return card.rarity || "R";
+  };
+
+  // ---------- 2. ショップの【極】・限定カード販売を完全修正（既存データ置換＋抽選除外） ----------
+  function isShopBlockedCard(cardOrId) {
+    const card = resolveCardObj(cardOrId);
+    if (!card || !card.id) return false;
+    if (window.isUrCard(card)) return true;
+    if (typeof window.goIsGachaEligibleCard === "function") {
+      const ex = typeof goCollectExcludedCardIds === "function" ? goCollectExcludedCardIds() : new Set();
+      if (!window.goIsGachaEligibleCard(card, ex)) return true;
+    }
+    const id = String(card.id);
+    const text = `${card.name || ""} ${card.desc || ""} ${card.summary || ""}`;
+    if (/^(sp_card_|sp_|pass_|gaf_|leg_|legend_|forge_|ev_|event_|season_|limited_|char_|ult_)/i.test(id)) return true;
+    if (/【極】|究極鍛造|開拓パス限定|パス限定|イベント限定|報酬限定/.test(text)) return true;
+    return false;
+  }
+
+  function getSafeShopCardPool() {
+    if (typeof window.goGetGachaCardPool === "function") {
+      return window.goGetGachaCardPool().filter(c => !isShopBlockedCard(c));
+    }
+    const pool = window.MF_CARDS?.TACTIC_CARDS || {};
+    return Object.values(pool).filter(c => c && c.id && !isShopBlockedCard(c));
+  }
+
+  // セーブデータ内のショップ在庫に極・限定カードが混ざっていたら即座に通常カードへ差し替え
+  function sanitizeSavedShopLineup() {
+    if (typeof state === "undefined" || !state) return false;
+    const tacticPool = window.MF_CARDS?.TACTIC_CARDS || {};
+    const safePool = getSafeShopCardPool();
+    if (safePool.length === 0) return false;
+
+    const usedIds = new Set();
+    let changed = false;
+
+    const pickReplacement = (oldId) => {
+      const oldCard = tacticPool[oldId];
+      const rar = oldCard?.rarity || "SR";
+      const sameRar = safePool.filter(c => c.rarity === rar && !usedIds.has(c.id));
+      const cands = sameRar.length > 0 ? sameRar : safePool.filter(c => !usedIds.has(c.id));
+      const pick = cands[Math.floor(Math.random() * cands.length)] || safePool[0];
+      if (pick) usedIds.add(pick.id);
+      return pick;
+    };
+
+    const scrubObj = (obj, depth = 0) => {
+      if (!obj || typeof obj !== "object" || depth > 4) return;
+      if (Array.isArray(obj)) {
+        for (let i = 0; i < obj.length; i++) {
+          const v = obj[i];
+          if (typeof v === "string" && tacticPool[v] && isShopBlockedCard(v)) {
+            const rep = pickReplacement(v);
+            if (rep) { obj[i] = rep.id; changed = true; }
+          } else if (v && typeof v === "object") {
+            const cid = v.cardId || (tacticPool[v.id] ? v.id : null);
+            if (cid && isShopBlockedCard(cid)) {
+              const rep = pickReplacement(cid);
+              if (rep) {
+                if (v.cardId) v.cardId = rep.id;
+                if (tacticPool[v.id]) v.id = rep.id;
+                if (v.name && /【極】/.test(v.name)) v.name = rep.name;
+                changed = true;
+              }
+            } else {
+              scrubObj(v, depth + 1);
+            }
+          }
+        }
+        return;
+      }
+      Object.keys(obj).forEach(k => {
+        if (/card|item|stock|offer|daily|lineup|list|goods|slot/i.test(k)) {
+          const val = obj[k];
+          if (typeof val === "string" && tacticPool[val] && isShopBlockedCard(val)) {
+            const rep = pickReplacement(val);
+            if (rep) { obj[k] = rep.id; changed = true; }
+          } else if (val && typeof val === "object") {
+            scrubObj(val, depth + 1);
+          }
+        }
+      });
+    };
+
+    // ショップ関連のステートのみを安全にクリーンアップ
+    ["shop", "dailyShop", "shopState", "shopData", "shopCards", "dailyShopCards", "shopLineup"].forEach(k => {
+      if (state[k]) scrubObj(state[k], 0);
+    });
+
+    if (changed && typeof saveGame === "function") {
+      try { saveGame(); } catch (_) {}
+    }
+    return changed;
+  }
+
+  // ショップ画面描画時：TACTIC_CARDSから極・限定カードを一時退避して抽選混入を完全防止
+  function withShopSafeCardPool(fn, thisArg, args) {
+    sanitizeSavedShopLineup();
+    const pool = window.MF_CARDS?.TACTIC_CARDS;
+    if (!pool || typeof pool !== "object") return fn.apply(thisArg, args);
+
+    const backup = {};
+    Object.keys(pool).forEach(id => {
+      if (isShopBlockedCard(pool[id])) {
+        backup[id] = pool[id];
+        delete pool[id];
+      }
+    });
+    try {
+      return fn.apply(thisArg, args);
+    } finally {
+      Object.assign(pool, backup);
+    }
+  }
+
+  function scrubShopDomBlockedCards() {
+    const shopView = document.getElementById("view-shop");
+    if (!shopView) return;
+    shopView.querySelectorAll(".card, [class*='shop'], div").forEach(el => {
+      if (el.id === "view-shop") return;
+      const ownText = el.textContent || "";
+      if (el.children.length <= 6 && /【極】/.test(ownText) && el.querySelector("button")) {
+        el.style.display = "none";
+      }
+    });
+  }
+
+  function hookShopGuard() {
+    ["renderShopView", "initDailyShop", "refreshShop", "rollDailyShop", "ensureShopState"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._shopGuardHooked) {
+        const orig = window[fnName];
+        window[fnName] = function() {
+          const r = withShopSafeCardPool(orig, this, arguments);
+          if (fnName === "renderShopView") setTimeout(scrubShopDomBlockedCards, 0);
+          return r;
+        };
+        window[fnName]._shopGuardHooked = true;
+        try {
+          if (fnName === "renderShopView") renderShopView = window.renderShopView;
+        } catch (_) {}
+      }
+    });
+
+    // 購入時の最終防衛ガード（万一極カード購入が呼ばれても遮断）
+    ["buyShopItem", "buyShopCard", "purchaseShopItem"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._shopBuyGuard) {
+        const orig = window[fnName];
+        window[fnName] = function(arg) {
+          if (typeof arg === "string" && isShopBlockedCard(arg)) {
+            if (typeof showToast === "function") showToast("⚠️ 【極】・限定カードはショップ販売対象外です（究極鍛造等で獲得できます）");
+            sanitizeSavedShopLineup();
+            if (typeof window.renderShopView === "function") window.renderShopView();
+            return;
+          }
+          return orig.apply(this, arguments);
+        };
+        window[fnName]._shopBuyGuard = true;
+      }
+    });
+  }
+
+  // ---------- 3. 主人公UR覚醒時のステータス連動 ----------
   if (typeof window.calcCharStatsAt === "function" && !window.calcCharStatsAt._urProtHooked) {
     const origCalc = window.calcCharStatsAt;
     window.calcCharStatsAt = function(charId, opts = {}) {
@@ -41,7 +305,6 @@
       const rank = Number(opts.rank ?? 0);
       if (rank < 4) return res;
 
-      // 最終試練（ランク4）を突破した主人公は限定UR同等の領域へ覚醒！
       const dupe = Math.max(0, Math.min(5, Number(opts.dupe ?? 0)));
       const ssrDupeMult = 1 + dupe * 0.14 + (dupe >= 5 ? 0.15 : 0);
       const urDupeMult  = 1 + dupe * 0.18 + (dupe >= 5 ? 0.25 : 0);
@@ -65,7 +328,7 @@
     window.calcCharStatsAt._ssrBoosted = true;
   }
 
-  // ---------- 3. 隊員一覧ソート順（UR最上位）＆ 隊員詳細・小隊画面のURバッジ同期 ----------
+  // ---------- 4. 隊員一覧ソート順（UR最上位）＆ 全画面URバッジ同期 ----------
   if (typeof window.getSortedOwnedIds === "function" && !window.getSortedOwnedIds._urSorted) {
     window.getSortedOwnedIds = function() {
       const rarityOrder = { UR: 0, SSR: 1, SR: 2, R: 3, N: 4 };
@@ -90,7 +353,6 @@
   }
 
   function applyUrBadgesToSquadAndDetail() {
-    // 1. 隊員詳細画面
     const heroBox = document.getElementById("cd-hero-box");
     if (heroBox && typeof selectedDetailCharId === "string") {
       const chId = selectedDetailCharId;
@@ -104,7 +366,6 @@
           pill.classList.remove("rank-pill-ur");
         }
       }
-      // 主人公がランク4未満のときUR覚醒条件を表示
       if (chId === "protagonist" && disp !== "UR" && !heroBox.querySelector(".ur-prot-hint")) {
         const hint = document.createElement("div");
         hint.className = "ur-prot-hint";
@@ -114,7 +375,6 @@
       }
     }
 
-    // 2. 隊員一覧（#sq-roster-list）
     const roster = document.getElementById("sq-roster-list");
     if (roster) {
       roster.querySelectorAll("[data-char-id]").forEach(card => {
@@ -130,7 +390,6 @@
       });
     }
 
-    // 3. スロットピッカー（#sq-slot-picker）
     const picker = document.getElementById("sq-slot-picker");
     if (picker) {
       picker.querySelectorAll("button.select-chip").forEach(btn => {
@@ -141,6 +400,79 @@
         }
       });
     }
+  }
+
+  // ---------- 5. 戦術カードのUR表記統一（デッキ・図鑑・イベント交換所・詳細・バトル手札・鍛造・パス） ----------
+  function getUrCardNameSet() {
+    const names = new Set();
+    const pool = window.MF_CARDS?.TACTIC_CARDS || {};
+    Object.values(pool).forEach(c => {
+      if (c && c.name && window.isUrCard(c)) names.add(c.name);
+    });
+    (window.MF_EVENTS_DATA?.SEASONAL_CARDS || []).forEach(c => {
+      if (c && c.name && window.isUrCard(c)) names.add(c.name);
+    });
+    return names;
+  }
+
+  function applyUrCardBadgesInRoot(rootEl) {
+    if (!rootEl) return;
+    const urNames = getUrCardNameSet();
+
+    // 1. カード詳細ボタン・カード要素のonclickやdata属性からURカードを検出
+    rootEl.querySelectorAll("[data-card-id], .card, .dex-card, .deck-card, div").forEach(box => {
+      if (box.children.length > 14) return;
+      let cid = box.dataset?.cardId || "";
+      if (!cid) {
+        const btn = box.querySelector("[onclick*='openTacticCardDetail'], [onclick*='openGachaCardPreview'], [onclick*='toggleDeckCard'], [onclick*='addCardToDeck']");
+        if (btn) {
+          const m = (btn.getAttribute("onclick") || "").match(/['"]([a-zA-Z0-9_-]+)['"]/);
+          if (m) cid = m[1];
+        }
+      }
+      let isUr = cid ? window.isUrCard(cid) : false;
+      if (!isUr) {
+        const txt = box.textContent || "";
+        if (/【極】/.test(txt)) isUr = true;
+        else {
+          for (const n of urNames) {
+            if (n.length >= 4 && txt.includes(n)) { isUr = true; break; }
+          }
+        }
+      }
+      if (!isUr) return;
+
+      if (box.classList.contains("card") || box.style.borderRadius) {
+        box.classList.add("ur-card-glow");
+      }
+      box.querySelectorAll(".rank-pill, .tag, .tcg-rar-badge, span, strong").forEach(el => {
+        if (el.children.length > 0) return;
+        const t = el.textContent.trim();
+        if (/^(🌟\s*|👑\s*)?(限定\s*)?SSR(\s*Lv\.\d+)?$/.test(t)) {
+          el.textContent = t.replace(/(🌟\s*|👑\s*)?(限定\s*)?SSR/, "🌌 UR");
+          el.classList.add("rank-pill-ur", "ur-card-badge");
+        } else if (t.includes("【SSR】")) {
+          el.textContent = t.replace(/【SSR】/g, "【🌌UR】");
+        }
+      });
+    });
+  }
+
+  function patchBattleHandUrCards() {
+    if (typeof btl === "undefined" || !btl || !Array.isArray(btl.hand)) return;
+    const tray = document.getElementById("btl-hand-tray");
+    if (!tray) return;
+    btl.hand.forEach(c => {
+      if (!window.isUrCard(c)) return;
+      const el = tray.querySelector(`.tcg-card[data-uid="${c.uid}"]`);
+      if (!el) return;
+      el.classList.add("ur-tactic-card");
+      const badge = el.querySelector(".tcg-rar-badge");
+      if (badge) {
+        badge.textContent = "UR";
+        badge.classList.add("ur-badge");
+      }
+    });
   }
 
   function hookUiUrDisplay() {
@@ -176,9 +508,48 @@
       window.renderPartyEditor._urHooked = true;
       try { renderPartyEditor = window.renderPartyEditor; } catch (_) {}
     }
+
+    // カード表示系ビュー（デッキ・図鑑・イベント・バトル手札・詳細モーダル）にURバッジを自動適用
+    [
+      { fn: "renderDeckView",      root: () => document.getElementById("view-deck") },
+      { fn: "renderCardDexView",   root: () => document.getElementById("view-card_dex") },
+      { fn: "renderEventView",     root: () => document.getElementById("view-event") },
+      { fn: "openTacticCardDetail",root: () => document.querySelector(".modal-overlay.active") },
+      { fn: "openCardDetailModal", root: () => document.querySelector(".modal-overlay.active") }
+    ].forEach(({ fn, root }) => {
+      if (typeof window[fn] === "function" && !window[fn]._urCardHooked) {
+        const orig = window[fn];
+        window[fn] = function() {
+          const r = orig.apply(this, arguments);
+          setTimeout(() => applyUrCardBadgesInRoot(root()), 0);
+          return r;
+        };
+        window[fn]._urCardHooked = true;
+      }
+    });
+
+    if (typeof window.renderBattleHUD === "function" && !window.renderBattleHUD._urCardHooked) {
+      const orig = window.renderBattleHUD;
+      window.renderBattleHUD = function() {
+        const r = orig.apply(this, arguments);
+        patchBattleHandUrCards();
+        return r;
+      };
+      window.renderBattleHUD._urCardHooked = true;
+      try { renderBattleHUD = window.renderBattleHUD; } catch (_) {}
+    }
+
+    // 開拓パス・究極鍛造など動的モーダルが開かれた際も自動でUR表記へ整形
+    if (!window._urModalObserverInstalled && document.body) {
+      window._urModalObserverInstalled = true;
+      const obs = new MutationObserver(() => {
+        document.querySelectorAll(".modal-overlay.active").forEach(m => applyUrCardBadgesInRoot(m));
+      });
+      obs.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class"] });
+    }
   }
 
-  // ---------- 4. UR専用・重厚サウンド合成拡張 ----------
+  // ---------- 6. UR専用・重厚サウンド合成拡張 ----------
   function urPlaySfx(phase, rarity = "R") {
     if (typeof state !== "undefined" && state && state.soundOn === false) return;
     if (!["ur_cataclysm", "ur_crack", "ur_open", "ur_impact", "ur_freeze"].includes(phase)) {
@@ -194,7 +565,6 @@
       const now = ctx.currentTime;
 
       if (phase === "ur_cataclysm") {
-        // 深淵の重低音ドローン ＋ 脈打つ警告パルス ＋ 空間亀裂音
         const sub = ctx.createOscillator(), sg = ctx.createGain();
         sub.type = "sine";
         sub.frequency.setValueAtTime(68, now);
@@ -217,7 +587,6 @@
           o.start(t); o.stop(t + 0.58);
         });
       } else if (phase === "ur_freeze") {
-        // N→UR逆転前の不穏な静寂＆グリッチ音
         const o = ctx.createOscillator(), g = ctx.createGain();
         o.type = "sine";
         o.frequency.setValueAtTime(95, now);
@@ -240,7 +609,6 @@
           o.start(t); o.stop(t + 0.78);
         });
       } else if (phase === "ur_impact" || phase === "ur_open") {
-        // UR専用：荘厳プリズム交響ファンファーレ＋重低音着弾
         const sub = ctx.createOscillator(), sg = ctx.createGain();
         sub.type = "sine";
         sub.frequency.setValueAtTime(160, now);
@@ -266,7 +634,7 @@
     } catch (_) {}
   }
 
-  // ---------- 5. 重厚な軌道降下 ＋ UR確定演出 ＋ 「N▶▶▶UR」大逆転演出 ----------
+  // ---------- 7. 重厚な軌道降下 ＋ 全ランクからの昇格演出（全10パターン網羅） ----------
   function urRarityColor(rar) {
     if (rar === "UR")  return "#ff4da6";
     if (rar === "SSR") return "#f3cf00";
@@ -277,11 +645,14 @@
 
   function urAnnotateResults(results) {
     return results.map(r => {
-      const dispRar = r.kind === "char" ? window.getDisplayRarity(r.item) : r.rarity;
+      const dispRar = r.kind === "char"
+        ? window.getDisplayRarity(r.item)
+        : window.getDisplayCardRarity(r.item);
       return { ...r, displayRarity: dispRar };
     });
   }
 
+  // 全ランク（N / R / SR / SSR）から上位ランク（R / SR / SSR / UR）への全10昇格パターンを抽選
   function urPlanPromotions(results, dropStyle) {
     const dropShowedUr = dropStyle === "ur_cataclysm" || dropStyle === "ur_override" || dropStyle === "ur_direct";
     const dropShowedGold = dropShowedUr || dropStyle === "gold_direct" || dropStyle === "override_pod" || dropStyle === "blackout_pu";
@@ -290,32 +661,46 @@
       const dr = entry.displayRarity || entry.rarity;
 
       if (dr === "UR") {
-        // 「N降下からのUR大逆転」パターン時は確実に N → UR 奇跡昇格を発生！
         if (dropStyle === "stealth_n_ur") {
           return { ...entry, promoFrom: "N", promoMode: "n_to_ur" };
         }
         const roll = Math.random();
         if (!dropShowedUr) {
-          if (roll < 0.42) return { ...entry, promoFrom: "N",  promoMode: "n_to_ur" };
-          if (roll < 0.74) return { ...entry, promoFrom: "R",  promoMode: "r_to_ur" };
-          return { ...entry, promoFrom: "SR", promoMode: "sr_to_ur" };
+          // N→UR / R→UR / SR→UR / SSR→UR の全4パターン
+          if (roll < 0.25) return { ...entry, promoFrom: "N",   promoMode: "n_to_ur" };
+          if (roll < 0.50) return { ...entry, promoFrom: "R",   promoMode: "r_to_ur" };
+          if (roll < 0.75) return { ...entry, promoFrom: "SR",  promoMode: "sr_to_ur" };
+          return { ...entry, promoFrom: "SSR", promoMode: "ssr_to_ur" };
         }
-        // UR確定降下を見せた場合も30%で結晶逆転演出を挟んで盛り上げる
-        if (roll < 0.14) return { ...entry, promoFrom: "N",  promoMode: "n_to_ur" };
-        if (roll < 0.32) return { ...entry, promoFrom: "SR", promoMode: "sr_to_ur" };
+        if (roll < 0.14) return { ...entry, promoFrom: "N",   promoMode: "n_to_ur" };
+        if (roll < 0.28) return { ...entry, promoFrom: "SR",  promoMode: "sr_to_ur" };
+        if (roll < 0.48) return { ...entry, promoFrom: "SSR", promoMode: "ssr_to_ur" };
         return { ...entry, promoFrom: null, promoMode: "ur_direct" };
       }
 
       if (dr === "SSR") {
+        // N→SSR / R→SSR / SR→SSR の全3パターン
         const roll = Math.random();
-        if (!dropShowedGold && roll < 0.35) return { ...entry, promoFrom: "N",  promoMode: "mega_override" };
-        if (!dropShowedGold && roll < 0.65) return { ...entry, promoFrom: "R",  promoMode: "mega_override" };
-        if (roll < (dropShowedGold ? 0.28 : 0.85)) return { ...entry, promoFrom: "SR", promoMode: "sr_to_ssr" };
+        if (!dropShowedGold) {
+          if (roll < 0.30) return { ...entry, promoFrom: "N",  promoMode: "mega_override" };
+          if (roll < 0.60) return { ...entry, promoFrom: "R",  promoMode: "mega_override" };
+          return { ...entry, promoFrom: "SR", promoMode: "sr_to_ssr" };
+        }
+        if (roll < 0.14) return { ...entry, promoFrom: "N",  promoMode: "mega_override" };
+        if (roll < 0.32) return { ...entry, promoFrom: "SR", promoMode: "sr_to_ssr" };
         return { ...entry, promoFrom: null, promoMode: "ssr_direct" };
       }
 
       if (dr === "SR") {
-        if (Math.random() < 0.30) return { ...entry, promoFrom: "R", promoMode: "r_to_sr" };
+        // N→SR / R→SR の全2パターン
+        const roll = Math.random();
+        if (roll < 0.16) return { ...entry, promoFrom: "N", promoMode: "n_to_sr" };
+        if (roll < 0.38) return { ...entry, promoFrom: "R", promoMode: "r_to_sr" };
+      }
+
+      if (dr === "R") {
+        // N→R パターン（10連中にテンポを崩さない12%で発生）
+        if (Math.random() < 0.12) return { ...entry, promoFrom: "N", promoMode: "n_to_r" };
       }
 
       return { ...entry, promoFrom: null, promoMode: null };
@@ -333,18 +718,18 @@
     const hasSR  = results.some(r => r.displayRarity === "SR");
     const topRarity = hasUR ? "UR" : (hasSSR ? "SSR" : (hasSR ? "SR" : "R"));
 
-    // 降下演出バリエーション（N演出でもURが出る＋UR専用確定演出を追加！）
     let dropStyle = "blue_std";
     if (hasUR) {
       const rv = Math.random();
-      if (rv < 0.38)      dropStyle = "ur_cataclysm";  // 🌌 UR確定・深淵プリズム亀裂ブラックアウト
-      else if (rv < 0.62) dropStyle = "ur_override";   // 🌈 着弾後エラー→UR空間書き換え
-      else if (rv < 0.86) dropStyle = "stealth_n_ur";  // 🌠 N相当の質素な降下→開封で『N▶▶▶UR』奇跡の大逆転！
-      else                dropStyle = "ur_direct";     // 👑 最初から虹光降下
+      if (rv < 0.32)      dropStyle = "ur_cataclysm";  // 🌌 UR確定・深淵プリズム亀裂
+      else if (rv < 0.56) dropStyle = "ur_override";   // 🌈 着弾後エラー→UR空間書き換え
+      else if (rv < 0.78) dropStyle = "stealth_n_ur";  // 🌠 N演出→開封で『N▶▶▶UR』奇跡の大逆転
+      else if (rv < 0.90) dropStyle = "gold_direct";   // 👑 金SSR降下→開封で『SSR▶UR』極限覚醒
+      else                dropStyle = "ur_direct";     // 🌌 最初から虹光降下
     } else if (hasSSR) {
       const rv = Math.random();
-      if (rv < 0.32)      dropStyle = "blackout_pu";
-      else if (rv < 0.58) dropStyle = "override_pod";
+      if (rv < 0.30)      dropStyle = "blackout_pu";
+      else if (rv < 0.56) dropStyle = "override_pod";
       else if (rv < 0.80) dropStyle = "stealth_ssr";
       else                dropStyle = "gold_direct";
     } else if (hasSR) {
@@ -366,7 +751,6 @@
     const ov = goEnsureDropOverlay();
     ov.className = "go-drop-overlay active";
 
-    // バリエーションUR：深淵ブラックアウト・特異点プリズム亀裂（約2.45秒の重厚な溜め）
     if (dropStyle === "ur_cataclysm") {
       ov.style.setProperty("--go-sig", "#ff4da6");
       ov.innerHTML = `
@@ -384,7 +768,6 @@
       return;
     }
 
-    // 既存SSR暗転割り込み（じっくり2.05秒）
     if (dropStyle === "blackout_pu") {
       ov.style.setProperty("--go-sig", "#f3cf00");
       ov.innerHTML = `
@@ -409,12 +792,12 @@
     const ov = goEnsureDropOverlay();
     const { protocolName, topRarity } = goActiveSeq;
 
-    const isUrDirect   = dropStyle === "ur_direct";
-    const isUrOverride = dropStyle === "ur_override";
+    const isUrDirect    = dropStyle === "ur_direct";
+    const isUrOverride  = dropStyle === "ur_override";
     const isSsrOverride = dropStyle === "override_pod";
-    const isGold       = dropStyle === "gold_direct";
-    const isStealthN   = dropStyle === "stealth_n_ur";
-    const isPurple     = dropStyle === "purple_high" || isSsrOverride || (dropStyle === "stealth_ssr" && Math.random() < 0.5);
+    const isGold        = dropStyle === "gold_direct";
+    const isStealthN    = dropStyle === "stealth_n_ur";
+    const isPurple      = dropStyle === "purple_high" || isSsrOverride || (dropStyle === "stealth_ssr" && Math.random() < 0.5);
 
     const initSig = isUrDirect ? "#ff4da6" : (isGold ? "#f3cf00" : (isStealthN ? "#8fa0be" : "#18e0a8"));
     const revealColor = isUrDirect ? "#ff4da6" : (isGold ? "#f3cf00" : (isPurple ? "#b565ff" : (isStealthN ? "#8fa0be" : "#38a3ff")));
@@ -453,14 +836,12 @@
       </div>
     `;
 
-    // Phase 1（0.0s〜1.2s）：軌道ロックの重厚な溜め
     urPlaySfx("prepare", topRarity);
     goDropTimers.push(setTimeout(() => {
       const fill = document.getElementById("go-scan-fill");
       if (fill) fill.style.width = "34%";
     }, 120));
 
-    // Phase 2（1.2s〜3.25s）：大気圏突入＆じっくり降下
     goDropTimers.push(setTimeout(() => {
       const pod = document.getElementById("go-pod");
       const beam = document.getElementById("go-beam");
@@ -483,7 +864,6 @@
       }
     }, 1200));
 
-    // Phase 3（3.25s〜）：重厚な着弾衝撃波＆波形解析
     goDropTimers.push(setTimeout(() => {
       const stage = document.getElementById("go-drop-stage");
       const wave1 = document.getElementById("go-shockwave");
@@ -502,7 +882,6 @@
       else urPlaySfx("impact", isGold ? "SSR" : (isPurple ? "SR" : "R"));
 
       if (isUrOverride) {
-        // 一見普通の着弾→解析停止→空間粉砕してURへ書き換え！
         if (sigCode) sigCode.textContent = "PHASE 03 // ANALYZING SIGNATURE...";
         if (sigMain) sigMain.textContent = "SIGNAL CLASS // STANDARD";
         goDropTimers.push(setTimeout(() => urPlaySfx("ur_freeze", "UR"), 480));
@@ -554,7 +933,6 @@
     }, 3250));
   }
 
-  // ---------- 6. 1枚ずつ順次公開（UR完全対応 ＋ N▶▶▶UR 奇跡の大逆転） ----------
   function urBuildProgressDots(total, currentIdx, results) {
     if (total <= 1) return "";
     return `
@@ -573,12 +951,13 @@
   function urShowPromotionTease(idx, entry) {
     goActiveSeq.revealLocked = true;
     const ov = goEnsureDropOverlay();
-    const fakeRar = entry.promoFrom; // "N" | "R" | "SR"
+    const fakeRar = entry.promoFrom; // "N" | "R" | "SR" | "SSR"
     const realRar = entry.displayRarity || entry.rarity;
     const fakeCol = urRarityColor(fakeRar);
     const isToUr = realRar === "UR";
     const isFromN = fakeRar === "N";
-    const isMega = entry.promoMode === "mega_override" || entry.promoMode === "n_to_ur" || entry.promoMode === "r_to_ur";
+    const isSsrToUr = fakeRar === "SSR" && isToUr;
+    const isMega = entry.promoMode === "mega_override" || entry.promoMode === "n_to_ur" || entry.promoMode === "r_to_ur" || isSsrToUr;
 
     ov.style.setProperty("--go-sig", fakeCol);
     ov.className = "go-drop-overlay active";
@@ -610,21 +989,23 @@
 
     urPlaySfx("card_open", fakeRar);
 
-    // ステップ1：NやRの結晶がじわっと揺れ、一瞬の不穏な「間（ま）」
-    const freezeDelay = isFromN ? 920 : 760;
+    const freezeDelay = (isToUr || isFromN) ? 900 : (realRar === "R" ? 560 : 740);
     goDropTimers.push(setTimeout(() => {
       const msg = document.getElementById("go-promo-msg");
       const tag = document.getElementById("go-promo-tag");
       const stage = document.getElementById("go-promo-stage");
-      if (isToUr || isFromN) {
+      if (isToUr || (isFromN && realRar === "SSR")) {
         urPlaySfx("ur_freeze", "UR");
         if (stage) stage.classList.add("ur-cataclysm-shake");
-        if (tag) tag.textContent = "⚠ SIGNAL ERROR...";
-        if (msg) msg.innerHTML = `<span style="color:#ff80b5;">……出力異常検知。封印コードを書き換えています……</span>`;
+        if (tag) tag.textContent = isSsrToUr ? "⚠ LIMIT BREAK OVERFLOW..." : "⚠ SIGNAL ERROR...";
+        if (msg) {
+          msg.innerHTML = isSsrToUr
+            ? `<span style="color:#ffd13b;">……SSR出力の限界を超過……上位領域へ覚醒します……</span>`
+            : `<span style="color:#ff80b5;">……出力異常検知。封印コードを書き換えています……</span>`;
+        }
       }
 
-      // ステップ2：結晶粉砕＆逆転昇格炸裂！
-      const burstDelay = (isToUr || isFromN) ? 620 : 80;
+      const burstDelay = (isToUr || (isFromN && realRar === "SSR")) ? 620 : 80;
       goDropTimers.push(setTimeout(() => {
         const core = document.getElementById("go-crystal-core");
         const cracks = document.getElementById("go-crack-lines");
@@ -638,15 +1019,19 @@
         if (tag) tag.textContent = isToUr ? "🌌 SINGULARITY OVERRIDE!!" : (isMega ? "⚠ SYSTEM OVERRIDE!!" : "⚡ RANK UP!!");
         if (msg) {
           if (isToUr && isFromN) {
-            msg.innerHTML = `<span style="color:#ffd13b; font-size:15px;">🌌 奇跡の超大逆転！！ N ▶▶▶ UR AWAKENED!!</span>`;
+            msg.innerHTML = `<span style="color:#ffd13b; font-size:15px;">🌌 奇跡の超大逆転！！ N ▶▶▶▶ UR AWAKENED!!</span>`;
+          } else if (isSsrToUr) {
+            msg.innerHTML = `<span style="color:#ffd13b; font-size:15px;">🌌 限界突破覚醒！！ SSR ▶ UR SINGULARITY!!</span>`;
           } else if (isToUr) {
             msg.innerHTML = `<span style="color:#ffd13b; font-size:15px;">🌌 極限昇格！！ ${fakeRar} ▶▶ UR OVERRIDE!!</span>`;
           } else if (isMega) {
             msg.innerHTML = `<span style="color:#f3cf00;">🌈 超大逆転！ ${fakeRar} ▶▶ SSR OVERRIDE!!</span>`;
           } else if (realRar === "SSR") {
             msg.innerHTML = `<span style="color:#f3cf00;">👑 逆転昇格！ ${fakeRar} ▶ SSR!!</span>`;
-          } else {
+          } else if (realRar === "SR") {
             msg.innerHTML = `<span style="color:#d29bff;">⚡ 昇格！ ${fakeRar} ▶ SR!!</span>`;
+          } else {
+            msg.innerHTML = `<span style="color:#66c2ff;">✨ 昇格！ ${fakeRar} ▶ R!</span>`;
           }
         }
 
@@ -660,7 +1045,7 @@
         goDropTimers.push(setTimeout(() => {
           goActiveSeq.revealLocked = false;
           urRenderSingleFinalCard(idx, entry, true);
-        }, isToUr ? 1450 : (realRar === "SSR" ? 1150 : 880)));
+        }, isToUr ? 1450 : (realRar === "SSR" ? 1150 : (realRar === "SR" ? 860 : 620))));
       }, burstDelay));
     }, freezeDelay));
   }
@@ -696,15 +1081,19 @@
     let promoBadge = "";
     if (wasPromoted) {
       if (isUr && entry.promoFrom === "N") {
-        promoBadge = `<span class="go-promo-pill ur-miracle">🌌 N▶▶▶UR 奇跡の超大逆転!</span>`;
+        promoBadge = `<span class="go-promo-pill ur-miracle">🌌 N▶▶▶▶UR 奇跡の超大逆転!</span>`;
+      } else if (isUr && entry.promoFrom === "SSR") {
+        promoBadge = `<span class="go-promo-pill ur-miracle">🌌 SSR▶UR 限界突破覚醒!</span>`;
       } else if (isUr) {
         promoBadge = `<span class="go-promo-pill ur-miracle">🌌 ${entry.promoFrom}▶▶UR 極限昇格!</span>`;
       } else if (entry.promoMode === "mega_override") {
         promoBadge = `<span class="go-promo-pill mega">🌈 ${entry.promoFrom}▶SSR 超大逆転!</span>`;
       } else if (rar === "SSR") {
         promoBadge = `<span class="go-promo-pill gold">👑 ${entry.promoFrom}▶SSR 逆転昇格!</span>`;
-      } else {
+      } else if (rar === "SR") {
         promoBadge = `<span class="go-promo-pill purple">⚡ ${entry.promoFrom}▶SR 昇格!</span>`;
+      } else {
+        promoBadge = `<span class="go-promo-pill" style="background:#38a3ff; color:#fff;">✨ ${entry.promoFrom}▶R 昇格!</span>`;
       }
     }
 
@@ -761,7 +1150,6 @@
     }, isUr ? 750 : (rar === "SSR" ? 480 : 200)));
   }
 
-  // 既存関数を上書きしてUR演出を完全接続
   window.goShowSingleReveal = function(idx) {
     if (typeof goClearDropTimers === "function") goClearDropTimers();
     if (!goActiveSeq) return;
@@ -859,7 +1247,6 @@
   };
   try { goShowResultBoard = window.goShowResultBoard; } catch (_) {}
 
-  // スカウト実行入口を新・重厚UR演出へ直結（既存の抽選・天井・フィルタ関数はそのまま使用）
   window.goExecCharScout = function(mode, count) {
     if (goIsPulling) return;
     goEnsureState();
@@ -925,7 +1312,7 @@
   };
   try { goExecCardScout = window.goExecCardScout; } catch (_) {}
 
-  // ---------- 7. スカウト画面・提供割合・結果詳細・排出一覧のUR表記＆新確率完全統一 ----------
+  // ---------- 8. スカウト画面・提供割合・排出一覧のUR表記＆新確率統一 ----------
   function patchGachaViewForUrAndRates() {
     const sec = document.getElementById("view-gacha");
     if (!sec) return;
@@ -982,20 +1369,24 @@
     try { renderGachaView = window.renderGachaView; } catch (_) {}
   }
 
-  // 結果詳細モーダルもUR表記へ補正
   if (typeof window.goOpenResultDetail === "function" && !window.goOpenResultDetail._urPatched) {
     const origDet = window.goOpenResultDetail;
     window.goOpenResultDetail = function(idx) {
       const r = origDet.apply(this, arguments);
       const entry = goActiveSeq?.results?.[idx];
       const modal = document.getElementById("modal-go-detail");
-      if (modal && entry?.kind === "char" && window.getDisplayRarity(entry.item) === "UR") {
-        modal.querySelectorAll(".rank-pill").forEach(p => {
-          if (p.textContent.includes("SSR")) {
-            p.textContent = "🌌 限定UR";
-            p.classList.add("rank-pill-ur");
-          }
-        });
+      if (modal && entry) {
+        const isUr = entry.kind === "char"
+          ? window.getDisplayRarity(entry.item) === "UR"
+          : window.getDisplayCardRarity(entry.item) === "UR";
+        if (isUr) {
+          modal.querySelectorAll(".rank-pill").forEach(p => {
+            if (p.textContent.includes("SSR")) {
+              p.textContent = entry.kind === "char" ? "🌌 限定UR" : p.textContent.replace("SSR", "🌌 UR");
+              p.classList.add("rank-pill-ur");
+            }
+          });
+        }
       }
       return r;
     };
@@ -1003,7 +1394,6 @@
     try { goOpenResultDetail = window.goOpenResultDetail; } catch (_) {}
   }
 
-  // 提供割合モーダル（📊 確率）をUR＆150連/80連新基準へ更新
   window.goOpenRatesModal = function() {
     let modal = document.getElementById("modal-go-rates");
     if (!modal) {
@@ -1037,7 +1427,7 @@
           <strong>🃏 戦術カードパック</strong><br>
           ・SSR：<strong>0.70%</strong>（65パックから確率上昇・<strong>80パックでSSR確定</strong>）<br>
           ・SR：<strong>5.80%</strong>（10連ごとにSR以上1枠確定）<br>
-          ・R：46.50% ／ N：47.00%
+          ・R：46.50% ／ N：47.00%（※限定UR・究極鍛造【極】カードは対象外）
         </div>
         <div class="wk-step">
           <strong>✨ 重複・完凸変換ルール</strong><br>
@@ -1052,13 +1442,12 @@
   };
   try { goOpenRatesModal = window.goOpenRatesModal; } catch (_) {}
 
-  // 排出一覧モーダル＆プレビュー詳細のUR表記パッチ
   if (typeof window.openGachaCharPreview === "function" && !window.openGachaCharPreview._urPreviewPatched) {
     const origPrev = window.openGachaCharPreview;
     window.openGachaCharPreview = function(charId) {
       const r = origPrev.apply(this, arguments);
       const modal = document.getElementById("modal-go-preview-detail");
-      if (modal && window.getDisplayRarity(charId, { rank: 4 }) === "UR" && window.isUrCharacter(charId)) {
+      if (modal && window.isUrCharacter(charId)) {
         modal.querySelectorAll(".rank-pill").forEach(p => {
           if (p.textContent.includes("SSR")) {
             p.textContent = "🌌 限定UR";
@@ -1071,7 +1460,24 @@
     window.openGachaCharPreview._urPreviewPatched = true;
   }
 
-  // 排出一覧モーダル描画後に限定PUキャラのセクション・表記をURへ整形
+  if (typeof window.openGachaCardPreview === "function" && !window.openGachaCardPreview._urPreviewPatched) {
+    const origCPrev = window.openGachaCardPreview;
+    window.openGachaCardPreview = function(cardId) {
+      const r = origCPrev.apply(this, arguments);
+      const modal = document.getElementById("modal-go-preview-detail");
+      if (modal && window.isUrCard(cardId)) {
+        modal.querySelectorAll(".rank-pill").forEach(p => {
+          if (p.textContent.includes("SSR")) {
+            p.textContent = "🌌 UR";
+            p.classList.add("rank-pill-ur");
+          }
+        });
+      }
+      return r;
+    };
+    window.openGachaCardPreview._urPreviewPatched = true;
+  }
+
   function patchLineupModalUrLabels() {
     const modal = document.getElementById("modal-go-lineup");
     if (!modal || !modal.classList.contains("active")) return;
@@ -1112,8 +1518,9 @@
     window.setGachaLineupRarFilter._urPatched = true;
   }
 
-  // 起動時にフック適用
   const boot = () => {
+    sanitizeSavedShopLineup();
+    hookShopGuard();
     hookUiUrDisplay();
     patchGachaViewForUrAndRates();
     applyUrBadgesToSquadAndDetail();
