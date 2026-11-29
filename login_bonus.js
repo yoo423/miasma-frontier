@@ -3,10 +3,10 @@ const NORMAL_LOGIN_REWARDS = [
   { day: 1, label: "🎟️ パック券×2",        reward: { tickets: 2 } },
   { day: 2, label: "🪙 5,000クレジット",   reward: { credits: 5000 } },
   { day: 3, label: "📘 作戦記録×15",       reward: { books: 15 } },
-  { day: 4, label: "💎 結晶石×160",        reward: { gems: 160 } },
+  { day: 4, label: "💎 結晶石×100",        reward: { gems: 100 } },
   { day: 5, label: "💠 元素コア×5",        reward: { cores: 5 } },
   { day: 6, label: "🎟️ パック券×4",        reward: { tickets: 4 } },
-  { day: 7, label: "💎 結晶石×320・🎟️×3",  reward: { gems: 320, tickets: 3 } }
+  { day: 7, label: "💎 結晶石×220・🎟️×3",  reward: { gems: 220, tickets: 3 } }
 ];
 
 // 開始から7日間限定：初心者応援ログインボーナス（期間中は毎日W受取）
@@ -21,7 +21,7 @@ const BEGINNER_LOGIN_REWARDS = [
 ];
 
 // 30日間『フロンティア・マンスリーパス』仕様
-const MONTHLY_PASS_DAILY = { gems: 120, tickets: 1, reserveEn: 40 };
+const MONTHLY_PASS_DAILY = { gems: 25, tickets: 1, reserveEn: 100 };
 const MONTHLY_PASS_IMMEDIATE = { gems: 320, tickets: 3 };
 const MONTHLY_PASS_MILESTONES = [
   { day: 7,  label: "累計7日",  desc: "💎240 / 🎟️×3",     reward: { gems: 240, tickets: 3 } },
@@ -256,7 +256,7 @@ function renderLoginBonusModal() {
         <span class="tag" style="background:${passActive ? "#18b88a; color:#fff;" : "var(--surface);"}">${passActive ? `残り${mp.remainDays}日` : "未加入"}</span>
       </div>
       <div style="font-size:10px; color:var(--muted); margin:3px 0 6px;">
-        毎日 <strong>💎120＋🎟️券×1＋⚡予備EN+40</strong>（累計受取：${mp.cycleClaimedDays}/30日）
+        毎日 <strong>💎25＋🎟️券×1＋⚡予備EN+100</strong>（累計受取：${mp.cycleClaimedDays}/30日）
       </div>
       <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:4px; margin-bottom:6px;">${passMsHtml}</div>
       ${passActive
@@ -315,7 +315,7 @@ function claimAllLoginBonuses() {
     mp.remainDays = Math.max(0, mp.remainDays - 1);
     mp.cycleClaimedDays = (mp.cycleClaimedDays || 0) + 1;
     mp.lastClaimDate = today;
-    msgs.push("🎫マンスリーパス(💎120/🎟️1/⚡40)");
+    msgs.push("🎫マンスリーパス(💎25/🎟️1/⚡100)");
   }
 
   saveGame();
