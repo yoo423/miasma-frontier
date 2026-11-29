@@ -237,6 +237,11 @@ function renderCompleteWikiBox() {
     hub.id = "wiki-complete-hub";
     hub.style.marginBottom = "12px";
     host.prepend(hub);
+      // もともとあった古い攻略ガイドを非表示にして最新Wikiのみ表示
+  Array.from(host.children).forEach(el => {
+    if (el.id !== "wiki-complete-hub") el.style.display = "none";
+  });
+
   }
 
   const q = String(wikiSearchQuery || "").trim().toLowerCase();
