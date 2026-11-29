@@ -1776,3 +1776,500 @@ function goRollOneCard(forceSrPlus = false) {
 
 window.goGetGachaCardPool = goGetGachaCardPool;
 window.goIsGachaEligibleCard = goIsGachaEligibleCard;
+
+// =========================================================
+// 🔍 ガチャ排出ラインナップ一覧 ＆ キャラ／カード詳細プレビュー
+// =========================================================
+(function initGachaLineupInspector() {
+  let glFilterRar = "ALL";
+  let glActiveTab = "pickup";
+  let glActivePuId = null;
+
+  function glEsc(s) {
+    if (typeof escapeHtml === "function") return escapeHtml(s);
+    return String(s || "").replace(/[&<>"']/g, c => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+    }[c]));
+  }
+
+  function glGetCurrentTab() {
+    try {
+      if (typeof goCurrentTab !== "undefined" && goCurrentTab) return goCurrentTab;
+    } catch (_) {}
+    if (typeof window.activeBannerId === "string" && window.activeBannerId) return window.activeBannerId;
+    return "pickup";
+  }
+
+  // 現在表示中のバナーからピックアップ対象キャラIDを確実に特定
+  function glDetectActivePickupId(tab) {
+    if (tab === "standard" || tab === "card_pack") return null;
+
+    const allChars = Object.values(window.MF_DATA?.CHARACTERS || {}).filter(c => c && !c.isProtagonist);
+    const limitedSSRs = allChars.filter(c => c.limited && c.rarity === "SSR");
+
+    // 1. 画面上のバナー表示（画像altやタイトルテキスト）から一致する限定SSRを検出
+    const sec = document.getElementById("view-gacha");
+    if (sec) {
+      const hero = sec.querySelector(".go-banner-hero, #gacha-banner-card");
+      if (hero) {
+        const imgs = Array.from(hero.querySelectorAll("img"));
+        for (const img of imgs) {
+          const alt = String(img.getAttribute("alt") || "").trim();
+          const hit = limitedSSRs.find(c => c.name === alt) || allChars.find(c => c.name === alt);
+          if (hit) return hit.id;
+        }
+        const txt = hero.textContent || "";
+        const hitByText = limitedSSRs.find(c => c.name && txt.includes(c.name));
+        if (hitByText) return hitByText.id;
+      }
+    }
+
+    // 2. 既存関数フォールバック
+    try {
+      if (typeof goGetBannerInfo === "function") {
+        const info = goGetBannerInfo(tab);
+        if (info?.puId) return info.puId;
+        if (info?.puChar?.id) return info.puChar.id;
+      }
+    } catch (_) {}
+
+    return limitedSSRs[0]?.id || null;
+  }
+
+  function glIsCharOwned(charId) {
+    if (!charId || typeof state === "undefined" || !state) return false;
+    if (charId === "protagonist") return true;
+    return Array.isArray(state.ownedChars) && state.ownedChars.includes(charId);
+  }
+
+  function glGetRates(isCard) {
+    if (isCard) {
+      const base = (typeof GO_CARD_RATES !== "undefined" && GO_CARD_RATES) ? GO_CARD_RATES : {};
+      const ssr = Number(base.SSR ?? 0.012);
+      const sr  = Number(base.SR  ?? 0.078);
+      const r   = Number(base.R   ?? 0.46);
+      const n   = Math.max(0, 1 - ssr - sr - r);
+      return { SSR: ssr, SR: sr, R: r, N: n };
+    }
+    const base = (typeof GO_CHAR_RATES !== "undefined" && GO_CHAR_RATES) ? GO_CHAR_RATES : {};
+    const ssr = Number(base.SSR ?? 0.016);
+    const sr  = Number(base.SR  ?? 0.084);
+    const r   = Number(base.R   ?? 0.50);
+    const n   = Math.max(0, 1 - ssr - sr - r);
+    return { SSR: ssr, SR: sr, R: r, N: n };
+  }
+
+  function glFmtPct(prob) {
+    return `${(Number(prob || 0) * 100).toFixed(2)}%`;
+  }
+
+  function glEnsureLineupModal() {
+    let modal = document.getElementById("modal-go-lineup");
+    if (!modal) {
+      modal = document.createElement("div");
+      modal.id = "modal-go-lineup";
+      modal.className = "modal-overlay";
+      modal.style.zIndex = "2200";
+      modal.onclick = () => closeGachaLineupModal();
+      document.body.appendChild(modal);
+    }
+    return modal;
+  }
+
+  function glEnsureDetailModal() {
+    let modal = document.getElementById("modal-go-preview-detail");
+    if (!modal) {
+      modal = document.createElement("div");
+      modal.id = "modal-go-preview-detail";
+      modal.className = "modal-overlay";
+      modal.style.zIndex = "2400";
+      modal.onclick = () => closeGachaPreviewDetail();
+      document.body.appendChild(modal);
+    }
+    return modal;
+  }
+
+  window.closeGachaLineupModal = function() {
+    const m = document.getElementById("modal-go-lineup");
+    if (m) m.classList.remove("active");
+  };
+
+  window.closeGachaPreviewDetail = function() {
+    const m = document.getElementById("modal-go-preview-detail");
+    if (m) m.classList.remove("active");
+  };
+
+  window.setGachaLineupRarFilter = function(rar) {
+    glFilterRar = rar;
+    if (typeof playSfx === "function") playSfx("tap");
+    renderGachaLineupModal();
+  };
+
+  // ---------- 🔎 個別詳細プレビュー：キャラ ----------
+  window.openGachaCharPreview = function(charId) {
+    const ch = typeof getCharProfile === "function"
+      ? getCharProfile(charId)
+      : window.MF_DATA?.CHARACTERS?.[charId];
+    if (!ch) return;
+
+    const el = window.MF_DATA?.ELEMENTS?.[ch.element] || { icon: "✨", name: "煌" };
+    const wp = window.MF_DATA?.WEAPONS?.[ch.weapon] || { icon: "⚔️", name: ch.weapon || "武器" };
+    const owned = glIsCharOwned(ch.id);
+    const portrait = window.MF_SPRITES?.portraitHTML
+      ? window.MF_SPRITES.portraitHTML(ch, "contain")
+      : `<div style="font-size:64px;">${ch.emoji || "👤"}</div>`;
+
+    let charCards = [];
+    let ultCard = null;
+    try {
+      if (window.MF_CARDS?.getCharCards) charCards = window.MF_CARDS.getCharCards(ch.id) || [];
+      if (window.MF_CARDS?.getUltCard) ultCard = window.MF_CARDS.getUltCard(ch.id);
+    } catch (_) {}
+
+    const sk = ch.skills || {};
+    const modal = glEnsureDetailModal();
+    modal.innerHTML = `
+      <div class="modal-box" onclick="event.stopPropagation()" style="max-height:86dvh; overflow-y:auto; text-align:left;">
+        <div class="top-row" style="margin-bottom:8px;">
+          <strong style="font-size:15px;">${el.icon} ${glEsc(ch.name)}</strong>
+          <button class="btn-xs" onclick="closeGachaPreviewDetail()">一覧へ戻る ✕</button>
+        </div>
+
+        <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; background:var(--surface-sub); border:1.5px solid ${ch.limited ? "#f3cf00" : "var(--border)"}; border-radius:12px; padding:10px; margin-bottom:10px;">
+          <div style="width:128px; height:148px; flex-shrink:0; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,0.18); border-radius:10px; overflow:hidden; margin:0 auto;">
+            ${portrait}
+          </div>
+          <div style="flex:1; min-width:190px;">
+            <div style="display:flex; gap:4px; flex-wrap:wrap; margin-bottom:6px;">
+              <span class="rank-pill" style="background:${ch.rarity === "SSR" ? "#f3cf00" : "var(--surface)"}; color:${ch.rarity === "SSR" ? "#111" : "var(--ink)"};">${ch.limited ? "👑限定SSR" : (ch.rarity || "R")}</span>
+              <span class="tag">${el.icon} ${glEsc(el.name)}</span>
+              <span class="tag">${wp.icon || "⚔️"} ${glEsc(wp.name)}</span>
+              ${ch.role ? `<span class="tag">${glEsc(ch.role)}</span>` : ""}
+              <span class="tag" style="background:${owned ? "#18b88a" : "#495268"}; color:#fff;">${owned ? "✓ 所持済" : "未所持"}</span>
+            </div>
+            ${ch.desc || ch.bio || ch.profile ? `<div style="font-size:11px; color:var(--muted); line-height:1.5; margin-bottom:6px;">${glEsc(ch.desc || ch.bio || ch.profile)}</div>` : ""}
+            <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:4px; font-size:10.5px; text-align:center;">
+              <div style="background:var(--surface); border-radius:7px; padding:4px;"><span style="color:var(--muted); display:block; font-size:9px;">基礎HP</span><strong>${ch.baseHp || ch.hp || "-"}</strong></div>
+              <div style="background:var(--surface); border-radius:7px; padding:4px;"><span style="color:var(--muted); display:block; font-size:9px;">基礎攻撃</span><strong>${ch.baseAtk || ch.atk || "-"}</strong></div>
+              <div style="background:var(--surface); border-radius:7px; padding:4px;"><span style="color:var(--muted); display:block; font-size:9px;">基礎防御</span><strong>${ch.baseDef || ch.def || "-"}</strong></div>
+            </div>
+          </div>
+        </div>
+
+        ${ch.passive || ch.passiveDesc ? `
+          <div style="background:rgba(243,207,0,0.12); border:1.5px solid #f3cf00; border-radius:10px; padding:8px 10px; margin-bottom:9px; font-size:11px;">
+            <strong style="color:#f3cf00;">✨ 編成パッシブ</strong>
+            <div style="margin-top:2px; line-height:1.45;">${glEsc(typeof ch.passive === "string" ? ch.passive : (ch.passive?.desc || ch.passiveDesc || ""))}</div>
+          </div>
+        ` : ""}
+
+        ${(sk.normal || sk.active || sk.ult) ? `
+          <div style="background:var(--surface-sub); border-radius:10px; padding:8px 10px; margin-bottom:9px; font-size:11px; line-height:1.5;">
+            <strong style="display:block; margin-bottom:4px;">⚔️ 隊員スキル</strong>
+            ${sk.normal ? `<div>・<b>通常：</b>${glEsc(sk.normal)}</div>` : ""}
+            ${sk.active ? `<div>・<b>戦技：</b>${glEsc(sk.active)}</div>` : ""}
+            ${sk.ult    ? `<div>・<b>EX必殺：</b>${glEsc(sk.ult)}</div>` : ""}
+          </div>
+        ` : ""}
+
+        ${charCards.length > 0 ? `
+          <div style="margin-bottom:6px;">
+            <strong style="font-size:11.5px; display:block; margin-bottom:5px;">🃏 編成時に自動追加される固有カード（＋EX必殺）</strong>
+            <div style="display:grid; gap:6px;">
+              ${[...charCards, ...(ultCard ? [ultCard] : [])].map(c => `
+                <div style="background:var(--surface-sub); border:1.5px solid ${c.isUlt ? "#f3cf00" : "var(--border)"}; border-radius:9px; padding:7px 9px; font-size:11px;">
+                  <div class="top-row" style="margin-bottom:2px;">
+                    <strong>${c.icon || "🃏"} ${glEsc(c.name)}</strong>
+                    <span class="tag">AP ${c.cost ?? 0}</span>
+                  </div>
+                  <div style="color:var(--accent); font-weight:900; font-size:10.5px;">${glEsc(c.summary || "")}</div>
+                  <div style="color:var(--muted); font-size:10px; margin-top:2px; line-height:1.4;">${glEsc(c.desc || "")}</div>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+        ` : ""}
+      </div>
+    `;
+    modal.classList.add("active");
+    if (typeof playSfx === "function") playSfx("tap");
+  };
+
+  // ---------- 🔎 個別詳細プレビュー：戦術カード ----------
+  window.openGachaCardPreview = function(cardId) {
+    const pool = window.MF_CARDS?.ensurePool
+      ? window.MF_CARDS.ensurePool()
+      : (window.MF_CARDS?.TACTIC_CARDS || {});
+    const card = pool[cardId];
+    if (!card) return;
+
+    const el = window.MF_DATA?.ELEMENTS?.[card.element] || { icon: "✨", name: "煌" };
+    const typeLabel = { attack: "⚔️ 攻撃", break: "💥 崩し", guard: "🛡️ 防御・反撃", buff: "✨ 戦術・支援", heal: "💚 回復", ult: "🌟 EX必殺" }[card.type] || "";
+    const tipMap = {
+      break: "💡 敵の予兆が『🛡️装甲硬化』か『⚡チャージ中』の時に出すと特効＋行動キャンセル！",
+      guard: "💡 敵の予兆が『💢強攻撃』か『☄️大技』の時に出すと被ダメージ激減・反撃できます！",
+      attack: `💡 他属性カードの直後に出すと『元素反応』が炸裂します！（${el.icon}${el.name}属性）`,
+      buff: "💡 3枚チェインの『1枚目』に置くと後続のカードを大幅に強化できます！",
+      heal: "💡 長期戦や高難度ボスの立て直しで安定感が大きく上がります！"
+    };
+
+    const lv = window.MF_CARDS?.getCardLevel ? window.MF_CARDS.getCardLevel(card.id) : Number(state?.ownedCards?.[card.id] || 0);
+    const copies = window.MF_CARDS?.getCardCopies ? window.MF_CARDS.getCardCopies(card.id) : (lv > 0 ? 1 : 0);
+
+    const modal = glEnsureDetailModal();
+    modal.innerHTML = `
+      <div class="modal-box" onclick="event.stopPropagation()" style="max-height:84dvh; overflow-y:auto; text-align:left;">
+        <div class="top-row" style="margin-bottom:8px;">
+          <strong style="font-size:15px;">${card.icon || "🃏"} ${glEsc(card.name)}</strong>
+          <button class="btn-xs" onclick="closeGachaPreviewDetail()">一覧へ戻る ✕</button>
+        </div>
+
+        <div class="el-pat-${card.element}" style="border-radius:12px; padding:14px; text-align:center; margin-bottom:10px; border:2px solid rgba(255,255,255,0.22);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            <span class="rank-pill" style="background:${card.rarity === "SSR" ? "#f3cf00" : "rgba(0,0,0,0.45)"}; color:${card.rarity === "SSR" ? "#111" : "#fff"};">${card.rarity || "R"}</span>
+            <span class="tcg-cost" style="width:28px; height:28px; line-height:28px; font-size:13px;">${card.cost ?? 1}</span>
+          </div>
+          <div style="font-size:44px; margin:6px 0;">${card.icon || "🃏"}</div>
+          <div style="font-size:15px; font-weight:900; color:#fff;">${glEsc(card.name)}</div>
+          <div style="font-size:11px; color:rgba(255,255,255,0.88); margin-top:3px;">${el.icon} ${glEsc(el.name)}属性 ／ ${typeLabel}</div>
+          <div style="margin-top:6px;">
+            <span class="tag" style="background:${lv > 0 ? "#18b88a" : "rgba(0,0,0,0.5)"}; color:#fff;">
+              ${lv > 0 ? `✓ 所持済（${copies}/3枚・Lv.${lv}）` : "未所持"}
+            </span>
+          </div>
+        </div>
+
+        <div style="background:var(--accent); color:#121318; font-weight:900; font-size:12.5px; padding:8px 10px; border-radius:9px; margin-bottom:8px;">
+          ✨ 効果サマリー：${glEsc(card.summary || "")}
+        </div>
+        <div style="background:var(--surface-sub); border-radius:9px; padding:9px 10px; font-size:12px; line-height:1.55; margin-bottom:8px;">
+          ${glEsc(card.desc || "")}
+        </div>
+        ${tipMap[card.type] ? `
+          <div style="background:var(--surface-sub); border-left:4px solid var(--accent-2); padding:8px 10px; border-radius:0 9px 9px 0; font-size:11px; font-weight:800;">
+            ${glEsc(tipMap[card.type])}
+          </div>
+        ` : ""}
+      </div>
+    `;
+    modal.classList.add("active");
+    if (typeof playSfx === "function") playSfx("tap");
+  };
+
+  // ---------- 📊 排出一覧＆提供割合モーダル描画 ----------
+  function renderGachaLineupModal() {
+    const modal = glEnsureLineupModal();
+    const isCard = glActiveTab === "card_pack";
+    const rates = glGetRates(isCard);
+    const rarOrder = ["SSR", "SR", "R", "N"];
+
+    const titleMap = {
+      pickup: "🌠 限定ピックアップ招集・排出一覧",
+      rerun: "🔄 中旬復刻ピックアップ・排出一覧",
+      standard: "🛰️ 恒常軌道スカウト・排出一覧",
+      card_pack: "🃏 戦術カードパック・排出一覧"
+    };
+    const modalTitle = titleMap[glActiveTab] || "📊 スカウト排出一覧・提供割合";
+
+    let bodyHtml = "";
+    let totalCount = 0;
+
+    if (isCard) {
+      const pool = typeof window.goGetGachaCardPool === "function"
+        ? window.goGetGachaCardPool()
+        : Object.values(window.MF_CARDS?.ensurePool ? window.MF_CARDS.ensurePool() : (window.MF_CARDS?.TACTIC_CARDS || {}));
+      totalCount = pool.length;
+
+      const byRar = { SSR: [], SR: [], R: [], N: [] };
+      pool.forEach(c => {
+        if (byRar[c.rarity]) byRar[c.rarity].push(c);
+      });
+
+      const showRars = glFilterRar === "ALL" ? rarOrder : [glFilterRar];
+      bodyHtml = showRars.map(r => {
+        const list = byRar[r] || [];
+        if (list.length === 0) return "";
+        const eachPct = list.length > 0 ? rates[r] / list.length : 0;
+        return `
+          <div style="margin-bottom:12px;">
+            <div class="top-row" style="margin-bottom:6px; padding:4px 8px; border-radius:8px; background:var(--surface-sub);">
+              <strong style="font-size:12px;">${r === "SSR" ? "🌟" : (r === "SR" ? "💠" : "🃏")} ${r}（${list.length}種）</strong>
+              <span style="font-size:10.5px; color:var(--accent); font-weight:900;">枠 ${glFmtPct(rates[r])} ／ 1種あたり ${glFmtPct(eachPct)}</span>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:6px;">
+              ${list.map(c => {
+                const el = window.MF_DATA?.ELEMENTS?.[c.element] || { icon: "✨" };
+                const lv = window.MF_CARDS?.getCardLevel ? window.MF_CARDS.getCardLevel(c.id) : Number(state?.ownedCards?.[c.id] || 0);
+                const copies = window.MF_CARDS?.getCardCopies ? window.MF_CARDS.getCardCopies(c.id) : (lv > 0 ? 1 : 0);
+                return `
+                  <button type="button" onclick="openGachaCardPreview('${c.id}')" style="display:flex; flex-direction:column; gap:2px; text-align:left; padding:7px 8px; border-radius:9px; border:1.5px solid ${r === "SSR" ? "#f3cf00" : "var(--border)"}; background:var(--surface-sub); color:var(--ink); cursor:pointer;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; width:100%; font-size:10px;">
+                      <span>${el.icon} AP${c.cost ?? 1}</span>
+                      <span style="font-weight:900; color:${lv > 0 ? "#18b88a" : "var(--muted)"};">${lv > 0 ? `所持${copies}/3` : "未所持"}</span>
+                    </div>
+                    <div style="font-size:11.5px; font-weight:900; line-height:1.25;">${c.icon || "🃏"} ${glEsc(c.name)}</div>
+                    <div style="font-size:9.5px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; width:100%;">${glEsc(c.summary || "")}</div>
+                  </button>
+                `;
+              }).join("")}
+            </div>
+          </div>
+        `;
+      }).join("");
+    } else {
+      const poolObj = typeof goGetCharPool === "function"
+        ? goGetCharPool(glActiveTab, glActivePuId)
+        : null;
+      const isPuMode = (glActiveTab === "pickup" || glActiveTab === "rerun");
+      const puChar = isPuMode ? (poolObj?.puChar || null) : null;
+      const stdSSR = (poolObj?.stdSSR || []).filter(c => !puChar || c.id !== puChar.id);
+      const ssrList = puChar ? [puChar, ...stdSSR] : (poolObj?.stdSSR || []);
+
+      const byRar = {
+        SSR: ssrList,
+        SR: poolObj?.SR || [],
+        R:  poolObj?.R  || [],
+        N:  poolObj?.N  || []
+      };
+      totalCount = byRar.SSR.length + byRar.SR.length + byRar.R.length + byRar.N.length;
+
+      const showRars = glFilterRar === "ALL" ? rarOrder : [glFilterRar];
+      bodyHtml = showRars.map(r => {
+        const list = byRar[r] || [];
+        if (list.length === 0) return "";
+
+        const calcCharProb = (c) => {
+          if (r === "SSR" && isPuMode && puChar) {
+            if (c.id === puChar.id) return rates.SSR * 0.5;
+            return stdSSR.length > 0 ? (rates.SSR * 0.5) / stdSSR.length : 0;
+          }
+          return list.length > 0 ? rates[r] / list.length : 0;
+        };
+
+        return `
+          <div style="margin-bottom:12px;">
+            <div class="top-row" style="margin-bottom:6px; padding:4px 8px; border-radius:8px; background:var(--surface-sub);">
+              <strong style="font-size:12px;">${r === "SSR" ? "🌟" : (r === "SR" ? "💠" : "👤")} ${r}隊員（${list.length}名）</strong>
+              <span style="font-size:10.5px; color:var(--accent); font-weight:900;">枠合計 ${glFmtPct(rates[r])}${r === "SSR" && isPuMode && puChar ? "（PU対象50%）" : ""}</span>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(156px, 1fr)); gap:6px;">
+              ${list.map(c => {
+                const el = window.MF_DATA?.ELEMENTS?.[c.element] || { icon: "✨" };
+                const owned = glIsCharOwned(c.id);
+                const isPu = isPuMode && puChar && c.id === puChar.id;
+                const thumb = window.MF_SPRITES?.portraitHTML
+                  ? window.MF_SPRITES.portraitHTML(c, "icon")
+                  : `<span style="font-size:24px;">${c.emoji || "👤"}</span>`;
+                return `
+                  <button type="button" onclick="openGachaCharPreview('${c.id}')" style="display:flex; align-items:center; gap:7px; text-align:left; padding:6px 8px; border-radius:10px; border:1.5px solid ${isPu ? "#f3cf00" : "var(--border)"}; background:${isPu ? "rgba(243,207,0,0.12)" : "var(--surface-sub)"}; color:var(--ink); cursor:pointer;">
+                    <div style="flex-shrink:0;">${thumb}</div>
+                    <div style="flex:1; min-width:0;">
+                      <div style="font-size:11.5px; font-weight:900; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${el.icon} ${glEsc(c.name)}</div>
+                      <div style="display:flex; gap:3px; flex-wrap:wrap; align-items:center; margin-top:2px; font-size:9.5px;">
+                        ${isPu ? `<span style="background:#f3cf00; color:#111; font-weight:900; padding:0 4px; border-radius:4px;">PU</span>` : ""}
+                        <span style="color:var(--accent); font-weight:800;">${glFmtPct(calcCharProb(c))}</span>
+                        <span style="color:${owned ? "#18b88a" : "var(--muted)"}; font-weight:800;">${owned ? "✓所持" : "未所持"}</span>
+                      </div>
+                    </div>
+                  </button>
+                `;
+              }).join("")}
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    modal.innerHTML = `
+      <div class="modal-box" onclick="event.stopPropagation()" style="max-height:86dvh; display:flex; flex-direction:column; text-align:left;">
+        <div class="top-row" style="margin-bottom:6px; flex-shrink:0;">
+          <strong style="font-size:14.5px;">${modalTitle}</strong>
+          <button class="btn-xs" onclick="closeGachaLineupModal()">閉じる ✕</button>
+        </div>
+
+        <div style="background:var(--surface-sub); border-radius:10px; padding:7px 9px; margin-bottom:8px; font-size:10.5px; line-height:1.45; flex-shrink:0;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap; font-weight:900; margin-bottom:3px;">
+            <span style="color:#f3cf00;">SSR：${glFmtPct(rates.SSR)}</span>
+            <span style="color:#b388ff;">SR：${glFmtPct(rates.SR)}</span>
+            <span>R：${glFmtPct(rates.R)}</span>
+            <span>N：${glFmtPct(rates.N)}</span>
+            <span style="color:var(--muted);">（全${totalCount}${isCard ? "種" : "名"}）</span>
+          </div>
+          <div style="color:var(--muted);">
+            ${isCard
+              ? "※タップすると各戦術カードの詳細・効果を確認できます（月次パス限定・究極鍛造・イベント限定は排出対象外）"
+              : "※タップすると各隊員の立ち絵・スキル・固有カードの詳細を確認できます（10連時はSR以上1枠確定）"}
+          </div>
+        </div>
+
+        <div style="display:flex; gap:4px; flex-wrap:wrap; margin-bottom:8px; flex-shrink:0;">
+          ${["ALL", "SSR", "SR", "R", "N"].map(r => `
+            <button class="btn-xs ${glFilterRar === r ? "btn-primary" : ""}" onclick="setGachaLineupRarFilter('${r}')">
+              ${r === "ALL" ? "すべて" : r}
+            </button>
+          `).join("")}
+        </div>
+
+        <div style="flex:1; overflow-y:auto; padding-right:2px;">
+          ${bodyHtml}
+        </div>
+      </div>
+    `;
+    modal.classList.add("active");
+  }
+
+  window.openGachaLineupModal = function(tabOverride) {
+    glActiveTab = tabOverride || glGetCurrentTab();
+    glActivePuId = glDetectActivePickupId(glActiveTab);
+    glFilterRar = "ALL";
+    if (typeof playSfx === "function") playSfx("switch");
+    renderGachaLineupModal();
+  };
+
+  // 既存の「提供割合」ボタンからもこの強化版モーダルを開くよう統合
+  window.openGachaRatesModal = window.openGachaLineupModal;
+
+  // ガチャ画面へ「🔍 排出一覧・詳細を見る」ボタンを自動配置
+  function injectGachaLineupButton() {
+    const sec = document.getElementById("view-gacha");
+    if (!sec) return;
+
+    // 既存ヘッダーの提供割合ボタン表記も分かりやすく更新
+    sec.querySelectorAll("button[onclick*='openGachaRatesModal']").forEach(b => {
+      b.textContent = "📊 排出一覧・詳細";
+    });
+
+    if (sec.querySelector("#go-lineup-trigger-btn")) return;
+
+    const btn = document.createElement("button");
+    btn.id = "go-lineup-trigger-btn";
+    btn.type = "button";
+    btn.className = "btn-xs btn-primary";
+    btn.style.cssText = "width:100%; padding:8px 10px; margin:7px 0; font-size:11.5px; display:flex; align-items:center; justify-content:center; gap:6px;";
+    btn.innerHTML = "🔍 このガチャの排出一覧・キャラ／カード詳細を見る";
+    btn.onclick = () => openGachaLineupModal();
+
+    const hero = sec.querySelector(".go-banner-hero, #gacha-banner-card");
+    if (hero && hero.parentNode) {
+      hero.parentNode.insertBefore(btn, hero.nextSibling);
+    } else {
+      const firstCard = sec.querySelector(".card");
+      if (firstCard) firstCard.appendChild(btn);
+    }
+  }
+
+  // renderGachaView 描画のたびにボタンを確実配置
+  if (typeof window.renderGachaView === "function" && !window.renderGachaView._lineupBtnHooked) {
+    const origRender = window.renderGachaView;
+    window.renderGachaView = function() {
+      const r = origRender.apply(this, arguments);
+      setTimeout(injectGachaLineupButton, 0);
+      return r;
+    };
+    window.renderGachaView._lineupBtnHooked = true;
+  }
+
+  const boot = () => setTimeout(injectGachaLineupButton, 200);
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
