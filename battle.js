@@ -1,21 +1,3 @@
-// 👑 限定ピックアップSSRの戦力補正
-(function hookLimitedPowerBoost() {
-  if (typeof window.calcCharPower === "function" && !window.calcCharPower._mfBoosted) {
-    const origCalc = window.calcCharPower;
-    const wrapped = function(charId) {
-      const base = origCalc(charId);
-      const ch = window.MF_DATA?.CHARACTERS?.[charId];
-      if (!ch) return base;
-      if (ch.limited) return Math.round(base * 1.38) + 50;
-      if (ch.rarity === "SSR") return Math.round(base * 1.12) + 15;
-      if (ch.rarity === "SR") return Math.round(base * 1.05);
-      return base;
-    };
-    wrapped._mfBoosted = true;
-    window.calcCharPower = wrapped;
-  }
-})();
-
 let btl = null;
 let battleAutoMode = false;
 let battleSpeed = 1;
@@ -35,7 +17,6 @@ const HUNT_TIERS = [
 
 // =========================================================
 // 👑 ストーリーボス判定＆自動拡張・進行度スケーリング
-// （今後 data.js にボスを追加すると討伐・キャンプへ自動で追加）
 // =========================================================
 const KNOWN_STORY_BOSS_IDS = new Set([
   "moss_behemoth", "radiant_behemoth",
@@ -66,14 +47,12 @@ function getStoryBossIndex(enemyId) {
 
 function isStoryBossDefeated(enemyId) {
   if (!enemyId) return false;
-  // 1. 討伐記録（ストーリー決戦勝利時にも自動カウント）
   try {
     if (typeof getHuntEntry === "function" && (getHuntEntry(enemyId)?.kills || 0) > 0) return true;
   } catch (_) {}
   const log = state?.huntLog || state?.bestiary || {};
   if ((log[enemyId]?.kills || 0) > 0) return true;
 
-  // 2. クリア済みストーリー話の battleEnemyId からも自動照合
   const cleared = state?.clearedStories || [];
   if (cleared.length > 0) {
     for (let ch = 1; ch <= 12; ch++) {
@@ -121,7 +100,6 @@ function getEnemyBaseLevel(en) {
   if (!en) return 5;
   const bossIdx = getStoryBossIndex(en.id);
   if (bossIdx >= 0) {
-    // ストーリーボスは追加順（進行度）に応じて確実にだんだん強くなる
     const progressiveLv = 16 + bossIdx * 6;
     const dataLv = en.isRadiant
       ? Math.max(38, Math.round((en.recPower || 2100) / 48))
@@ -187,7 +165,6 @@ function setHuntTier(tierId) {
 function startTieredHunt(enemyId) {
   const tier = HUNT_TIERS[currentHuntTier] || HUNT_TIERS[0];
   const bossIdx = Math.max(0, getStoryBossIndex(enemyId));
-  // 後の章のボスほど段階的に強化＆報酬アップ
   const progHp = 1 + bossIdx * 0.14;
   const progAtk = 1 + bossIdx * 0.07;
   const progRw = 1 + bossIdx * 0.12;
@@ -241,7 +218,6 @@ function renderBattleView() {
   if (!listEl) return;
   const avgLv = getCurrentPartyAvgLv();
 
-  // ストーリーボス（画像付き主霧獣・融光種）のみ対象＆ストーリー撃破後に解放
   const allBosses = getStoryBossEnemies();
   const unlocked = allBosses.filter(en => isStoryBossDefeated(en.id));
 
@@ -469,16 +445,18 @@ function startBattle(enemyId, opts = null) {
   const atkMult = getCraftAtkMultiplier(opts?.extraAtkBuff || 0) * pioneer.statMult;
   const hasSpotter = state.party.some(id => id === "mint" || id === "scanner" || id === "marina");
 
+  // growth.js のキャラ個別ステータス（HP・攻撃・防御）と完全同期
   const members = state.party.map(id => {
     const ch = getCharProfile(id);
-    const power = calcCharPower(id);
+    const st = typeof getCharStats === "function"
+      ? getCharStats(id)
+      : { power: calcCharPower(id), hp: calcCharPower(id) * 3.15, atk: calcCharPower(id) * 0.42, def: calcCharPower(id) * 0.24 };
     const lv = state.charLevels?.[id] || 1;
-    const def = Math.round((power * 0.22 + lv * 2.2) * pioneer.statMult);
     return {
       id, name: ch.name, emoji: ch.emoji, element: ch.element, limited: !!ch.limited,
-      atk: Math.round(power * 0.82 * atkMult),
-      maxHp: Math.round(power * 3.4 * pioneer.statMult),
-      def
+      atk: Math.round(st.atk * 1.18 * atkMult),
+      maxHp: Math.round(st.hp * pioneer.statMult),
+      def: Math.round((st.def * 0.35 + lv * 2.0) * pioneer.statMult)
     };
   });
 
@@ -511,7 +489,7 @@ function startBattle(enemyId, opts = null) {
     parts, targetPartIdx: parts.length > 0 ? 0 : -1,
     members, teamHp: totalMaxHp, teamMaxHp: totalMaxHp, teamDef,
     shield: 0, counterMult: 0, nextAtkMult: 1.0, exGauge: 0,
-    ap: 4, maxAp: 4, turn: 1,
+    ap: 4, maxAp: 4, turnBaseAp: 4, apGainThisTurn: 0, turn: 1,
     drawPile: shuffleCards(rawDeck), discardPile: [], hand: [], queue: [],
     intent: pickNextEnemyIntent(1, null, template, false, tierId),
     log: [introMsg],
@@ -528,6 +506,7 @@ function startBattle(enemyId, opts = null) {
 
   drawCards(5);
   applyLimitedAndPioneerOpeningPassives();
+  btl.turnBaseAp = btl.ap;
 
   document.getElementById("modal-battle-result").classList.remove("active");
   document.getElementById("btl-select-panel").style.display = "none";
@@ -618,6 +597,7 @@ function drawCards(count) {
   }
 }
 
+// ---------- ⚡ AP増加（apGain）の即時反映＆安全解除 ----------
 function selectHandCard(uid) {
   if (!btl || btl.resolving || btl.finished) return;
   if (btl.queue.length >= 3) { showToast("プレイマットに出せるのは最大3枚までです！"); return; }
@@ -625,28 +605,63 @@ function selectHandCard(uid) {
   if (idx < 0) return;
   const card = btl.hand[idx];
   if (btl.ap < card.cost) { showToast(`AP不足（必要 AP${card.cost}）`); return; }
-  btl.ap -= card.cost; btl.hand.splice(idx, 1); btl.queue.push(card);
-  playSfx("switch"); renderBattleHUD();
+
+  btl.ap -= card.cost;
+  if (card.apGain) {
+    btl.ap = Math.min(8, btl.ap + card.apGain);
+  }
+  btl.hand.splice(idx, 1);
+  btl.queue.push(card);
+  playSfx("switch");
+  renderBattleHUD();
 }
 
 function removeQueueCard(qIdx) {
   if (!btl || btl.resolving || btl.finished) return;
-  const card = btl.queue.splice(qIdx, 1)[0];
-  if (!card) return;
-  btl.ap += card.cost; btl.hand.push(card);
-  playSfx("tap"); renderBattleHUD();
+  const removed = btl.queue.splice(qIdx, 1)[0];
+  if (!removed) return;
+  btl.hand.push(removed);
+
+  // 先頭から残りAPを再計算（AP供給札を外して後続がコスト不足になった分も安全に戻す）
+  let simAp = btl.turnBaseAp ?? btl.maxAp;
+  const validQueue = [];
+  const returnedExtra = [];
+  btl.queue.forEach(c => {
+    if (simAp >= c.cost) {
+      simAp -= c.cost;
+      if (c.apGain) simAp = Math.min(8, simAp + c.apGain);
+      validQueue.push(c);
+    } else {
+      returnedExtra.push(c);
+    }
+  });
+  btl.queue = validQueue;
+  returnedExtra.forEach(c => btl.hand.push(c));
+  btl.ap = simAp;
+
+  playSfx("tap");
+  if (returnedExtra.length > 0) {
+    showToast("AP供給札を外したため、AP不足の後続札も手札へ戻しました");
+  }
+  renderBattleHUD();
 }
 
 function clearQueueCards() {
   if (!btl || btl.resolving || btl.finished) return;
-  while (btl.queue.length > 0) removeQueueCard(0);
+  while (btl.queue.length > 0) btl.hand.push(btl.queue.pop());
+  btl.ap = btl.turnBaseAp ?? btl.maxAp;
+  playSfx("tap");
+  renderBattleHUD();
 }
 
 function buildQueuePreviewText() {
   if (!btl || btl.queue.length === 0) return "👆 手札を上にスワイプ または タップで配置";
   const notes = [];
   let simEl = btl.attachedElement;
+  let totalApGain = 0;
+
   btl.queue.forEach(c => {
+    if (c.apGain) totalApGain += c.apGain;
     if ((c.type === "break" || c.type === "ult") && (btl.intent.type === "guard" || btl.intent.type === "charge")) notes.push("💥 装甲・チャージ破壊");
     if (c.counterMult && (btl.intent.type === "attack" || btl.intent.type === "heavy")) notes.push("🪞 カウンター待機");
     if (c.type === "attack" || c.type === "break" || c.type === "ult") {
@@ -654,6 +669,10 @@ function buildQueuePreviewText() {
       else simEl = c.element;
     }
   });
+  if (totalApGain > 0) {
+    const carry = Math.min(4, Math.min(totalApGain, btl.ap));
+    notes.push(carry > 0 ? `⚡ AP+${totalApGain}（次ターン+${carry}持越）` : `⚡ AP+${totalApGain}即時還元`);
+  }
   if (btl.queue.length === 3) notes.push("🔥 3連チェイン");
   return [...new Set(notes)].join(" / ") || "準備完了！「チェイン発動」をタップ";
 }
@@ -677,7 +696,7 @@ function executeTurnQueue() {
   if (!btl || btl.resolving || btl.finished) return;
   if (btl.queue.length === 0 && !confirm("カードを1枚も出さずにターン終了しますか？")) return;
 
-  btl.resolving = true; btl.counterMult = 0;
+  btl.resolving = true; btl.counterMult = 0; btl.apGainThisTurn = 0;
   const cardsToRun = [...btl.queue];
   btl.queue = [];
   const hasFullChain = cardsToRun.length === 3;
@@ -733,7 +752,13 @@ function resolveSingleCard(card, isThirdChain) {
     showBattleCutin(member.id, `${card.icon} ${card.name}`, `${member.name}「いくぞ！${elInfo.name}の力！」`, elInfo.color);
   }
   if (card.draw) drawCards(card.draw);
-  if (card.apGain) btl.ap = Math.min(8, btl.ap + card.apGain);
+  if (card.apGain) {
+    // AP自体は配置時に即時加算済み。ここでは演出＆次ターン持越カウントを記録
+    btl.apGainThisTurn = (btl.apGainThisTurn || 0) + card.apGain;
+    triggerBattleFx("#ffd000", "⚡");
+    spawnBattleFloat(`⚡ AP+${card.apGain}`, "#ffd000");
+    pushBattleLog(`⚡ ${card.name}！AP+${card.apGain} を還元！`);
+  }
   if (card.shredTurns) { btl.shredTurns = Math.max(btl.shredTurns, card.shredTurns); triggerBattleFx("#00e5ff", "🎯"); spawnBattleFloat("🎯 装甲脆弱", "#00e5ff"); pushBattleLog(`🎯 ${card.name}！敵の装甲が脆くなった！`); }
   if (card.healRatio) {
     const heal = Math.round(btl.teamMaxHp * card.healRatio);
@@ -901,7 +926,17 @@ function resolveEnemyTurn() {
   setTimeout(() => {
     if (!btl || btl.finished) return;
     btl.turn += 1; if (btl.shredTurns > 0) btl.shredTurns -= 1;
-    btl.ap = btl.maxAp;
+
+    // 使い切れなかったAP増加カードの還元分を次ターン開始APへ持ち越し（上限8）
+    const carryAp = Math.min(4, Math.min(btl.apGainThisTurn || 0, btl.ap || 0));
+    btl.ap = Math.min(8, btl.maxAp + carryAp);
+    btl.turnBaseAp = btl.ap;
+    btl.apGainThisTurn = 0;
+    if (carryAp > 0) {
+      pushBattleLog(`⚡ AP還元効果により、次ターン開始AP +${carryAp}（計${btl.ap}）！`);
+      setTimeout(() => spawnBattleFloat(`⚡ AP+${carryAp}持越`, "#ffd000"), 180);
+    }
+
     const keepRatio = (state.party || []).includes("lily") ? 0.75 : 0.5;
     btl.shield = Math.floor(btl.shield * keepRatio);
     if ((state.party || []).includes("serina")) {
@@ -920,7 +955,13 @@ function resolveEnemyTurn() {
 function runAutoTurn() {
   if (!btl || btl.resolving || btl.finished || !battleAutoMode || !btl.canAuto) return;
   btl.usedAuto = true; clearQueueCards();
-  const sorted = [...btl.hand].sort((a, b) => (b.isUlt ? 99 : 0) - (a.isUlt ? 99 : 0) || (b.isLimitedCard ? 50 : 0) - (a.isLimitedCard ? 50 : 0) || b.cost - a.cost);
+  // AP供給札を優先的に先頭へ配置して重い札へ繋ぐ
+  const sorted = [...btl.hand].sort((a, b) =>
+    (b.apGain ? 110 : 0) - (a.apGain ? 110 : 0) ||
+    (b.isUlt ? 99 : 0) - (a.isUlt ? 99 : 0) ||
+    (b.isLimitedCard ? 50 : 0) - (a.isLimitedCard ? 50 : 0) ||
+    b.cost - a.cost
+  );
   for (const card of sorted) { if (btl.queue.length >= 3) break; if (btl.ap >= card.cost) selectHandCard(card.uid); }
   executeTurnQueue();
 }
@@ -978,7 +1019,6 @@ function finishBattle(isWin) {
   const rawId = (btl.rawEnemy || btl.enemy).id;
   markBattleClearedForAuto(rawId, btl.ctx);
 
-  // 育成クエストのクリア記録（1周即周回ボタン解放用）
   if (btl.growthQuestId) {
     state.clearedGrowthQuests = state.clearedGrowthQuests || [];
     if (!state.clearedGrowthQuests.includes(btl.growthQuestId)) {
@@ -1149,8 +1189,10 @@ function renderBattleHUD() {
   document.getElementById("btl-team-hp-text").textContent = `小隊HP ${btl.teamHp.toLocaleString()} / ${btl.teamMaxHp.toLocaleString()}`;
   document.getElementById("btl-shield-text").textContent = btl.shield > 0 ? "🛡️防壁展開中" : "";
 
+  const totalQGain = btl.queue.reduce((s, c) => s + (c.apGain || 0), 0);
+  const estCarry = Math.min(4, Math.min(totalQGain, btl.ap));
   const orbs = Array.from({ length: Math.max(btl.maxAp, btl.ap) }, (_, i) => `<span class="ap-orb ${i < btl.ap ? "lit" : ""}"></span>`).join("");
-  document.getElementById("btl-ap-orbs").innerHTML = `AP ${orbs} <strong>${btl.ap}/${btl.maxAp}</strong>`;
+  document.getElementById("btl-ap-orbs").innerHTML = `AP ${orbs} <strong>${btl.ap}/${btl.maxAp}</strong>${estCarry > 0 ? ` <span style="color:#ffd000; font-size:10px;">(次T+${estCarry})</span>` : ""}`;
   document.getElementById("btl-ex-text").textContent = `🌟EX ${btl.exGauge}%`;
   document.getElementById("btl-ex-fill").style.width = `${btl.exGauge}%`;
   const execBtn = document.getElementById("btn-btl-exec");
@@ -1218,7 +1260,6 @@ function sweepGrowthQuestOnce(qId) {
   const curEn = Number(state.en || 0);
   const curReserve = Number(state.reserveEn || 0);
 
-  // 通常EN不足時は予備EN（state.reserveEn）から自動補充
   if (curEn < enCost) {
     const need = enCost - curEn;
     if (curReserve >= need) {
@@ -1232,7 +1273,6 @@ function sweepGrowthQuestOnce(qId) {
   }
   state.en = Math.max(0, Number(state.en || 0) - enCost);
 
-  // 表記（q.bonus）と1のズレもなく完全一致で報酬を付与
   const b = q.bonus || q.reward || {};
   const books = Number(b.books || 0);
   const credits = Number(b.credits || 0);
@@ -1255,7 +1295,6 @@ function sweepGrowthQuestOnce(qId) {
   renderTopBar();
   if (typeof renderGrowthQuestList === "function") renderGrowthQuestList();
 
-  // 予備ENだけで消費した場合も月次パス・任務へ確実に反映
   if (curEn === 0) {
     if (window.MF_SEASON_PASS?.addPoints) window.MF_SEASON_PASS.addPoints(18, true);
     if (typeof addMissionProgress === "function") addMissionProgress("battle", 1);
