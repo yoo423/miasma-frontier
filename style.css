@@ -2912,3 +2912,84 @@ body.pc-overlay-active .pc-side-nav {
     font-size: 11px !important;
   }
 }
+
+/* =========================================================
+   🎯 PCホーム最終配置：中央＝奪還率＆秘書官パネル（絵は1枚のみ）／右＝小隊・出撃・タブレット
+   ========================================================= */
+.pc-home-center-col {
+  display: contents; /* スマホ表示では元の縦並びを維持 */
+}
+
+@media (min-width: 1024px) {
+  /* PCでは元の重複立ち絵ステージを非表示（中央の秘書官パネル1枚だけにする） */
+  body.pc-desktop-mode #view-home .home-hero-stage {
+    display: none !important;
+  }
+
+  body.pc-desktop-mode #view-home.active {
+    display: grid !important;
+    grid-template-columns: minmax(480px, 1.12fr) minmax(420px, 0.88fr) !important;
+    gap: 14px !important;
+    align-items: stretch !important;
+  }
+
+  /* 真ん中（1列目）：奪還率バー ＋ 秘書官パネルを縦いっぱいに展開 */
+  body.pc-desktop-mode #view-home .pc-home-center-col {
+    grid-column: 1 !important;
+    grid-row: 1 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 10px !important;
+    min-height: calc(100dvh - 84px) !important;
+  }
+
+  body.pc-desktop-mode #view-home .pc-home-center-col > * {
+    margin-bottom: 0 !important;
+  }
+
+  /* 秘書官カード本体と立ち絵を中央エリアいっぱいに大きく見せる */
+  body.pc-desktop-mode #view-home .pc-secretary-card {
+    flex: 1 !important;
+    display: flex !important;
+    flex-direction: column !important;
+  }
+
+  body.pc-desktop-mode #view-home .pc-secretary-main-row {
+    flex: 1 !important;
+    align-items: stretch !important;
+    min-height: 360px !important;
+  }
+
+  body.pc-desktop-mode #view-home .pc-secretary-art-wrap {
+    flex: 1 1 auto !important;
+    width: auto !important;
+    max-width: none !important;
+    min-height: 360px !important;
+    height: auto !important;
+    display: flex !important;
+    align-items: flex-end !important;
+    justify-content: center !important;
+  }
+
+  body.pc-desktop-mode #view-home .pc-secretary-art-wrap img {
+    width: 100% !important;
+    height: 100% !important;
+    max-height: calc(100dvh - 250px) !important;
+    object-fit: contain !important;
+    object-position: center bottom !important;
+  }
+
+  /* 右側（2列目）：小隊・イベント・出撃ボタン・ドック・タブレット主要機能 */
+  body.pc-desktop-mode #view-home .pc-home-right-col {
+    grid-column: 2 !important;
+    grid-row: 1 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 10px !important;
+    min-height: calc(100dvh - 84px) !important;
+  }
+
+  body.pc-desktop-mode #view-home .pc-home-right-col > * {
+    margin-bottom: 0 !important;
+  }
+}
