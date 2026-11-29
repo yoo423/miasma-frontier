@@ -1,34 +1,34 @@
 let currentMissionTab = "daily";
 
 const DAILY_MISSIONS = [
-  { id: "d_login",  title: "前線キャンプへログイン",      type: "login",  target: 1, reward: { tickets: 2, gems: 40 } },
+  { id: "d_login",  title: "前線キャンプへログイン",      type: "login",  target: 1, reward: { tickets: 2, gems: 20 } },
   { id: "d_btl1",   title: "霧獣を1体討伐する",           type: "battle", target: 1, reward: { tickets: 2, credits: 3000 } },
-  { id: "d_btl3",   title: "霧獣を3体討伐する",           type: "battle", target: 3, reward: { gems: 60, books: 8 } },
+  { id: "d_btl3",   title: "霧獣を3体討伐する",           type: "battle", target: 3, reward: { gems: 30, books: 8 } },
   { id: "d_part1",  title: "部位破壊を1回達成する",       type: "part",   target: 1, reward: { tickets: 2, cores: 2 } },
-  { id: "d_scout1", title: "スカウトを1回引く",           type: "scout",  target: 1, reward: { tickets: 2, gems: 30 } },
+  { id: "d_scout1", title: "スカウトを1回引く",           type: "scout",  target: 1, reward: { tickets: 2, gems: 15 } },
   { id: "d_camp1",  title: "キャンプ回収か料理を1回行う", type: "camp",   target: 1, reward: { credits: 3500, books: 6 } }
 ];
 
 // 1日では完了できない複数日プレイ型の本格ウィークリー任務（全6種）
 const WEEKLY_MISSIONS = [
-  { id: "w_days3",  title: "今週3日間ログインする",                 type: "login_days", target: 3,  reward: { gems: 100, tickets: 3 } },
-  { id: "w_days5",  title: "今週5日間ログインする",                 type: "login_days", target: 5,  reward: { gems: 200, tickets: 5 } },
-  { id: "w_daily3", title: "デイリー任務を4個以上達成（計3日分）",  type: "daily_days", target: 3,  reward: { gems: 200, books: 30 } },
+  { id: "w_days3",  title: "今週3日間ログインする",                 type: "login_days", target: 3,  reward: { gems: 50, tickets: 3 } },
+  { id: "w_days5",  title: "今週5日間ログインする",                 type: "login_days", target: 5,  reward: { gems: 100, tickets: 5 } },
+  { id: "w_daily3", title: "デイリー任務を4個以上達成（計3日分）",  type: "daily_days", target: 3,  reward: { gems: 100, books: 30 } },
   { id: "w_camp3",  title: "異なる3日間でキャンプ回収か料理を行う", type: "camp_days",  target: 3,  reward: { credits: 25000, tickets: 4 } },
-  { id: "w_btl30",  title: "霧獣を累計30体討伐する",                type: "battle",     target: 30, reward: { gems: 230, tickets: 6 } },
+  { id: "w_btl30",  title: "霧獣を累計30体討伐する",                type: "battle",     target: 30, reward: { gems: 120, tickets: 6 } },
   { id: "w_part10", title: "部位破壊を累計10回達成する",            type: "part",       target: 10, reward: { cores: 14, tickets: 5 } }
 ];
 
 const DAILY_MILESTONES = [
-  { count: 3, reward: { gems: 50 },            label: "3個達成" },
-  { count: 8, reward: { gems: 80 },            label: "8個達成" },
-  { count: 12, reward: { gems: 150, tickets: 2 }, label: "全12個達成" }
+  { count: 3, reward: { gems: 20 },            label: "3個達成" },
+  { count: 8, reward: { gems: 40 },            label: "8個達成" },
+  { count: 12, reward: { gems: 100, tickets: 2 }, label: "全12個達成" }
 ];
 
 const WEEKLY_MILESTONES = [
-  { count: 4, reward: { gems: 80 },            label: "4個達成" },
-  { count: 8, reward: { gems: 160 },            label: "8個達成" },
-  { count: 13, reward: { gems: 260, tickets: 5 }, label: "全13個達成" }
+  { count: 4, reward: { gems: 50 },            label: "4個達成" },
+  { count: 8, reward: { gems: 100 },            label: "8個達成" },
+  { count: 13, reward: { gems: 200, tickets: 5 }, label: "全13個達成" }
 ];
 
 function getTodayKey() {
