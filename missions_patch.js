@@ -65,22 +65,22 @@ function mpMakeCompatibleMission(sample, spec) {
 
 function mpInjectExpandedMissions() {
   const extraDaily = [
-    { id: "d_cook_1",      type: "cook",       icon: "🍳", title: "キャンプ飯を 1回 調理する",                  target: 1,  gems: 40,  credits: 2500,  books: 4 },
-    { id: "d_upgrade_1",   type: "upgrade",    icon: "⬆️", title: "隊員のレベル強化またはスキル解放を 1回行う",  target: 1,  gems: 40,  credits: 2500,  books: 4 },
-    { id: "d_card_pack_1", type: "card_scout", icon: "🃏", title: "戦術カードパックを 1回 開封する",            target: 1,  gems: 45,  credits: 3000,  books: 5 },
-    { id: "d_manual_1",    type: "manual_win", icon: "🎮", title: "手動操作でバトルに 1回 勝利する",            target: 1,  gems: 50,  credits: 3500,  books: 6 },
-    { id: "d_react_3",     type: "reaction",   icon: "⚡", title: "バトルで元素反応を 3回 発動する",            target: 3,  gems: 50,  credits: 3500,  books: 6 },
-    { id: "d_chain3_2",    type: "chain3",     icon: "🔥", title: "バトルで3連チェインを 2回 発動する",         target: 2,  gems: 50,  credits: 3500,  books: 6 }
+    { id: "d_cook_1",      type: "cook",       icon: "🍳", title: "キャンプ飯を 1回 調理する",                  target: 1,  gems: 10,  credits: 2500,  books: 4 },
+    { id: "d_upgrade_1",   type: "upgrade",    icon: "⬆️", title: "隊員のレベル強化またはスキル解放を 1回行う",  target: 1,  gems: 10,  credits: 2500,  books: 4 },
+    { id: "d_card_pack_1", type: "card_scout", icon: "🃏", title: "戦術カードパックを 1回 開封する",            target: 1,  gems: 15,  credits: 3000,  books: 5 },
+    { id: "d_manual_1",    type: "manual_win", icon: "🎮", title: "手動操作でバトルに 1回 勝利する",            target: 1,  gems: 20,  credits: 3500,  books: 6 },
+    { id: "d_react_3",     type: "reaction",   icon: "⚡", title: "バトルで元素反応を 3回 発動する",            target: 3,  gems: 20,  credits: 3500,  books: 6 },
+    { id: "d_chain3_2",    type: "chain3",     icon: "🔥", title: "バトルで3連チェインを 2回 発動する",         target: 2,  gems: 20,  credits: 3500,  books: 6 }
   ];
 
   const extraWeekly = [
-    { id: "w_boss_5",      type: "boss_win",   icon: "👑", title: "ストーリーボス討伐で 5回 勝利する",          target: 5,  gems: 220, credits: 18000, books: 20, tickets: 1 },
-    { id: "w_part_5",      type: "part_break", icon: "💥", title: "バトルで部位破壊を累計 5回 達成する",        target: 5,  gems: 200, credits: 16000, books: 18, tickets: 1 },
-    { id: "w_react_15",    type: "reaction",   icon: "⚡", title: "元素反応を累計 15回 発動する",               target: 15, gems: 180, credits: 15000, books: 16, tickets: 1 },
-    { id: "w_chain3_10",   type: "chain3",     icon: "🔥", title: "3連チェインを累計 10回 発動する",            target: 10, gems: 180, credits: 15000, books: 16, tickets: 1 },
-    { id: "w_raid_2",      type: "raid",       icon: "☄️", title: "融光レイドに 2回 挑戦する",                  target: 2,  gems: 200, credits: 16000, books: 18, tickets: 1 },
-    { id: "w_cook_3",      type: "cook",       icon: "🍳", title: "キャンプ飯を累計 3回 調理する",              target: 3,  gems: 150, credits: 12000, books: 14, tickets: 1 },
-    { id: "w_craft_2",     type: "craft",      icon: "🔨", title: "クラフトまたは究極鍛造を 2回 行う",          target: 2,  gems: 160, credits: 14000, books: 15, tickets: 1 }
+    { id: "w_boss_5",      type: "boss_win",   icon: "👑", title: "ストーリーボス討伐で 5回 勝利する",          target: 5,  gems: 80, credits: 8000, books: 20, tickets: 1 },
+    { id: "w_part_5",      type: "part_break", icon: "💥", title: "バトルで部位破壊を累計 5回 達成する",        target: 5,  gems: 80, credits: 8000, books: 18, tickets: 1 },
+    { id: "w_react_15",    type: "reaction",   icon: "⚡", title: "元素反応を累計 15回 発動する",               target: 15, gems: 70, credits: 10000, books: 16, tickets: 1 },
+    { id: "w_chain3_10",   type: "chain3",     icon: "🔥", title: "3連チェインを累計 10回 発動する",            target: 10, gems: 80, credits: 10000, books: 16, tickets: 1 },
+    { id: "w_raid_2",      type: "raid",       icon: "☄️", title: "融光レイドに 2回 挑戦する",                  target: 2,  gems: 100, credits: 8000, books: 18, tickets: 1 },
+    { id: "w_cook_3",      type: "cook",       icon: "🍳", title: "キャンプ飯を累計 3回 調理する",              target: 3,  gems: 80, credits: 6000, books: 14, tickets: 1 },
+    { id: "w_craft_2",     type: "craft",      icon: "🔨", title: "クラフトまたは究極鍛造を 2回 行う",          target: 2,  gems: 70, credits: 8000, books: 15, tickets: 1 }
   ];
 
   try {
