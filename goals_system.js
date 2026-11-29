@@ -685,3 +685,96 @@ window.gsRenderHubModal = gsRenderHubModal;
 window.gsClaimRoadmapStep = gsClaimRoadmapStep;
 window.gsClaimReclaimMilestone = gsClaimReclaimMilestone;
 window.gsSetIdCardFrame = gsSetIdCardFrame;
+
+// =========================================================
+// 🔒 ロードマップ飛び級防止パッチ（前のSTEPを完走・受取するまで次を受取不可に）
+// =========================================================
+gsCountClaimable = function() {
+  const g = gsEnsureState();
+  if (!g) return { roadmap: 0, reclaim: 0, total: 0 };
+
+  const steps = gsBuildRoadmapSteps();
+  let roadmap = 0;
+  steps.forEach(s => {
+    const prevClaimed = s.step === 1 || g.claimedSteps.includes(s.step - 1);
+    const done = s.tasks.every(t => t.cur >= t.max);
+    if (prevClaimed && done && !g.claimedSteps.includes(s.step)) roadmap += 1;
+  });
+
+  const rec = gsCalcReclaimRate();
+  let reclaim = 0;
+  GS_RECLAIM_MILESTONES.forEach(m => {
+    if (rec.pct >= m.pct && !g.claimedReclaim.includes(m.pct)) reclaim += 1;
+  });
+
+  return { roadmap, reclaim, total: roadmap + reclaim };
+};
+
+gsClaimRoadmapStep = function(stepNum) {
+  const g = gsEnsureState();
+  if (!g || g.claimedSteps.includes(stepNum)) return;
+  if (stepNum > 1 && !g.claimedSteps.includes(stepNum - 1)) {
+    showToast(`🔒 先に STEP ${stepNum - 1} を完走・受取してください`);
+    return;
+  }
+  const step = gsBuildRoadmapSteps().find(s => s.step === stepNum);
+  if (!step || !step.tasks.every(t => t.cur >= t.max)) {
+    showToast("すべての条件を達成すると受け取れます");
+    return;
+  }
+
+  const rw = step.reward;
+  g.claimedSteps.push(stepNum);
+  if (rw.gems) state.gems = Number(state.gems || 0) + rw.gems;
+  if (rw.books) state.expBooks = Number(state.expBooks || 0) + rw.books;
+  if (rw.credits) state.credits = Number(state.credits || 0) + rw.credits;
+  if (rw.cores) state.cores = Number(state.cores || 0) + rw.cores;
+  if (rw.tickets) state.cardTickets = Number(state.cardTickets || 0) + rw.tickets;
+  if (rw.crests) state.arcCrests = Number(state.arcCrests || 0) + rw.crests;
+  if (rw.title) gsGrantTitle(rw.title);
+  if (rw.frameId && !g.unlockedFrames.includes(rw.frameId)) {
+    g.unlockedFrames.push(rw.frameId);
+    g.activeFrame = rw.frameId;
+  }
+
+  saveGame();
+  playSfx("gift");
+  if (typeof renderTopBar === "function") renderTopBar();
+  gsRenderHomeReclaimBar();
+  gsRenderHubModal();
+  showToast(`🧭 ${step.title} 達成報酬を受取！（IDカード『${rw.frameName}』解放＆装備！）`);
+};
+
+const _origGsRenderHubModal = gsRenderHubModal;
+gsRenderHubModal = function() {
+  _origGsRenderHubModal();
+  if (gsActiveHubTab !== "roadmap") return;
+  const modal = document.getElementById("modal-gs-hub");
+  const g = gsEnsureState();
+  if (!modal || !g) return;
+
+  const steps = gsBuildRoadmapSteps();
+  const cards = modal.querySelectorAll(".gs-step-card");
+  steps.forEach((s, idx) => {
+    const card = cards[idx];
+    if (!card) return;
+    const claimed = g.claimedSteps.includes(s.step);
+    const prevClaimed = s.step === 1 || g.claimedSteps.includes(s.step - 1);
+    const allDone = s.tasks.every(t => t.cur >= t.max);
+    if (!claimed && !prevClaimed) {
+      card.classList.remove("is-ready");
+      const btn = card.querySelector("button");
+      if (btn) {
+        btn.disabled = true;
+        btn.classList.remove("btn-accent2");
+        btn.textContent = allDone
+          ? `🔒 STEP ${s.step - 1} 完走後に受取可能`
+          : `🔒 STEP ${s.step - 1} 完走後に解放`;
+      }
+    }
+  });
+};
+
+window.MF_GOALS.countClaimable = gsCountClaimable;
+window.gsClaimRoadmapStep = gsClaimRoadmapStep;
+window.gsRenderHubModal = gsRenderHubModal;
