@@ -1,6 +1,6 @@
 // =========================================================
 // 🧭 長期目標システム（第1弾）
-//   1. 開拓ロードマップ（Step 1〜6：硬派な段階目標・IDカードフレーム報酬）
+//   1. 開拓ロードマップ（Step 1〜6：新バランス＆UR時代基準・IDカードフレーム報酬）
 //   2. 地上奪還率（0.0%〜100.0%：節目報酬・方舟メッセージ・ホーム空変化）
 //   3. 指揮官IDカード フレーム着せ替え連動
 // =========================================================
@@ -128,12 +128,20 @@ function gsGetMiscStats() {
   const bondMap = state?.bonds || state?.bondPoints || state?.charBonds || {};
   const bondMaxCount = Object.values(bondMap).filter(v => Number(v || 0) >= 100).length;
 
-  const towerBest = Number(
-    state?.towerMaxFloor ?? state?.towerBestFloor ?? state?.endgame?.towerBest ?? state?.towerFloor ?? 0
+  // endgame.js の保存キー（towerClearedFloor / raidBestScore）を確実に参照
+  const towerBest = Math.max(
+    0,
+    Number(state?.endgame?.towerClearedFloor ?? 0),
+    Number(state?.towerMaxFloor ?? state?.towerBestFloor ?? state?.endgame?.towerBest ?? state?.towerFloor ?? 0)
   );
-  const raidBest = Number(
-    state?.raidBestScore ?? state?.raidHighScore ?? state?.endgame?.raidBest ?? 0
+  const raidBest = Math.max(
+    0,
+    Number(state?.endgame?.raidBestScore ?? 0),
+    Number(state?.raidBestScore ?? state?.raidHighScore ?? state?.endgame?.raidBest ?? 0)
   );
+  const raidSecretCount = Array.isArray(state?.endgame?.discoveredRaidRanks)
+    ? state.endgame.discoveredRaidRanks.length
+    : 0;
 
   // 開拓度（存在する場合に安全取得）
   let pioneerRatio = 0;
@@ -151,13 +159,13 @@ function gsGetMiscStats() {
 
   return {
     maxLv, avgLv, maxRank, fullyBuiltCount, campSumLv,
-    bondMaxCount, towerBest, raidBest, pioneerRatio, totalKills
+    bondMaxCount, towerBest, raidBest, raidSecretCount, pioneerRatio, totalKills
   };
 }
 
 // ---------- 🌍 地上奪還率（0.0% 〜 100.0%） ----------
 // ・物語踏破：最大 25%
-// ・ボス5段階制覇（通常〜終焉）：最大 45%（※終焉までやらないと伸び切らない硬派設計）
+// ・ボス5段階制覇（通常〜終焉）：最大 45%
 // ・開拓＆育成＆エンドコンテンツ：最大 30%
 function gsCalcReclaimRate() {
   const st = gsGetStoryStats();
@@ -175,9 +183,9 @@ function gsCalcReclaimRate() {
 
   const growthPart =
     Math.min(1, ms.pioneerRatio) * 12 +
-    Math.min(1, ms.towerBest / 40) * 8 +
+    Math.min(1, ms.towerBest / 100) * 8 +
     Math.min(1, ms.bondMaxCount / 4) * 5 +
-    Math.min(1, ms.raidBest / 120000) * 5;
+    Math.min(1, ms.raidBest / 400000) * 5;
 
   const pct = Math.min(100, +(storyPart + bossPart + growthPart).toFixed(1));
 
@@ -203,12 +211,11 @@ function gsCalcReclaimRate() {
   };
 }
 
-// ---------- 🧭 開拓ロードマップ（Step 1 〜 Step 6：高難度＆限定SSR安売りなし） ----------
+// ---------- 🧭 開拓ロードマップ（Step 1 〜 Step 6：新バランス＆UR時代基準） ----------
 function gsBuildRoadmapSteps() {
   const st = gsGetStoryStats();
   const bs = gsGetBossStats();
   const ms = gsGetMiscStats();
-  const rec = gsCalcReclaimRate();
 
   return [
     {
@@ -240,7 +247,7 @@ function gsBuildRoadmapSteps() {
       tasks: [
         { label: "討伐『💀 ★★極限』でボスを 2体以上 制覇する", cur: bs.tierCounts[2], max: 2 },
         { label: "隊員1名以上を Lv.60（昇格ランク3）以上に育成", cur: ms.maxLv, max: 60 },
-        { label: "無限の瘴霧タワー 15階 到達（または討伐累計15勝）", cur: Math.max(ms.towerBest, ms.totalKills), max: 15 }
+        { label: "無限の瘴霧タワー 20階 に到達する", cur: ms.towerBest, max: 20 }
       ],
       reward: { gems: 800, tickets: 5, crests: 15, frameId: "gold", frameName: "🥇ゴールド枠" }
     },
@@ -251,7 +258,7 @@ function gsBuildRoadmapSteps() {
       tasks: [
         { label: "討伐『🩸 ★★★災厄』でボスを 1体以上 制覇する", cur: bs.tierCounts[3], max: 1 },
         { label: "絆Lv.5（MAX）の隊員を 2名以上 達成する", cur: ms.bondMaxCount, max: 2 },
-        { label: "融光レイドで 50,000 DMG 以上を記録する", cur: ms.raidBest, max: 50000 }
+        { label: "極限レイドで 220,000 DMG（Rank SS）以上を記録", cur: ms.raidBest, max: 220000 }
       ],
       reward: { gems: 1200, tickets: 6, crests: 30, title: "🩸 災厄へ抗う指揮官", frameId: "obsidian", frameName: "🖤黒金フレーム" }
     },
@@ -261,7 +268,7 @@ function gsBuildRoadmapSteps() {
       badge: "超難度",
       tasks: [
         { label: "討伐『🩸 ★★★災厄』でボスを 3体以上 制覇する", cur: bs.tierCounts[3], max: 3 },
-        { label: "無限の瘴霧タワー 35階 に到達する", cur: ms.towerBest, max: 35 },
+        { label: "無限の瘴霧タワー 60階 に到達する", cur: ms.towerBest, max: 60 },
         { label: "隊員1名以上を Lv.100 ＆ スキルツリー全解放", cur: ms.fullyBuiltCount, max: 1 }
       ],
       reward: { gems: 1800, tickets: 8, crests: 50, title: "🔷 極限を征く開拓者", frameId: "azure", frameName: "🔷蒼炎フレーム" }
@@ -272,8 +279,8 @@ function gsBuildRoadmapSteps() {
       badge: "最高峰",
       tasks: [
         { label: "討伐『👑 ★★★★終焉』でボスを 2体以上 制覇する", cur: bs.tierCounts[4], max: 2 },
-        { label: "融光レイドで 150,000 DMG 以上を記録する", cur: ms.raidBest, max: 150000 },
-        { label: "地上奪還率 75.0% 以上を達成する", cur: Math.floor(rec.pct), max: 75 }
+        { label: "無限の瘴霧タワー 100階 を踏破する", cur: ms.towerBest, max: 100 },
+        { label: "極限レイドで 1,000,000 DMG（隠しRank EX+）以上を記録", cur: ms.raidBest, max: 1000000 }
       ],
       reward: { gems: 3000, tickets: 15, crests: 100, title: "👑 ミアズマを統べし者", frameId: "rainbow", frameName: "🌈虹煌フレーム" }
     }
@@ -414,7 +421,7 @@ function gsRenderHubModal() {
           <span class="tag" style="background:#f3cf00; color:#111;">${g.claimedSteps.length} / ${steps.length} 完走</span>
         </div>
         <div style="font-size:10px; color:var(--muted); margin-top:3px; text-align:left;">
-          各STEP完走で限定IDカードフレーム＆大量の結晶石・クレストを獲得！（限定SSRの安売りなし・実力勝負の長期目標）
+          各STEP完走で限定IDカードフレーム＆大量の結晶石・クレストを獲得！（実力勝負の長期目標）
         </div>
       </div>
       <div style="display:flex; flex-direction:column; gap:8px; margin-top:8px;">
@@ -538,7 +545,6 @@ function gsRenderHomeReclaimBar() {
   const rec = gsCalcReclaimRate();
   const counts = gsCountClaimable();
 
-  // 地上奪還率に応じてホームステージの空・瘴霧の雰囲気を段階的に変化
   for (let i = 0; i <= 5; i++) stage.classList.remove(`gs-sky-${i}`);
   stage.classList.add(`gs-sky-${rec.skyTier}`);
 
@@ -577,7 +583,6 @@ function gsInjectFrameSelectorIntoIdCard() {
     plate.classList.add(`gs-frame-${g.activeFrame || "default"}`);
   }
 
-  // 「自分の名刺」タブ表示中のみ、下部にコンパクトなフレーム切替チップを追加
   const box = modal.querySelector(".modal-box");
   if (!box || box.querySelector("#gs-idcard-frame-bar")) return;
   if (typeof cfActiveIdCardTab !== "undefined" && cfActiveIdCardTab !== "mine") return;
@@ -604,7 +609,6 @@ function gsInjectFrameSelectorIntoIdCard() {
 }
 
 (function installGoalsSystemHooks() {
-  // 1. ホーム秘書官ステージ描画後に奪還率バー＆空演出を自動反映
   if (typeof window.cfRenderHomeWidgets === "function" && !window.cfRenderHomeWidgets._gsHooked) {
     const origHome = window.cfRenderHomeWidgets;
     window.cfRenderHomeWidgets = function() {
@@ -615,7 +619,6 @@ function gsInjectFrameSelectorIntoIdCard() {
     window.cfRenderHomeWidgets._gsHooked = true;
   }
 
-  // 2. IDカード描画（通常＆スクショモード）に現在装備中のフレームを自動適用
   if (typeof window.cfRenderIdCardPlateHtml === "function" && !window.cfRenderIdCardPlateHtml._gsHooked) {
     const origPlate = window.cfRenderIdCardPlateHtml;
     window.cfRenderIdCardPlateHtml = function(card, isForeign) {
@@ -642,7 +645,6 @@ function gsInjectFrameSelectorIntoIdCard() {
     window.cfRenderIdCardModal._gsHooked = true;
   }
 
-  // 3. 地上奪還率に応じた永続ステータスボーナス（10%ごとに+1%、最大+10%）
   if (typeof window.calcCharPower === "function" && !window.calcCharPower._gsReclaimHooked) {
     const origPower = window.calcCharPower;
     const wrapped = function(charId) {
@@ -657,7 +659,6 @@ function gsInjectFrameSelectorIntoIdCard() {
     window.calcCharPower = wrapped;
   }
 
-  // 4. 画面切替時＆初期起動時に最新反映
   if (typeof window.switchView === "function" && !window.switchView._gsHooked) {
     const origSw = window.switchView;
     window.switchView = function() {
