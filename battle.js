@@ -6,13 +6,13 @@ let btlUidSeq = 1;
 let currentHuntTier = 0;
 let activeGrowthQuestId = null;
 
-// 5段階難易度（通常 → 強敵 → 極限 → 災厄 → 終焉）
+// 5段階難易度（通常 → ★強敵 → ★★極限 → ★★★災厄 → ★★★★終焉［Lv.100完凸限定SSR基準］）
 const HUNT_TIERS = [
-  { id: 0, label: "⚔️ 通常",        short: "通常", lvAdd: 0,  lvCap: 50, lvFloor: 0,  hpMult: 1.0,  atkMult: 1.0,  rwMult: 1.0, extraTk: 0, firstGems: 120,  firstTk: 1,  firstCrest: 0  },
-  { id: 1, label: "🔥 ★強敵",       short: "強敵", lvAdd: 15, lvCap: 62, lvFloor: 0,  hpMult: 1.38, atkMult: 1.22, rwMult: 2.2, extraTk: 1, firstGems: 240,  firstTk: 2,  firstCrest: 0  },
-  { id: 2, label: "💀 ★★極限",      short: "極限", lvAdd: 28, lvCap: 72, lvFloor: 0,  hpMult: 1.88, atkMult: 1.45, rwMult: 3.6, extraTk: 2, firstGems: 400,  firstTk: 4,  firstCrest: 0  },
-  { id: 3, label: "🩸 ★★★災厄",     short: "災厄", lvAdd: 42, lvCap: 78, lvFloor: 58, hpMult: 2.65, atkMult: 1.76, rwMult: 5.5, extraTk: 3, firstGems: 640,  firstTk: 6,  firstCrest: 10 },
-  { id: 4, label: "👑 ★★★★終焉",    short: "終焉", lvAdd: 54, lvCap: 82, lvFloor: 76, hpMult: 3.75, atkMult: 2.12, rwMult: 8.0, extraTk: 5, firstGems: 1000, firstTk: 10, firstCrest: 25 }
+  { id: 0, label: "⚔️ 通常",     short: "通常", lvAdd: 0,  lvCap: 88,  lvFloor: 0,  hpMult: 1.00, atkMult: 1.00, rwMult: 1.0,  extraTk: 0, firstGems: 120,  firstTk: 1,  firstCrest: 0  },
+  { id: 1, label: "🔥 ★強敵",    short: "強敵", lvAdd: 12, lvCap: 92,  lvFloor: 35, hpMult: 1.35, atkMult: 1.12, rwMult: 2.2,  extraTk: 1, firstGems: 240,  firstTk: 2,  firstCrest: 0  },
+  { id: 2, label: "💀 ★★極限",   short: "極限", lvAdd: 24, lvCap: 96,  lvFloor: 60, hpMult: 1.75, atkMult: 1.24, rwMult: 3.6,  extraTk: 2, firstGems: 400,  firstTk: 4,  firstCrest: 0  },
+  { id: 3, label: "🩸 ★★★災厄",  short: "災厄", lvAdd: 36, lvCap: 99,  lvFloor: 84, hpMult: 2.20, atkMult: 1.34, rwMult: 5.8,  extraTk: 3, firstGems: 700,  firstTk: 6,  firstCrest: 15 },
+  { id: 4, label: "👑 ★★★★終焉", short: "終焉", lvAdd: 48, lvCap: 100, lvFloor: 96, hpMult: 2.65, atkMult: 1.42, rwMult: 9.0,  extraTk: 5, firstGems: 1200, firstTk: 10, firstCrest: 40 }
 ];
 
 // =========================================================
@@ -96,27 +96,46 @@ function getCraftAtkMultiplier(extraPct = 0) {
   return 1 + bonus / 100;
 }
 
+// 全敵の基礎適正レベル（新ステータス体系：Lv.3〜Lv.88）
 function getEnemyBaseLevel(en) {
   if (!en) return 5;
   const bossIdx = getStoryBossIndex(en.id);
   if (bossIdx >= 0) {
     const progressiveLv = 16 + bossIdx * 6;
     const dataLv = en.isRadiant
-      ? Math.max(38, Math.round((en.recPower || 2100) / 48))
-      : Math.max(16, Math.round((en.recPower || 1000) / 50));
-    return Math.min(82, Math.max(progressiveLv, dataLv));
+      ? Math.max(40, Math.round((en.recPower || 2200) / 44))
+      : Math.max(16, Math.round((en.recPower || 1000) / 48));
+    return Math.min(88, Math.max(progressiveLv, dataLv));
   }
   const list = window.MF_DATA?.ENEMIES || [];
   const idx = list.findIndex(x => x.id === en.id);
   if (idx === 0) return 3;
   if (idx === 1) return 7;
-  return Math.max(10, Math.round((en.recPower || 550) / 52));
+  if (idx === 2) return 11;
+  return Math.min(72, Math.max(12, Math.round((en.recPower || 550) / 46)));
 }
 
 function getTierReqLevel(en, tier) {
   const base = getEnemyBaseLevel(en);
   const raw = Math.max(tier.lvFloor || 0, base + (tier.lvAdd || 0));
-  return Math.min(tier.lvCap || 82, raw);
+  return Math.min(tier.lvCap || 100, raw);
+}
+
+// 敵レベル L（1〜100）に応じた基準HP・ATK曲線（完凸限定SSRが終焉Lv.100で死闘を繰り広げる設計）
+function calcEnemyCurveHp(L) {
+  if (L <= 30) {
+    return 1200 + L * 480 + L * L * 18;
+  }
+  const d = L - 30;
+  return 31800 + d * 2800 + d * d * 58;
+}
+
+function calcEnemyCurveAtk(L) {
+  if (L <= 30) {
+    return 220 + L * 55 + L * L * 0.7;
+  }
+  const d = L - 30;
+  return 2500 + d * 165 + d * d * 2.4;
 }
 
 function getCurrentPartyAvgLv() {
@@ -165,9 +184,10 @@ function setHuntTier(tierId) {
 function startTieredHunt(enemyId) {
   const tier = HUNT_TIERS[currentHuntTier] || HUNT_TIERS[0];
   const bossIdx = Math.max(0, getStoryBossIndex(enemyId));
-  const progHp = 1 + bossIdx * 0.14;
-  const progAtk = 1 + bossIdx * 0.07;
-  const progRw = 1 + bossIdx * 0.12;
+  // 後の章のボスほど段階的に強化＆報酬アップ（終焉BOSS#12でHP400万級へ到達）
+  const progHp = 1 + bossIdx * 0.045;
+  const progAtk = 1 + bossIdx * 0.025;
+  const progRw = 1 + bossIdx * 0.14;
 
   startBattle(enemyId, {
     isTieredHunt: true,
@@ -259,7 +279,7 @@ function renderBattleView() {
 
   listEl.innerHTML = tierBar + unlocked.map(en => {
     const bossIdx = Math.max(0, getStoryBossIndex(en.id));
-    const progRw = 1 + bossIdx * 0.12;
+    const progRw = 1 + bossIdx * 0.14;
     const log = typeof getHuntEntry === "function" ? getHuntEntry(en.id) : { kills: 0 };
     const reqLv = getTierReqLevel(en, tier);
     const diff = reqLv - avgLv;
@@ -395,39 +415,41 @@ function startBattle(enemyId, opts = null) {
   const strictMinLv = opts?.minReqLv || 0;
   let enemyTargetLv = 1;
   if (!isTutorialSim) {
-    if (strictMinLv > 0) enemyTargetLv = strictMinLv;
+    if (opts?.overrideLv > 0) enemyTargetLv = Math.min(100, opts.overrideLv);
+    else if (strictMinLv > 0) enemyTargetLv = Math.min(100, strictMinLv);
     else {
       const rawLv = Math.max(opts?.lvFloor || 0, getEnemyBaseLevel(baseTemplate) + (opts?.lvAdd || 0));
-      enemyTargetLv = Math.min(opts?.lvCap || 82, rawLv);
+      enemyTargetLv = Math.min(opts?.lvCap || 100, rawLv);
     }
   }
   const lvGap = strictMinLv > 0 ? Math.max(0, strictMinLv - avgLv) : 0;
   const softLvDiff = isTutorialSim || isRaid ? 0 : (enemyTargetLv - avgLv);
 
   const L = enemyTargetLv;
-  const roleHpMult = baseTemplate.isRadiant ? 2.35 : (isBoss ? 1.85 : 1.0);
-  const roleAtkMult = baseTemplate.isRadiant ? 1.55 : (isBoss ? 1.32 : 1.0);
+  const roleHpMult = baseTemplate.isRadiant ? 2.2 : (isBoss ? 1.7 : 1.0);
+  const roleAtkMult = baseTemplate.isRadiant ? 1.45 : (isBoss ? 1.25 : 1.0);
+
   const calcMaxHp = isTutorialSim
     ? 950
     : Math.max(
-        Math.round(baseTemplate.maxHp * 2.6 * hpMult),
-        Math.round((1350 + L * 560 + L * L * 9) * roleHpMult * hpMult)
+        Math.round(baseTemplate.maxHp * 2.4 * hpMult),
+        Math.round(calcEnemyCurveHp(L) * roleHpMult * hpMult)
       );
   const calcAtk = isTutorialSim
     ? 140
     : Math.max(
-        Math.round(baseTemplate.atk * 2.0 * atkMultEn),
-        Math.round((290 + L * 66 + L * L * 0.72) * roleAtkMult * atkMultEn)
+        Math.round(baseTemplate.atk * 1.9 * atkMultEn),
+        Math.round(calcEnemyCurveAtk(L) * roleAtkMult * atkMultEn)
       );
 
-  const stagScale = tierId >= 4 ? 3.1 : (tierId >= 3 ? 2.65 : (isBoss ? 2.2 : 1.65));
-  const scaledMaxStagger = Math.round(baseTemplate.maxStagger * stagScale * Math.sqrt(Math.min(2.5, hpMult)));
+  const stagScale = tierId >= 4 ? 3.2 : (tierId >= 3 ? 2.7 : (isBoss ? 2.2 : 1.65));
+  const scaledMaxStagger = Math.round(baseTemplate.maxStagger * stagScale * Math.sqrt(Math.min(6.0, Math.max(0.7, hpMult))));
 
   const template = {
     ...baseTemplate,
     name: opts?.questTitle ? `${baseTemplate.name}${opts.questTitle.startsWith("【") ? opts.questTitle : `（${opts.questTitle.replace(/.*【/, "【")}）`}` : baseTemplate.name,
-    maxHp: isRaid ? 999999 : calcMaxHp,
-    atk: isRaid ? Math.round(calcAtk * 0.78) : calcAtk,
+    maxHp: isRaid ? 99999999 : calcMaxHp,
+    atk: isRaid ? Math.round(calcAtk * 0.55) : calcAtk,
     maxStagger: scaledMaxStagger
   };
 
@@ -445,7 +467,6 @@ function startBattle(enemyId, opts = null) {
   const atkMult = getCraftAtkMultiplier(opts?.extraAtkBuff || 0) * pioneer.statMult;
   const hasSpotter = state.party.some(id => id === "mint" || id === "scanner" || id === "marina");
 
-  // growth.js のキャラ個別ステータス（HP・攻撃・防御）と完全同期
   const members = state.party.map(id => {
     const ch = getCharProfile(id);
     const st = typeof getCharStats === "function"
@@ -470,8 +491,8 @@ function startBattle(enemyId, opts = null) {
   const canAuto = isBattleAutoUnlocked(baseTemplate.id, opts);
 
   let introMsg = `⚔️ ${template.name} が立ちはだかった！`;
-  if (isRaid) introMsg = "☄️ 極限レイド開始！5ターン以内に全力でダメージを刻め！";
-  else if (tierId >= 4) introMsg = "👑 【終焉領域】圧倒的絶望が眼前に顕現した……全戦力を解放せよ！";
+  if (isRaid) introMsg = "☄️ 極限レイド開始！5ターン以内に限界火力を叩き込め！";
+  else if (tierId >= 4) introMsg = "👑 【終焉領域】万全の極限戦力でなければ太刀打ちできぬ脅威が顕現した！";
   else if (tierId >= 3) introMsg = "🩸 【災厄級】凄まじい瘴気が空間を歪めている！";
   else if (lvGap > 0 || softLvDiff >= 5) introMsg = "☠️ 圧倒的な瘴気を感じる……適正レベルに届いていない！";
 
@@ -597,7 +618,6 @@ function drawCards(count) {
   }
 }
 
-// ---------- ⚡ AP増加（apGain）の即時反映＆安全解除 ----------
 function selectHandCard(uid) {
   if (!btl || btl.resolving || btl.finished) return;
   if (btl.queue.length >= 3) { showToast("プレイマットに出せるのは最大3枚までです！"); return; }
@@ -622,7 +642,6 @@ function removeQueueCard(qIdx) {
   if (!removed) return;
   btl.hand.push(removed);
 
-  // 先頭から残りAPを再計算（AP供給札を外して後続がコスト不足になった分も安全に戻す）
   let simAp = btl.turnBaseAp ?? btl.maxAp;
   const validQueue = [];
   const returnedExtra = [];
@@ -753,7 +772,6 @@ function resolveSingleCard(card, isThirdChain) {
   }
   if (card.draw) drawCards(card.draw);
   if (card.apGain) {
-    // AP自体は配置時に即時加算済み。ここでは演出＆次ターン持越カウントを記録
     btl.apGainThisTurn = (btl.apGainThisTurn || 0) + card.apGain;
     triggerBattleFx("#ffd000", "⚡");
     spawnBattleFloat(`⚡ AP+${card.apGain}`, "#ffd000");
@@ -763,7 +781,7 @@ function resolveSingleCard(card, isThirdChain) {
   if (card.healRatio) {
     const heal = Math.round(btl.teamMaxHp * card.healRatio);
     btl.teamHp = Math.min(btl.teamMaxHp, btl.teamHp + heal);
-    playSfx("guard"); triggerBattleFx("#18b88a", "💚"); spawnBattleFloat(`+${heal}`, "#18b88a"); pushBattleLog(`💚 ${card.name}！小隊HP回復`);
+    playSfx("guard"); triggerBattleFx("#18b88a", "💚"); spawnBattleFloat(`+${heal.toLocaleString()}`, "#18b88a"); pushBattleLog(`💚 ${card.name}！小隊HP回復`);
   }
   if (card.shield) {
     const sh = Math.round(btl.teamMaxHp * card.shield * 0.26);
@@ -887,7 +905,7 @@ function resolveEnemyTurn() {
     btl.electroTurns -= 1;
     const dot = Math.max(1, Math.round(btl.members[0].atk * 0.8 * getLvGapOutMult()));
     dealDamageToEnemy(dot);
-    spawnBattleFloat(`⚡ -${dot}`, "#ffca3a");
+    spawnBattleFloat(`⚡ -${dot.toLocaleString()}`, "#ffca3a");
     if (!btl.isRaid && btl.hp <= 0) { finishBattle(true); return; }
   }
 
@@ -927,7 +945,6 @@ function resolveEnemyTurn() {
     if (!btl || btl.finished) return;
     btl.turn += 1; if (btl.shredTurns > 0) btl.shredTurns -= 1;
 
-    // 使い切れなかったAP増加カードの還元分を次ターン開始APへ持ち越し（上限8）
     const carryAp = Math.min(4, Math.min(btl.apGainThisTurn || 0, btl.ap || 0));
     btl.ap = Math.min(8, btl.maxAp + carryAp);
     btl.turnBaseAp = btl.ap;
@@ -955,7 +972,6 @@ function resolveEnemyTurn() {
 function runAutoTurn() {
   if (!btl || btl.resolving || btl.finished || !battleAutoMode || !btl.canAuto) return;
   btl.usedAuto = true; clearQueueCards();
-  // AP供給札を優先的に先頭へ配置して重い札へ繋ぐ
   const sorted = [...btl.hand].sort((a, b) =>
     (b.apGain ? 110 : 0) - (a.apGain ? 110 : 0) ||
     (b.isUlt ? 99 : 0) - (a.isUlt ? 99 : 0) ||
@@ -974,20 +990,40 @@ function finishRaidBattle() {
   const totalDmg = btl.totalDamageDealt || 0;
   const res = typeof btl.ctx?.onRaidFinish === "function"
     ? btl.ctx.onRaidFinish(totalDmg)
-    : { tier: { rank: "B", gems: 80, tickets: 1, credits: 6000 }, isNewBest: false, bestBonus: 0 };
+    : { tier: { rank: "B", gems: 80, tickets: 1, credits: 6000 }, isNewBest: false, bestBonus: 0, newlyDiscovered: [] };
+
+  const tier = res.tier || {};
+  const isSecret = !!tier.secret;
+  const rankColor = tier.color || "#ffd000";
+  const secretList = Array.isArray(res.newlyDiscovered) ? res.newlyDiscovered : [];
+
+  const discoveryHtml = secretList.length > 0 ? `
+    <div style="background:linear-gradient(135deg, rgba(255,208,0,0.22), rgba(181,101,255,0.25)); border:2px solid #ffd000; border-radius:10px; padding:8px 10px; margin-top:9px; font-size:11.5px; font-weight:900; text-align:left;">
+      ✨ 隠しランク新発見！（${secretList.length}段階解放）<br>
+      ${secretList.map(s => `
+        <div style="margin-top:4px; color:${s.color || "#ffd000"};">
+          🌌 Rank ${escapeHtml(s.rank)}『${escapeHtml(s.label)}』：💎+${s.discoverGems} / 💠クレスト+${s.discoverCrests}${s.title ? ` / 🏅称号` : ""}
+        </div>
+      `).join("")}
+    </div>
+  ` : "";
 
   const modal = document.getElementById("modal-battle-result");
   const body = document.getElementById("btl-result-modal-body");
   body.innerHTML = `
-    <div style="font-size:46px; margin-bottom:2px;">☄️</div>
-    <h3 style="margin:0 0 4px; color:#ffd000; font-size:20px;">レイド計測終了！ Rank ${res.tier.rank}</h3>
+    <div style="font-size:46px; margin-bottom:2px;">${isSecret ? "🌌" : "☄️"}</div>
+    ${isSecret ? `<span class="tag" style="background:${rankColor}; color:#111; font-weight:900; margin-bottom:4px;">✨ SECRET RANK REACHED ✨</span>` : ""}
+    <h3 style="margin:2px 0 4px; color:${rankColor}; font-size:21px;">
+      Rank ${escapeHtml(tier.rank)}${tier.label ? `『${escapeHtml(tier.label)}』` : ""}
+    </h3>
     <div style="font-size:22px; font-weight:900; color:var(--accent); margin:6px 0;">
       ${totalDmg.toLocaleString()} DMG ${res.isNewBest ? "🎉NEW!" : ""}
     </div>
     <div style="background:var(--surface-sub); border-radius:10px; padding:9px; font-size:12px; font-weight:900;">
-      評価報酬：💎+${res.tier.gems} ｜ 🎟️パック券+${res.tier.tickets} ｜ 🪙+${res.tier.credits.toLocaleString()}
+      評価報酬：💎+${tier.gems} ｜ 🎟️パック券+${tier.tickets} ｜ 🪙+${(tier.credits || 0).toLocaleString()}${tier.crests ? ` ｜ 💠クレスト+${tier.crests}` : ""}
       ${res.bestBonus ? `<div style="color:#ff7b39; margin-top:4px;">👑 ハイスコア更新ボーナス：💎+${res.bestBonus}</div>` : ""}
     </div>
+    ${discoveryHtml}
     <button class="btn-primary" style="width:100%; padding:13px; font-size:15px; margin-top:14px;" onclick="exitBattleArena(false)">極限作戦へ戻る</button>
   `;
   modal.classList.add("active");
