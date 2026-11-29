@@ -1,13 +1,14 @@
 // =========================================================
-// 🌌 青天井・限界超越システム（凸リセット完全修正＆上昇率完全一致版）
+// 🌌 青天井・限界超越システム（完凸変換誤爆・凸リセット完全修正版）
 //   ・隊員Lv.101〜∞（1Lvごとに全ステ＆戦力 +3.5%・複利）
 //   ・レベル連動凸上限（Lv.110で+6、以降10Lvごとに+1／1凸ごとに +15.0%・複利）
 //   ・戦術カードLv.6〜∞（全効果青天井成長）
 // =========================================================
 (function installUncappedGrowthSystem() {
   const DUPE_KEYS = ["charDupes", "charLimitBreaks", "charBreaks", "charCopies"];
+  let _ucDepth = 0;
+  let _ucInSave = false;
 
-  // ---------- 🔒 セーブ・保存キー完全同期＆リセット防止 ----------
   function ucEnsureStore() {
     if (typeof state === "undefined" || !state) return null;
     state.uncapped = state.uncapped || { charLevels: {}, charDupes: {}, cardLevels: {} };
@@ -17,15 +18,38 @@
     return state.uncapped;
   }
 
-  function ucGetExistingDupeKeys() {
-    if (typeof state === "undefined" || !state) return ["charDupes"];
-    const found = DUPE_KEYS.filter(k => state[k] && typeof state[k] === "object");
-    if (!found.includes("charDupes")) found.unshift("charDupes");
-    return found;
+  // 前バージョンが既存キーへ書いてしまった >5 を安全に state.uncapped へ退避し、既存キーを5へ戻す
+  function ucCleanLegacyOverflowOnce() {
+    const u = ucEnsureStore();
+    if (!u || !state) return;
+
+    DUPE_KEYS.forEach(k => {
+      if (!state[k] || typeof state[k] !== "object") return;
+      Object.keys(state[k]).forEach(id => {
+        const v = Number(state[k][id] || 0);
+        if (v > 5) {
+          u.charDupes[id] = Math.max(Number(u.charDupes[id] || 0), v);
+          state[k][id] = 5;
+        }
+      });
+    });
+
+    // Lv・カードLvの復元
+    state.charLevels = state.charLevels || {};
+    Object.entries(u.charLevels).forEach(([id, lv]) => {
+      if (Number(lv) > Number(state.charLevels[id] || 1)) state.charLevels[id] = Number(lv);
+    });
+    state.cardLevels = state.cardLevels || {};
+    Object.entries(u.cardLevels).forEach(([id, lv]) => {
+      if (Number(lv) > Number(state.cardLevels[id] || 1)) state.cardLevels[id] = Number(lv);
+    });
   }
 
-  function ucReadRawDupe(charId) {
+  function ucReadBaseDupe(charId) {
     if (typeof state === "undefined" || !state || !charId) return 0;
+    if (window.MF_LIMIT_BREAK?.getDupeCount?._orig) {
+      try { return Math.max(0, Number(window.MF_LIMIT_BREAK.getDupeCount._orig(charId) || 0)); } catch (_) {}
+    }
     let best = 0;
     DUPE_KEYS.forEach(k => {
       if (state[k] && typeof state[k] === "object") {
@@ -33,83 +57,7 @@
         if (!Number.isNaN(v) && v > best) best = v;
       }
     });
-    if (window.MF_LIMIT_BREAK?.getDupeCount?._orig) {
-      try {
-        const v = Number(window.MF_LIMIT_BREAK.getDupeCount._orig(charId) || 0);
-        if (!Number.isNaN(v) && v > best) best = v;
-      } catch (_) {}
-    }
-    const u = ucEnsureStore();
-    const uv = Number(u?.charDupes?.[charId] || 0);
-    if (!Number.isNaN(uv) && uv > best) best = uv;
     return best;
-  }
-
-  function ucWriteDupeToAllKeys(charId, val) {
-    if (typeof state === "undefined" || !state || !charId) return;
-    const clean = Math.max(0, Math.floor(Number(val || 0)));
-    const u = ucEnsureStore();
-    u.charDupes[charId] = clean;
-
-    const keys = ucGetExistingDupeKeys();
-    keys.forEach(k => {
-      state[k] = state[k] || {};
-      state[k][charId] = clean;
-    });
-    if (typeof window.MF_LIMIT_BREAK?.setDupeCount === "function") {
-      try {
-        const fn = window.MF_LIMIT_BREAK.setDupeCount._orig || window.MF_LIMIT_BREAK.setDupeCount;
-        fn(charId, clean);
-      } catch (_) {}
-    }
-  }
-
-  function ucSyncAllValues() {
-    const u = ucEnsureStore();
-    if (!u || !state) return;
-    state.charLevels = state.charLevels || {};
-    state.charDupes = state.charDupes || {};
-    state.cardLevels = state.cardLevels || {};
-
-    // 全隊員のLvと凸数を最大値で統一同期（通常凸の増加も超越凸も両方保護）
-    const charIdSet = new Set([
-      ...(state.ownedChars || []),
-      ...Object.keys(state.charLevels || {}),
-      ...Object.keys(u.charLevels || {}),
-      ...Object.keys(u.charDupes || {})
-    ]);
-    DUPE_KEYS.forEach(k => {
-      if (state[k] && typeof state[k] === "object") {
-        Object.keys(state[k]).forEach(id => charIdSet.add(id));
-      }
-    });
-
-    const activeDupeKeys = ucGetExistingDupeKeys();
-    charIdSet.forEach(id => {
-      const bestLv = Math.max(1, Number(state.charLevels[id] || 1), Number(u.charLevels[id] || 1));
-      state.charLevels[id] = bestLv;
-      if (bestLv > 100 || u.charLevels[id]) u.charLevels[id] = bestLv;
-
-      const bestDupe = ucReadRawDupe(id);
-      if (bestDupe > 0 || u.charDupes[id] != null) {
-        u.charDupes[id] = bestDupe;
-        activeDupeKeys.forEach(k => {
-          state[k] = state[k] || {};
-          state[k][id] = bestDupe;
-        });
-      }
-    });
-
-    // カードLv同期
-    const cardIdSet = new Set([
-      ...Object.keys(state.cardLevels || {}),
-      ...Object.keys(u.cardLevels || {})
-    ]);
-    cardIdSet.forEach(id => {
-      const bestCardLv = Math.max(1, Number(state.cardLevels[id] || 1), Number(u.cardLevels[id] || 1));
-      state.cardLevels[id] = bestCardLv;
-      if (bestCardLv > 5 || u.cardLevels[id]) u.cardLevels[id] = bestCardLv;
-    });
   }
 
   function ucGetCharLv(charId) {
@@ -118,17 +66,18 @@
   }
 
   function ucGetCharDupe(charId) {
-    return ucReadRawDupe(charId);
+    const u = ucEnsureStore();
+    return Math.max(0, ucReadBaseDupe(charId), Number(u?.charDupes?.[charId] || 0));
   }
 
-  // レベルが上がると凸上限も解放（Lv.100まで+5 ／ Lv.110で+6 ／ 以降10Lvごとに+1）
+  // Lv.100まで+5 ／ Lv.110で+6 ／ 以降10Lvごとに+1
   function ucGetMaxDupeForChar(charId, overrideLv) {
     const lv = overrideLv != null ? Number(overrideLv) : ucGetCharLv(charId);
     if (lv < 100) return 5;
     return 5 + Math.floor((lv - 100) / 10);
   }
 
-  // 厳密な超越倍率：Lv100超過は1Lvごとに +3.5%（×1.035）、凸+5超過は1凸ごとに +15.0%（×1.15）
+  // Lv100超過は1Lvごとに +3.5%、凸+5超過は1凸ごとに +15.0%
   function ucCalcCharMult(lv, dupe) {
     const overLv = Math.max(0, Number(lv || 1) - 100);
     const overDupe = Math.max(0, Number(dupe || 0) - 5);
@@ -187,9 +136,8 @@
     };
   }
 
-  // ---------- ⚔️ キャラ強化アクション ----------
+  // ---------- ⚔️ キャラ超越強化アクション ----------
   function ucUpgradeCharLv(charId) {
-    ucSyncAllValues();
     const lv = ucGetCharLv(charId);
     if (lv < 100) {
       showToast("まずは通常強化で Lv.100 に到達してください");
@@ -232,7 +180,6 @@
   }
 
   function ucUpgradeCharDupe(charId) {
-    ucSyncAllValues();
     const lv = ucGetCharLv(charId);
     const dupe = ucGetCharDupe(charId);
     const maxDupe = ucGetMaxDupeForChar(charId, lv);
@@ -256,8 +203,10 @@
     state.cores -= c.cores;
     state.credits -= c.credits;
 
+    // 重要：既存キー（charDupes等）は5のまま維持し、超越凸は state.uncapped.charDupes のみに保存
     const nextDupe = dupe + 1;
-    ucWriteDupeToAllKeys(charId, nextDupe);
+    const u = ucEnsureStore();
+    u.charDupes[charId] = nextDupe;
 
     if (typeof saveGame === "function") saveGame();
     if (typeof playSfx === "function") playSfx("win");
@@ -271,7 +220,6 @@
 
   // ---------- 🃏 カード超越強化アクション ----------
   function ucUpgradeCardLv(cardId) {
-    ucSyncAllValues();
     const pool = window.MF_CARDS?.TACTIC_CARDS || {};
     const base = pool[cardId];
     if (!base) return;
@@ -311,9 +259,7 @@
     showToast(`🌌 戦術カード『${base.name}』が Lv.${nextLv} へ超越強化！`);
   }
 
-  // ---------- 🧮 ステータス計算フック（全キー完全整合・二重計上ゼロ） ----------
-  let _ucDepth = 0;
-
+  // ---------- 🧮 ステータス計算フック（二重計上ゼロ＆既存キー非破壊） ----------
   function applyMultToResult(res, mult) {
     if (mult <= 1 || res == null) return res;
     if (typeof res === "number") return Math.round(res * mult);
@@ -327,113 +273,67 @@
     return res;
   }
 
-  function withClampedAllKeys(charId, fn, simLv, simDupe) {
+  function withClampedLv(charId, fn, simLv, simDupe) {
     const actualLv = simLv != null ? Number(simLv) : ucGetCharLv(charId);
     const actualDupe = simDupe != null ? Number(simDupe) : ucGetCharDupe(charId);
     const mult = ucCalcCharMult(actualLv, actualDupe);
-
     const clampedLv = Math.min(100, actualLv);
-    const clampedDupe = Math.min(5, actualDupe);
 
-    // 計算中だけ全キーを一時的に (<=100, <=5) に揃え、finallyで100%元の値へ復元
-    const savedLv = state?.charLevels && Object.prototype.hasOwnProperty.call(state.charLevels, charId)
-      ? { had: true, val: state.charLevels[charId] }
-      : { had: false, val: undefined };
-
-    const savedDupes = {};
-    DUPE_KEYS.forEach(k => {
-      if (state?.[k] && typeof state[k] === "object") {
-        const had = Object.prototype.hasOwnProperty.call(state[k], charId);
-        savedDupes[k] = { had, val: state[k][charId] };
-        state[k][charId] = clampedDupe;
-      }
-    });
+    const hasLv = state?.charLevels && Object.prototype.hasOwnProperty.call(state.charLevels, charId);
+    const prevLv = hasLv ? state.charLevels[charId] : undefined;
     if (state?.charLevels) state.charLevels[charId] = clampedLv;
 
     try {
-      const baseRes = fn(clampedLv, clampedDupe);
+      const baseRes = fn(clampedLv, Math.min(5, actualDupe));
       return applyMultToResult(baseRes, mult);
     } finally {
       if (state?.charLevels) {
-        if (savedLv.had) state.charLevels[charId] = savedLv.val;
+        if (hasLv) state.charLevels[charId] = prevLv;
         else delete state.charLevels[charId];
       }
-      Object.entries(savedDupes).forEach(([k, info]) => {
-        if (info.had) state[k][charId] = info.val;
-        else delete state[k][charId];
-      });
     }
   }
 
-  // 任意の (Lv, 凸数) での正確な戦力をシミュレーション（UIプレビュー用）
   function ucSimulatePower(charId, lv, dupe) {
     if (typeof window.calcCharPower !== "function") return 0;
     const orig = window.calcCharPower._ucOrig || window.calcCharPower;
     _ucDepth += 1;
     try {
-      return Number(withClampedAllKeys(charId, () => orig(charId), lv, dupe) || 0);
+      return Number(withClampedLv(charId, () => orig(charId), lv, dupe) || 0);
     } finally {
       _ucDepth -= 1;
     }
   }
 
   function installStatHooks() {
-    // 1. saveGame() の直前に全キー同期＆クランプ中セーブを完全防止
+    // 1. saveGame() 実行中は _ucInSave=true にして limit_break.js へ素の凸数（<=5）だけを見せる
     if (typeof window.saveGame === "function" && !window.saveGame._ucHooked) {
       const origSave = window.saveGame;
       const wrappedSave = function() {
-        if (_ucDepth === 0) ucSyncAllValues();
-        return origSave.apply(this, arguments);
+        _ucInSave = true;
+        try {
+          return origSave.apply(this, arguments);
+        } finally {
+          _ucInSave = false;
+        }
       };
       wrappedSave._ucHooked = true;
       window.saveGame = wrappedSave;
       try { saveGame = wrappedSave; } catch (_) {}
     }
 
-    // 2. limit_break.js の getDupeCount / setDupeCount / executeManualLimitBreak を完全同期
-    if (window.MF_LIMIT_BREAK) {
-      if (typeof window.MF_LIMIT_BREAK.getDupeCount === "function" && !window.MF_LIMIT_BREAK.getDupeCount._ucHooked) {
-        const origGetDupe = window.MF_LIMIT_BREAK.getDupeCount;
-        const wrapped = function(charId) {
-          if (_ucDepth > 0) return Math.min(5, ucReadRawDupe(charId));
-          return ucReadRawDupe(charId);
-        };
-        wrapped._orig = origGetDupe;
-        wrapped._ucHooked = true;
-        window.MF_LIMIT_BREAK.getDupeCount = wrapped;
-      }
-
-      if (typeof window.MF_LIMIT_BREAK.setDupeCount === "function" && !window.MF_LIMIT_BREAK.setDupeCount._ucHooked) {
-        const origSetDupe = window.MF_LIMIT_BREAK.setDupeCount;
-        const wrappedSet = function(charId, val) {
-          const r = origSetDupe.apply(this, arguments);
-          const u = ucEnsureStore();
-          if (u && charId) {
-            const nextVal = Math.max(Number(val || 0), Number(u.charDupes[charId] || 0));
-            u.charDupes[charId] = nextVal;
-            ucGetExistingDupeKeys().forEach(k => {
-              state[k] = state[k] || {};
-              state[k][charId] = nextVal;
-            });
-          }
-          return r;
-        };
-        wrappedSet._orig = origSetDupe;
-        wrappedSet._ucHooked = true;
-        window.MF_LIMIT_BREAK.setDupeCount = wrappedSet;
-      }
-
-      ["executeManualLimitBreak"].forEach(fnName => {
-        if (typeof window[fnName] === "function" && !window[fnName]._ucSyncHooked) {
-          const origFn = window[fnName];
-          window[fnName] = function() {
-            const r = origFn.apply(this, arguments);
-            ucSyncAllValues();
-            return r;
-          };
-          window[fnName]._ucSyncHooked = true;
-        }
-      });
+    // 2. limit_break.js の getDupeCount：セーブ処理・内部計算中は素の値を返し、表示用のみ超越凸数を返す
+    if (window.MF_LIMIT_BREAK && typeof window.MF_LIMIT_BREAK.getDupeCount === "function" && !window.MF_LIMIT_BREAK.getDupeCount._ucHooked) {
+      const origGetDupe = window.MF_LIMIT_BREAK.getDupeCount;
+      const wrapped = function(charId) {
+        if (_ucInSave) return origGetDupe.apply(this, arguments);
+        if (_ucDepth > 0) return Math.min(5, Number(origGetDupe.apply(this, arguments) || 0));
+        const u = ucEnsureStore();
+        return Math.max(Number(origGetDupe.apply(this, arguments) || 0), Number(u?.charDupes?.[charId] || 0));
+      };
+      wrapped._orig = origGetDupe;
+      wrapped._ucHooked = true;
+      window.MF_LIMIT_BREAK.getDupeCount = wrapped;
     }
 
     // 3. calcCharPower / getCharStats / calcCharStatsAt を厳密な1回計算に統一
@@ -454,9 +354,9 @@
             const args = Array.from(arguments);
             args[1] = Math.min(100, reqLv);
             if (args.length >= 4 && typeof args[3] === "number") args[3] = Math.min(5, reqDupe);
-            return withClampedAllKeys(charId, () => orig.apply(this, args), reqLv, reqDupe);
+            return withClampedLv(charId, () => orig.apply(this, args), reqLv, reqDupe);
           }
-          return withClampedAllKeys(charId, () => orig.apply(this, arguments));
+          return withClampedLv(charId, () => orig.apply(this, arguments));
         } finally {
           _ucDepth -= 1;
         }
@@ -563,7 +463,7 @@
     };
   }
 
-  // ---------- 🖥️ 隊員詳細モーダル：実測上昇率付き『🌌 青天井超越パネル』 ----------
+  // ---------- 🖥️ 隊員詳細・カード詳細パネル ----------
   function injectCharUncappedPanel(charId) {
     const modal = document.querySelector(".modal-overlay.active");
     if (!modal || !charId) return;
@@ -665,7 +565,6 @@
     box.appendChild(wrap);
   }
 
-  // ---------- 🖥️ カード詳細モーダル：『🌌 カード青天井強化パネル』 ----------
   function injectCardUncappedPanel(cardOrId) {
     const modal = document.querySelector(".modal-overlay.active");
     if (!modal) return;
@@ -721,12 +620,10 @@
     `;
     box.appendChild(wrap);
   }
-
-  function installUiHooks() {
+　function installUiHooks() {
     if (typeof window.openCharDetail === "function" && !window.openCharDetail._ucHooked) {
       const orig = window.openCharDetail;
       window.openCharDetail = function(charId) {
-        ucSyncAllValues();
         const r = orig.apply(this, arguments);
         setTimeout(() => injectCharUncappedPanel(charId), 20);
         return r;
@@ -739,7 +636,6 @@
       if (typeof window[fn] === "function" && !window[fn]._ucHooked) {
         const orig = window[fn];
         window[fn] = function(cardOrId) {
-          ucSyncAllValues();
           const r = orig.apply(this, arguments);
           setTimeout(() => injectCardUncappedPanel(cardOrId), 25);
           return r;
@@ -757,12 +653,11 @@
     getCharDupe: ucGetCharDupe,
     getMaxDupe: ucGetMaxDupeForChar,
     getCardLv: ucGetCardLv,
-    calcCharMult: ucCalcCharMult,
-    syncAll: ucSyncAllValues
+    calcCharMult: ucCalcCharMult
   };
 
   function boot() {
-    ucSyncAllValues();
+    ucCleanLegacyOverflowOnce();
     installStatHooks();
     installCardHooks();
     installUiHooks();
