@@ -1566,7 +1566,7 @@ window.enhanceGrowthQuestSweepButtons = enhanceGrowthQuestSweepButtons;
 })();
 
 // =========================================================
-// 💥 チャージ中の崩しカード「行動キャンセル」完全修正パッチ
+// 💥 チャージ中の崩しカード「行動キャンセル」＋ レイド5T終了保証パッチ
 // =========================================================
 (function installChargeCancelFix() {
   function isBreakTacticCard(card) {
@@ -1590,6 +1590,20 @@ window.enhanceGrowthQuestSweepButtons = enhanceGrowthQuestSweepButtons;
     const intentEl = document.getElementById("btl-enemy-intent");
     if (intentEl && /チャージ|溜め|大技準備/.test(intentEl.textContent || "")) return true;
     return false;
+  }
+
+  function triggerRaidFinishSafely() {
+    if (!btl || btl.finished || btl._raidEnding) return false;
+    btl._raidEnding = true;
+    if (typeof finishRaidBattle === "function") {
+      finishRaidBattle();
+      return true;
+    }
+    btl.finished = true;
+    if (typeof btl.onRaidFinish === "function") {
+      btl.onRaidFinish(Number(btl.raidTotalDamage || btl.totalDamage || 0));
+    }
+    return true;
   }
 
   // 1. 崩しカード使用時にチャージ中なら確実にキャンセルフラグを立てる
@@ -1624,7 +1638,7 @@ window.enhanceGrowthQuestSweepButtons = enhanceGrowthQuestSweepButtons;
     try { resolveSingleCard = window.resolveSingleCard; } catch (_) {}
   }
 
-  // 2. 敵ターン開始時にキャンセル／スタン状態なら攻撃を完全スキップして次ターンへ
+  // 2. 敵ターン処理：キャンセル時は攻撃をスキップしつつ、レイド最終ターンなら確実に終了させる
   if (typeof window.resolveEnemyTurn === "function" && !window.resolveEnemyTurn._chargeCancelFixed) {
     const prevEnemyTurn = window.resolveEnemyTurn;
     window.resolveEnemyTurn = function() {
@@ -1642,9 +1656,17 @@ window.enhanceGrowthQuestSweepButtons = enhanceGrowthQuestSweepButtons;
           spawnBattleFloat("STUNNED!", "#ffd13b");
         }
 
-        // 次ターンへ安全に進行
+        const delay = typeof getStepDelay === "function" ? getStepDelay(700) : 700;
         setTimeout(() => {
           if (!btl || btl.finished) return;
+
+          // レイドの最終ターン（5T目）が終わったら次ターンへ行かず即座に集計終了
+          const maxT = Number(btl.raidMaxTurns || 5);
+          if (btl.isRaid && (btl.turn || 1) >= maxT) {
+            triggerRaidFinishSafely();
+            return;
+          }
+
           btl.turn = (btl.turn || 1) + 1;
           const carryAp = Math.min(4, Number(btl.ap || 0));
           btl.ap = Math.min(8, (btl.maxAp || 4) + carryAp);
@@ -1658,12 +1680,29 @@ window.enhanceGrowthQuestSweepButtons = enhanceGrowthQuestSweepButtons;
           }
           btl.resolving = false;
           if (typeof renderBattleHUD === "function") renderBattleHUD();
-        }, typeof getStepDelay === "function" ? getStepDelay(700) : 700);
+        }, delay);
         return;
       }
       return prevEnemyTurn.apply(this, arguments);
     };
     window.resolveEnemyTurn._chargeCancelFixed = true;
     try { resolveEnemyTurn = window.resolveEnemyTurn; } catch (_) {}
+  }
+
+  // 3. 安全ガード：万が一レイドで6ターン目に入りそうになっても即終了させる
+  if (typeof window.renderBattleHUD === "function" && !window.renderBattleHUD._raidTurnGuard) {
+    const origHud = window.renderBattleHUD;
+    window.renderBattleHUD = function() {
+      const r = origHud.apply(this, arguments);
+      if (btl && !btl.finished && !btl._raidEnding && btl.isRaid && !btl.resolving) {
+        const maxT = Number(btl.raidMaxTurns || 5);
+        if ((btl.turn || 1) > maxT) {
+          setTimeout(triggerRaidFinishSafely, 120);
+        }
+      }
+      return r;
+    };
+    window.renderBattleHUD._raidTurnGuard = true;
+    try { renderBattleHUD = window.renderBattleHUD; } catch (_) {}
   }
 })();
