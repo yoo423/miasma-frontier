@@ -2273,3 +2273,52 @@ window.goIsGachaEligibleCard = goIsGachaEligibleCard;
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();
+
+// =========================================================
+// 📊 ガチャ詳細プレビュー：growth.js 基礎ステータス（Lv.1 ⇔ Lv.100完凸切替）完全同期
+// =========================================================
+(function syncGachaPreviewStats() {
+  if (typeof window.openGachaCharPreview !== "function" || window.openGachaCharPreview._statsSynced) return;
+  const origOpen = window.openGachaCharPreview;
+  let previewMode = "max"; // "lv1" | "max"
+
+  window._setGachaPreviewStatMode = function(charId, mode) {
+    previewMode = mode;
+    if (typeof playSfx === "function") playSfx("tap");
+    window.openGachaCharPreview(charId);
+  };
+
+  window.openGachaCharPreview = function(charId) {
+    const r = origOpen.apply(this, arguments);
+    const modal = document.getElementById("modal-go-preview-detail");
+    if (!modal || typeof window.calcCharStatsAt !== "function") return r;
+
+    const nodesLen = (window.MF_DATA?.SKILL_TREE_NODES || []).length || 4;
+    const stLv1 = window.calcCharStatsAt(charId, { lv: 1, rank: 0, dupe: 0, treeStage: 0 });
+    const stMax = window.calcCharStatsAt(charId, { lv: 100, rank: 4, dupe: 5, treeStage: nodesLen });
+    const cur = previewMode === "lv1" ? stLv1 : stMax;
+
+    // 既存の「基礎HP / 基礎攻撃 / 基礎防御」グリッドを完全同期版へ差し替え
+    const statGrid = Array.from(modal.querySelectorAll("div")).find(d => d.textContent && d.textContent.includes("基礎HP") && d.children.length === 3);
+    if (statGrid) {
+      statGrid.style.gridTemplateColumns = "1fr";
+      statGrid.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:5px;">
+          <span style="font-size:10px; font-weight:900; color:var(--accent);">${cur.profileLabel}</span>
+          <div style="display:flex; gap:4px;">
+            <button type="button" class="btn-xs ${previewMode === "lv1" ? "btn-primary" : ""}" style="padding:2px 7px; font-size:9.5px;" onclick="window._setGachaPreviewStatMode('${charId}', 'lv1')">Lv.1 初期</button>
+            <button type="button" class="btn-xs ${previewMode === "max" ? "btn-accent2" : ""}" style="padding:2px 7px; font-size:9.5px;" onclick="window._setGachaPreviewStatMode('${charId}', 'max')">Lv.100 完凸</button>
+          </div>
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:4px; text-align:center;">
+          <div style="background:var(--surface); border-radius:7px; padding:5px 2px;"><span style="color:var(--muted); display:block; font-size:9px;">⚔️戦力</span><strong>${cur.power.toLocaleString()}</strong></div>
+          <div style="background:var(--surface); border-radius:7px; padding:5px 2px;"><span style="color:var(--muted); display:block; font-size:9px;">💚HP</span><strong>${cur.hp.toLocaleString()}</strong></div>
+          <div style="background:var(--surface); border-radius:7px; padding:5px 2px;"><span style="color:var(--muted); display:block; font-size:9px;">🔥攻撃</span><strong>${cur.atk.toLocaleString()}</strong></div>
+          <div style="background:var(--surface); border-radius:7px; padding:5px 2px;"><span style="color:var(--muted); display:block; font-size:9px;">🛡️防御</span><strong>${cur.def.toLocaleString()}</strong></div>
+        </div>
+      `;
+    }
+    return r;
+  };
+  window.openGachaCharPreview._statsSynced = true;
+})();
