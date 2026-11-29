@@ -327,7 +327,7 @@ function renderNoticeList() {
 // =========================================================
 (function installReleaseNoticeAutoSwitch() {
   // ▼ 正式リリース日時（日本時間）※発表時刻に合わせて自由に変更OK
-  const MF_OFFICIAL_RELEASE_AT = "2026-11-30T00:00:00+09:00";
+  const MF_OFFICIAL_RELEASE_AT = "2026-11-30T12:00:00+09:00";
 
   const PRE_NOTICE = {
     id: "notice_20261129_pre_release",
