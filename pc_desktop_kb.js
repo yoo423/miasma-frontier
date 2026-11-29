@@ -1,5 +1,5 @@
 // =========================================================
-// 🖥️ 完全PCゲーム仕様レイアウト（左サイドバー・右下タブレット常設・OP/読込非表示）＆ キーボード全対応
+// 🖥️ 完全PCゲーム仕様レイアウト（左サイドバー・中央秘書官パネル・右操作パネル）＆ キーボード全対応
 // =========================================================
 (function initPcDesktopEdition() {
   const LS_KEY = "mf_pc_desktop_mode_v2";
@@ -51,19 +51,18 @@
     }
   ];
 
-  // ホーム右下の空きスペースへ常設する「タブレット主要機能」12個
   const HOME_TABLET_QUICK_ITEMS = [
     { id: "gacha",       ico: "🌠", label: "スカウト",   cls: "btn-primary",  action: () => switchView("gacha") },
-    { id: "missions",    ico: "📋", label: "任務",       cls: "btn-accent2",  badgeFrom: "home-mission-badge",  action: () => switchView("missions") },
-    { id: "login_bonus", ico: "📅", label: "ログボ",     cls: "btn-accent2",  badgeFrom: "home-login-badge",    action: () => { if (typeof tabletGo === "function") tabletGo("login_bonus"); else if (typeof openLoginBonusModal === "function") openLoginBonusModal(); } },
+    { id: "missions",    ico: "📋", label: "任務",       cls: "btn-accent2",  badgeFrom: "home-mission-badge", action: () => switchView("missions") },
+    { id: "login_bonus", ico: "📅", label: "ログボ",     cls: "btn-accent2",  badgeFrom: "home-login-badge",   action: () => { if (typeof tabletGo === "function") tabletGo("login_bonus"); else if (typeof openLoginBonusModal === "function") openLoginBonusModal(); } },
     { id: "event",       ico: "🎪", label: "イベント",   cls: "btn-accent2",  action: () => switchView("event") },
     { id: "bonds",       ico: "💞", label: "絆・称号",   cls: "btn-primary",  action: () => switchView("bonds") },
     { id: "shop",        ico: "🏪", label: "ショップ",   cls: "btn-primary",  action: () => switchView("shop") },
-    { id: "card_dex",    ico: "📚", label: "カード図鑑", cls: "",             badgeFrom: "home-dex-badge",      action: () => switchView("card_dex") },
+    { id: "card_dex",    ico: "📚", label: "カード図鑑", cls: "",             badgeFrom: "home-dex-badge",     action: () => switchView("card_dex") },
     { id: "wiki",        ico: "📘", label: "攻略ガイド", cls: "",             action: () => switchView("wiki") },
-    { id: "camp",        ico: "🏭", label: "キャンプ",   cls: "",             lockFrom: "tb-lock-camp",         action: () => switchView("camp") },
-    { id: "craft",       ico: "🔨", label: "クラフト",   cls: "",             lockFrom: "tb-lock-craft",        action: () => switchView("craft") },
-    { id: "mail",        ico: "🎁", label: "配布箱",     cls: "",             badgeFrom: "home-mail-badge",     action: () => switchView("mail") },
+    { id: "camp",        ico: "🏭", label: "キャンプ",   cls: "",             lockFrom: "tb-lock-camp",        action: () => switchView("camp") },
+    { id: "craft",       ico: "🔨", label: "クラフト",   cls: "",             lockFrom: "tb-lock-craft",       action: () => switchView("craft") },
+    { id: "mail",        ico: "🎁", label: "配布箱",     cls: "",             badgeFrom: "home-mail-badge",    action: () => switchView("mail") },
     { id: "bag",         ico: "🎒", label: "倉庫",       cls: "",             action: () => switchView("bag") }
   ];
 
@@ -71,7 +70,7 @@
     return window.innerWidth >= 1024;
   }
 
-  // ---------- 0. オープニング／読み込み画面の表示中は左コンソールを完全非表示 ----------
+  // ---------- 0. オープニング／読み込み画面中は左コンソールを完全非表示 ----------
   function isOverlayVisible(el) {
     if (!el) return false;
     const cs = getComputedStyle(el);
@@ -110,56 +109,125 @@
     syncBlockingOverlayState();
   }
 
-  // ---------- 1. ホーム画面の右カラム＆右下「タブレット主要機能」パネル構築 ----------
+  // ---------- 1. ホーム画面：中央カラム（奪還率＋秘書官パネル）＆ 右カラム（小隊・出撃・タブレット） ----------
+  let homeSyncing = false;
+
+  function isOriginalRightHomeEl(el) {
+    if (!el) return false;
+    if (el.id === "home-event-banner" || el.id === "pc-home-tablet-panel") return true;
+    if (el.classList.contains("home-play-row") || el.classList.contains("home-main-dock")) return true;
+    if (el.querySelector && el.querySelector("#home-party-strip")) return true;
+    return false;
+  }
+
+  // 中央カラムに入った秘書官カードの立ち絵枠をPC向けに大きく伸びるよう自動マーク
+  function tagSecretaryCardElements(centerCol) {
+    if (!centerCol) return;
+    Array.from(centerCol.children).forEach(child => {
+      const img = child.querySelector("img");
+      if (!img) return;
+      child.classList.add("pc-secretary-card");
+      const artWrap = img.parentElement;
+      if (artWrap && artWrap !== child) {
+        artWrap.classList.add("pc-secretary-art-wrap");
+        const row = artWrap.parentElement;
+        if (row && row !== child) {
+          row.classList.add("pc-secretary-main-row");
+        }
+      }
+    });
+  }
+
   function ensureHomePcColumns() {
+    if (homeSyncing) return;
     const home = document.getElementById("view-home");
     if (!home) return;
 
-    let rightCol = home.querySelector(".pc-home-right-col");
-    if (!rightCol) {
-      rightCol = document.createElement("div");
-      rightCol.className = "pc-home-right-col";
+    homeSyncing = true;
+    try {
+      let centerCol = home.querySelector(".pc-home-center-col");
+      if (!centerCol) {
+        centerCol = document.createElement("div");
+        centerCol.className = "pc-home-center-col";
+        home.prepend(centerCol);
+      }
+
+      let rightCol = home.querySelector(".pc-home-right-col");
+      if (!rightCol) {
+        rightCol = document.createElement("div");
+        rightCol.className = "pc-home-right-col";
+        home.appendChild(rightCol);
+      }
+
+      // #view-home 直下の要素を適切に振り分け
       Array.from(home.children).forEach(el => {
-        if (!el.classList.contains("home-hero-stage")) {
+        if (el.classList.contains("home-hero-stage")) return;
+        if (el === centerCol || el === rightCol) return;
+        if (isOriginalRightHomeEl(el)) {
           rightCol.appendChild(el);
-        }
-      });
-      home.appendChild(rightCol);
-    }
-
-    if (!rightCol.querySelector("#pc-home-tablet-panel")) {
-      const panel = document.createElement("div");
-      panel.id = "pc-home-tablet-panel";
-      panel.className = "card pc-home-tablet-panel";
-      panel.innerHTML = `
-        <div class="top-row" style="margin-bottom:8px;">
-          <strong style="font-size:12.5px;">📱 タブレット主要機能（クイックアクセス）</strong>
-          <button class="btn-xs" onclick="openTabletMenu()">全機能を開く ▶</button>
-        </div>
-        <div class="pc-home-tablet-grid">
-          ${HOME_TABLET_QUICK_ITEMS.map(it => `
-            <button class="menu-btn ${it.cls}" data-pc-home-tb="${it.id}" type="button">
-              <span class="menu-badge" data-pc-home-badge="${it.id}" style="display:none;">!</span>
-              <span class="m-ico">${it.ico}</span>
-              <span>${it.label}</span>
-            </button>
-          `).join("")}
-        </div>
-      `;
-
-      panel.querySelectorAll("[data-pc-home-tb]").forEach(btn => {
-        const id = btn.getAttribute("data-pc-home-tb");
-        const item = HOME_TABLET_QUICK_ITEMS.find(x => x.id === id);
-        if (item) {
-          btn.addEventListener("click", () => {
-            if (typeof playSfx === "function") playSfx("tap");
-            item.action();
-          });
+        } else {
+          // 奪還率バー・秘書官パネル（実績・派遣・週次挑戦・IDカード等）はすべて中央カラムへ
+          centerCol.appendChild(el);
         }
       });
 
-      rightCol.appendChild(panel);
+      // 右カラム末尾にタブレット主要機能パネルを常設
+      let tabPanel = rightCol.querySelector("#pc-home-tablet-panel");
+      if (!tabPanel) {
+        tabPanel = document.createElement("div");
+        tabPanel.id = "pc-home-tablet-panel";
+        tabPanel.className = "card pc-home-tablet-panel";
+        tabPanel.innerHTML = `
+          <div class="top-row" style="margin-bottom:8px;">
+            <strong style="font-size:12.5px;">📱 タブレット主要機能（クイックアクセス）</strong>
+            <button class="btn-xs" onclick="openTabletMenu()">全機能を開く ▶</button>
+          </div>
+          <div class="pc-home-tablet-grid">
+            ${HOME_TABLET_QUICK_ITEMS.map(it => `
+              <button class="menu-btn ${it.cls}" data-pc-home-tb="${it.id}" type="button">
+                <span class="menu-badge" data-pc-home-badge="${it.id}" style="display:none;">!</span>
+                <span class="m-ico">${it.ico}</span>
+                <span>${it.label}</span>
+              </button>
+            `).join("")}
+          </div>
+        `;
+        tabPanel.querySelectorAll("[data-pc-home-tb]").forEach(btn => {
+          const id = btn.getAttribute("data-pc-home-tb");
+          const item = HOME_TABLET_QUICK_ITEMS.find(x => x.id === id);
+          if (item) {
+            btn.addEventListener("click", () => {
+              if (typeof playSfx === "function") playSfx("tap");
+              item.action();
+            });
+          }
+        });
+        rightCol.appendChild(tabPanel);
+      } else if (rightCol.lastElementChild !== tabPanel) {
+        rightCol.appendChild(tabPanel);
+      }
+
+      tagSecretaryCardElements(centerCol);
+    } finally {
+      homeSyncing = false;
     }
+  }
+
+  function observeHomeDynamicNodes() {
+    const home = document.getElementById("view-home");
+    if (!home || home._pcHomeObserved) return;
+    home._pcHomeObserved = true;
+
+    const obs = new MutationObserver(() => ensureHomePcColumns());
+    obs.observe(home, { childList: true });
+
+    const centerCol = home.querySelector(".pc-home-center-col");
+    if (centerCol) {
+      const cObs = new MutationObserver(() => tagSecretaryCardElements(centerCol));
+      cObs.observe(centerCol, { childList: true, subtree: true });
+    }
+
+    [120, 400, 1000].forEach(ms => setTimeout(ensureHomePcColumns, ms));
   }
 
   // ---------- 2. 左固定コマンドサイドバー生成＆上部ヘッダーPC切替ボタン ----------
@@ -263,7 +331,6 @@
       });
     }
 
-    // ホーム右下のタブレット主要機能バッジも同期
     const homePanel = document.getElementById("pc-home-tablet-panel");
     if (homePanel) {
       HOME_TABLET_QUICK_ITEMS.forEach(it => {
@@ -547,6 +614,7 @@
       setTimeout(() => {
         syncBlockingOverlayState();
         syncPcNavState(viewId);
+        if (viewId === "home") ensureHomePcColumns();
         if (viewId === "wiki") enhanceWikiKeyboardAndLayout();
       }, 20);
       return r;
@@ -568,11 +636,13 @@
 
   const boot = () => {
     ensureHomePcColumns();
+    observeHomeDynamicNodes();
     mountPcSidebar();
     observeBlockingOverlays();
     installWikiHooks();
     applyPcDesktopMode();
     setTimeout(() => {
+      ensureHomePcColumns();
       syncBlockingOverlayState();
       enhanceWikiKeyboardAndLayout();
       syncPcNavState();
@@ -580,57 +650,4 @@
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
-})();
-
-// =========================================================
-// 🧩 PCホーム画面レイアウト完全固定パッチ（動的追加パネルを右カラムへ自動集約）
-// =========================================================
-(function fixPcHomeColumnsLayout() {
-  let homeSyncing = false;
-
-  function syncHomeDynamicNodes() {
-    if (homeSyncing) return;
-    const home = document.getElementById("view-home");
-    if (!home) return;
-    const rightCol = home.querySelector(".pc-home-right-col");
-    if (!rightCol) return;
-
-    homeSyncing = true;
-    try {
-      let topSlot = rightCol.querySelector(".pc-home-dynamic-top");
-      if (!topSlot) {
-        topSlot = document.createElement("div");
-        topSlot.className = "pc-home-dynamic-top";
-        rightCol.prepend(topSlot);
-      }
-
-      // #view-home 直下に後から追加された要素（奪還率・実績・派遣・IDカード等）を右カラム上部へ自動移動
-      Array.from(home.children).forEach(el => {
-        if (el.classList.contains("home-hero-stage")) return;
-        if (el === rightCol) return;
-        topSlot.appendChild(el);
-      });
-    } finally {
-      homeSyncing = false;
-    }
-  }
-
-  function startHomeObserver() {
-    const home = document.getElementById("view-home");
-    if (!home || home._pcHomeColObserved) return;
-    home._pcHomeColObserved = true;
-
-    syncHomeDynamicNodes();
-    const obs = new MutationObserver(() => syncHomeDynamicNodes());
-    obs.observe(home, { childList: true });
-
-    // 他のスクリプトが遅延描画した場合も確実に吸い込む
-    [150, 500, 1200].forEach(ms => setTimeout(syncHomeDynamicNodes, ms));
-  }
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => setTimeout(startHomeObserver, 60));
-  } else {
-    setTimeout(startHomeObserver, 60);
-  }
 })();
