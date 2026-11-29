@@ -1101,13 +1101,15 @@ function finishBattle(isWin) {
     `;
   }
 
-  let bonusHtml = "";
+    let bonusHtml = "";
   if (isManual) {
     const actPt = rw.activityPt || 10;
-    state.gems += gainGems; state.activityPt = (state.activityPt || 0) + actPt;
+    if (!isHuntBattle) state.gems += gainGems;
+    state.activityPt = (state.activityPt || 0) + actPt;
     state.materials = state.materials || {};
     brokenParts.forEach(p => { state.materials[p.drop] = (state.materials[p.drop] || 0) + 1; });
-    bonusHtml = `<div style="background:rgba(24,184,138,0.16); border:1.5px solid #18b88a; border-radius:10px; padding:7px; font-size:11px; color:#18b88a; font-weight:900; margin-top:8px;">🎮 手動撃破報酬：💎+${gainGems} / 🎟️パック券+${(huntRes.dropTickets || 1) + extraTk}${brokenParts.length ? `<br>💥部位破壊：${brokenParts.map(p => p.drop).join("・")}` : ""}</div>`;
+    const manualGemText = isHuntBattle ? "" : `💎+${gainGems} / `;
+    bonusHtml = `<div style="background:rgba(24,184,138,0.16); border:1.5px solid #18b88a; border-radius:10px; padding:7px; font-size:11px; color:#18b88a; font-weight:900; margin-top:8px;">🎮 手動撃破報酬：${manualGemText}🎟️パック券+${(huntRes.dropTickets || 1) + extraTk}${brokenParts.length ? `<br>💥部位破壊：${brokenParts.map(p => p.drop).join("・")}` : ""}</div>`;
   } else {
     bonusHtml = `<div style="font-size:11px; color:#ff9f1c; font-weight:800; margin-top:8px;">🤖 AUTO周回クリア</div>`;
   }
