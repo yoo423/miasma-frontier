@@ -635,3 +635,69 @@ function attemptAscensionTrial(charId) {
   renderCharDetailView();
   showToast(`🏆 ${req.trialName} 突破！上限が Lv.${getRankCap(rank + 1)} に解放！`);
 }
+
+// =========================================================
+// 📊 キャラ別基礎ステータス共通エンジン（隊員詳細・バトル・ガチャ詳細で完全同期）
+// =========================================================
+(function installUnifiedCharStats() {
+  function getRoleStatProfile(ch) {
+    const id = ch?.id || "";
+    const wp = ch?.weapon || "sword";
+    const isShielder = ["chloe", "ran", "lily", "rikka", "guardko"].includes(id);
+    const isHealer   = wp === "staff" || ["fiona", "serina", "medibot", "belle"].includes(id);
+    const isStriker  = ["sniper", "dual", "greatsword"].includes(wp) || ["iris", "celestia", "marina", "sylphy", "lunaria", "crow", "kaede"].includes(id);
+    const isBruiser  = wp === "hammer" || wp === "spear" || ["haruto", "koharu", "valeria", "driller"].includes(id);
+
+    if (isShielder) return { label: "🛡️ 重装・守護型", hp: 1.24, atk: 0.86, def: 1.32 };
+    if (isHealer)   return { label: "💚 支援・回復型", hp: 1.12, atk: 0.92, def: 1.08 };
+    if (isStriker)  return { label: "⚔️ 高火力・速攻型", hp: 0.92, atk: 1.18, def: 0.90 };
+    if (isBruiser)  return { label: "💥 突破・前衛型", hp: 1.08, atk: 1.06, def: 1.04 };
+    return { label: "⚖️ 万能バランス型", hp: 1.00, atk: 1.00, def: 1.00 };
+  }
+
+  // 任意の育成状態（Lv / 昇格ランク / 凸 / スキルツリー）でステータスを算出
+  window.calcCharStatsAt = function(charId, opts = {}) {
+    const ch = typeof getCharProfile === "function"
+      ? getCharProfile(charId)
+      : (window.MF_DATA?.CHARACTERS?.[charId] || { id: charId, rarity: "R", weapon: "sword" });
+
+    const lv = Math.max(1, Number(opts.lv ?? 1));
+    const rank = Math.max(0, Math.min(4, Number(opts.rank ?? 0)));
+    const dupe = Math.max(0, Math.min(5, Number(opts.dupe ?? 0)));
+    const nodes = window.MF_DATA?.SKILL_TREE_NODES || [];
+    const treeStage = Math.max(0, Math.min(nodes.length, Number(opts.treeStage ?? 0)));
+    const treeBonus = nodes.slice(0, treeStage).reduce((s, n) => s + (n.powerBonus || 0), 0);
+
+    const rarityMult = ch.rarity === "SSR" ? 1.35 : (ch.rarity === "SR" ? 1.18 : (ch.rarity === "R" ? 1.05 : 1.0));
+    const limitedMult = ch.limited ? 1.08 : 1.0;
+    const power = Math.round((80 + lv * 14 + rank * 45 + treeBonus) * rarityMult * limitedMult * (1 + dupe * 0.08));
+    const prof = getRoleStatProfile(ch);
+
+    return {
+      power,
+      hp:  Math.round(power * 3.2  * prof.hp),
+      atk: Math.round(power * 0.42 * prof.atk),
+      def: Math.round(power * 0.24 * prof.def),
+      profileLabel: prof.label
+    };
+  };
+
+  window.calcCharPower = function(charId) {
+    const lv = state?.charLevels?.[charId] || 1;
+    const rank = state?.charRanks?.[charId] || 0;
+    const dupe = state?.charDupes?.[charId] || 0;
+    const treeStage = typeof getSkillTreeStage === "function" ? getSkillTreeStage(charId) : 0;
+    return window.calcCharStatsAt(charId, { lv, rank, dupe, treeStage }).power;
+  };
+
+  window.getCharStats = function(charId) {
+    const lv = state?.charLevels?.[charId] || 1;
+    const rank = state?.charRanks?.[charId] || 0;
+    const dupe = state?.charDupes?.[charId] || 0;
+    const treeStage = typeof getSkillTreeStage === "function" ? getSkillTreeStage(charId) : 0;
+    return window.calcCharStatsAt(charId, { lv, rank, dupe, treeStage });
+  };
+
+  try { calcCharPower = window.calcCharPower; } catch (_) {}
+  try { getCharStats = window.getCharStats; } catch (_) {}
+})();
