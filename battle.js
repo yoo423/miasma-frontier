@@ -314,7 +314,7 @@ function renderBattleView() {
           </div>
         </div>
         <div style="display:flex; justify-content:space-between; align-items:center; margin-top:6px;">
-          <span style="font-size:10px; font-weight:800;">通常枠：🪙+${estCredits.toLocaleString()} / 🎟️+${estTk} / 💎+${Math.round(en.rewards.gems * (1 + tier.id * 0.45))}</span>
+          <span style="font-size:10px; font-weight:800;">通常枠：🪙+${estCredits.toLocaleString()} / 🎟️+${estTk}</span>
           <button class="btn-xs btn-accent2" onclick="startTieredHunt('${en.id}')">🃏 出撃</button>
         </div>
       </div>
