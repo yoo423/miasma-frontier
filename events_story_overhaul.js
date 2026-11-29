@@ -1,10 +1,8 @@
 // =========================================================
-// 🎪 イベント物語大型刷新（選択肢・絆UP・SE/揺れ/フラッシュ演出・BGM切替）
-//    ＋ 11月前夜祭（全3話長編）＆ 12月聖夜イベント（全6話長編）
-//    ＋ SSR基礎ステータス格差の明確化
+// 🎪 特別作戦・長編物語（メタ発言ゼロの自然な会話＋選択肢＆演出）
+//    ＋ SSR基礎ステータス倍率の明確化
 // =========================================================
 (function initEventsStoryOverhaul() {
-  // ---------- 0. 演出用CSSを自動注入 ----------
   if (!document.getElementById("ev-overhaul-style")) {
     const st = document.createElement("style");
     st.id = "ev-overhaul-style";
@@ -43,7 +41,7 @@
     document.head.appendChild(st);
   }
 
-  // ---------- 1. SSR基礎ステータス倍率の明確化（growth.js・ガチャ詳細と自動同期） ----------
+  // ---------- 1. SSR基礎ステータス倍率の明確化 ----------
   if (typeof window.calcCharStatsAt === "function" && !window.calcCharStatsAt._ssrBoosted) {
     const origCalc = window.calcCharStatsAt;
     window.calcCharStatsAt = function(charId, opts = {}) {
@@ -53,7 +51,6 @@
         : window.MF_DATA?.CHARACTERS?.[charId];
       if (!ch || ch.rarity !== "SSR") return res;
 
-      // 恒常SSRをSR比でさらに明確に強化（1.35 -> 約1.48）、限定SSRはさらに別格（1.08 -> 約1.12）
       const extraMult = ch.limited ? 1.135 : 1.095;
       return {
         ...res,
@@ -66,7 +63,6 @@
     window.calcCharStatsAt._ssrBoosted = true;
   }
 
-  // ---------- 2. 選択肢による絆ポイント加算ヘルパー ----------
   function grantEventBondPoint(charId, pts = 25) {
     if (!charId || typeof state === "undefined" || !state) return;
     try {
@@ -88,19 +84,18 @@
     if (typeof saveGame === "function") saveGame();
   }
 
-  // ---------- 3. 長編イベントストーリーデータ（11月前夜祭・12月聖夜イベント） ----------
+  // ---------- 2. 長編物語（11月前夜祭・12月聖夜／メタ表現完全排除） ----------
   const OVERHAULED_STORIES = {
-    // ===== 11月・白銀前夜祭（全3話・各話10〜12シーン） =====
     ev_2026_11_pre: [
       {
         id: "e11_s1", phase: 1, title: "第一話：白銀の風と特別演習の幕開け",
         rewardMedals: 60, rewardGems: 140,
         scenes: [
           { bg: "camp_dusk", bgm: "home", speaker: "narrator", text: "十一月の終わり。ヴェルデ平原の前線キャンプにも、冬の訪れを告げる澄んだ冷気が吹き込み始めていた。" },
-          { bg: "camp_dusk", speaker: "kaede", text: "はーい、みんな集合！まもなく十二月の大イベント『聖夜祭』が始まるけど、その前に基地全体で特別演習『白銀前夜祭』を開くことになったよ！" },
-          { bg: "camp_dusk", speaker: "momo", text: "わぁーっ、前夜祭だって！お祭りってことは、おいしい屋台とかご褒美がいっぱいあるんだよね、隊長！？" },
-          { bg: "camp_dusk", speaker: "aoi", text: "ふふ、補給部からも特別予算が下りています。冬本番へ向けて霧獣たちの動きも活発になっているので、実戦訓練と冬支度を兼ねた大切な作戦なんです。" },
-          { bg: "camp_dusk", speaker: "chloe", text: "演習エリアの雪原寄りに『前夜祭エンブレム』の回収ポイントを複数設置しました。特効隊員を編成して出撃すれば、獲得効率が大きく上がりますよ！" },
+          { bg: "camp_dusk", speaker: "kaede", text: "はーい、みんな集合！まもなく十二月の『聖夜祭』を迎えるけど、その前に基地全体で特別演習『白銀前夜祭』を開くことになったよ！" },
+          { bg: "camp_dusk", speaker: "momo", text: "わぁーっ、前夜祭だって！お祭りってことは、温かいごちそうとかご褒美がいっぱいあるんだよね、隊長！？" },
+          { bg: "camp_dusk", speaker: "aoi", text: "ふふ、方舟の補給部からも特別物資が届けられています。冬本番へ向けて霧獣たちの動きも活発になっているので、実戦訓練と冬支度を兼ねた大切な作戦なんです。" },
+          { bg: "camp_dusk", speaker: "chloe", text: "演習エリアの雪原寄りに『前夜祭エンブレム』の回収ポイントをいくつか設置しました。冬の地形に詳しいメンバーと歩調を合わせれば、回収作業もぐっと捗るはずです！" },
           { bg: "camp_dusk", speaker: "mikoto", text: "冬の冷気が満ちる季節は、白狐である私の最も得意とするところですわ。隊長殿の指揮のもと、小隊の連携を一段階引き上げましょう。" },
           { bg: "camp_dusk", speaker: "lunaria", text: "冬だからって氷ばっかり目立たせないわよ！寒い時こそ、あたしの炎で凍えた霧獣ごとまとめて焼き払ってあげるんだから！" },
           { bg: "camp_dusk", speaker: "haruto", text: "ハハッ、炎と氷の競演だな！こりゃあ前夜祭から景気よく燃え上がりそうだぜ！" },
@@ -123,9 +118,9 @@
           { bg: "frost_field", speaker: "rikka", text: "足元が凍り始めています……皆さん、滑りやすいので気をつけてください。私の氷壁で進路を狭めますね。" },
           { bg: "frost_field", speaker: "ran", text: "素晴らしい判断です、リッカさん。敵の動きを中央へ誘導できれば、一網打尽にできます。" },
           { bg: "frost_field", sfx: "roar", fx: "shake", speaker: "narrator", text: "ガァァッ！！ 群れの後方から、分厚い結晶殻を背負った大型の甲虫種が地響きを上げて突進してきた！" },
-          { bg: "frost_field", speaker: "haruto", text: "うおっ、重装の結晶甲虫まで混ざってやがる！こいつは崩し札で体勢を割らねぇと硬いぞ！" },
-          { bg: "frost_field", speaker: "mikoto", text: "慌てる必要はございませんわ。私が氷華で動きを鈍らせますので、その隙に皆様の連携を叩き込んでくださいませ。" },
-          { bg: "frost_field", speaker: "chloe", text: "ターゲットの装甲に亀裂を確認！今なら属性反応チェインで一気に撃破できます！" },
+          { bg: "frost_field", speaker: "haruto", text: "うおっ、重装の結晶甲虫まで混ざってやがる！正面から力任せに叩いても弾かれちまう、まずは体勢を崩してから畳み掛けるぞ！" },
+          { bg: "frost_field", speaker: "mikoto", text: "慌てる必要はございませんわ。私が氷華で動きを鈍らせますので、その隙に皆様の息を合わせた一撃を叩き込んでくださいませ。" },
+          { bg: "frost_field", speaker: "chloe", text: "ターゲットの装甲に亀裂を確認！今ならみんなの元素の力を重ねて一気に撃破できます！" },
           {
             bg: "frost_field", speaker: "valeria", text: "絶好の好機ですわ、隊長！とどめの号令をお願いします！",
             choices: [
@@ -133,7 +128,7 @@
               { label: "「リッカとランで防壁を固め、全員の総攻撃で一気に押し切るぞ！」", replySpeaker: "rikka", reply: "はいっ！絶対に一歩も通しませんから、安心してください隊長！", bondChar: "rikka" }
             ]
           },
-          { bg: "frost_field", sfx: "boom", fx: "flash", speaker: "narrator", text: "息の合った三連チェインが炸裂し、重装甲虫は光の粒子となって霧散。模擬ビーコンと補給物資は無傷で守り抜かれた。" }
+          { bg: "frost_field", sfx: "boom", fx: "flash", speaker: "narrator", text: "息の合った連撃が炸裂し、重装甲虫は光の粒子となって霧散。模擬ビーコンと補給物資は無傷で守り抜かれた。" }
         ]
       },
       {
@@ -160,7 +155,6 @@
       }
     ],
 
-    // ===== 12月・聖夜の白銀キャンプと星降る奇蹟（全6話・各話10〜12シーン） =====
     ev_2026_12: [
       {
         id: "e12_s1", phase: 1, title: "第一話：雪降るキャンプの飾り付け大作戦",
@@ -238,10 +232,10 @@
           { bg: "ruins_fog", speaker: "ran", text: "お二人とも前に出すぎないでください。私が盾で正面を受け止めますので、左右から挟撃を。" },
           { bg: "ruins_fog", speaker: "crow", text: "フッ、相変わらず賑やかな連中だ。屋根の上から背後の雑魚は俺が全部片付けておいてやるよ。安心して前だけ見な。" },
           { bg: "ruins_fog", speaker: "celestia", text: "装甲の継ぎ目を確認しました。次の突進の瞬間、私の狙撃で体勢を崩します。" },
-          { bg: "ruins_fog", sfx: "roar", fx: "shake", speaker: "narrator", text: "ギィィィッ！！ 重装甲虫が全身の結晶を光らせ、防衛ラインへ猛烈なチャージ突進を仕掛けた！" },
+          { bg: "ruins_fog", sfx: "roar", fx: "shake", speaker: "narrator", text: "ギィィィッ！！ 重装甲虫が全身の結晶を光らせ、防衛ラインへ猛烈な突進を仕掛けた！" },
           { bg: "ruins_fog", speaker: "valeria", text: "来ますわ！隊長の合図に合わせ、騎士の槍と炎の刃を重ねますわよ！" },
           {
-            bg: "ruins_fog", speaker: "protagonist", text: "甲虫のチャージが最大に達する直前だ。一気に崩しへ繋げる！",
+            bg: "ruins_fog", speaker: "protagonist", text: "甲虫の勢いが頂点に達する直前だ。一気に体勢を崩して押し返す！",
             choices: [
               { label: "「ヴァレリアとルナリア、今だ！交差の一撃で装甲を砕け！」", replySpeaker: "valeria", reply: "承知いたしましたわ！蒼銀と紅蓮の連撃、受けてみなさい！", bondChar: "valeria" },
               { label: "「クロウとセレスティア、死角から同時射撃で動きを完全に封じろ！」", replySpeaker: "crow", reply: "了解だ隊長。聖夜に水を差す無粋な虫けらは、影から沈めてやるぜ。", bondChar: "crow" }
@@ -261,16 +255,16 @@
           { bg: "frost_field", sfx: "roar", fx: "shake", speaker: "narrator", text: "パォォォォン！！ 吹雪を切り裂き、星明かりを反射する巨牙を掲げた『聖夜の蒼氷マンモス』が第7小隊の正面へ立ち塞がった！" },
           { bg: "frost_field", speaker: "aoi", text: "すごい冷気と迫力……！でも、ここまで準備してきたみんなの聖夜祭を、絶対に諦めません！" },
           { bg: "frost_field", speaker: "mikoto", text: "なるほど、一年の締めくくりに相応しい大物ですわね。……同じ氷を操る者として、白狐の格の違いを教えてさしあげましょう。" },
-          { bg: "frost_field", speaker: "lunaria", text: "氷の巨獣なら炎の融解コンボで焼き溶かすまでよ！リリィ、防壁よろしく頼むわね！" },
+          { bg: "frost_field", speaker: "lunaria", text: "氷の巨獣なら、あたしの炎で一気に焼き溶かしてやるまでよ！リリィ、防壁よろしく頼むわね！" },
           { bg: "frost_field", speaker: "lily", text: "お任せください！どれほど苛烈な吹雪も、私の聖壁が必ず受け止めます！" },
           {
             bg: "frost_field", speaker: "mikoto", text: "さあ隊長殿、聖夜の奇蹟を賭けた総力戦ですわ！最後の作戦をお示しくださいませ！",
             choices: [
-              { label: "「ミコトとルナリアで融解コンボを重ね、巨牙と氷冠を一気に粉砕する！」", replySpeaker: "mikoto", reply: "素晴らしい判断ですわ隊長殿！氷と炎の舞、心ゆくまでご覧くださいませ。", bondChar: "mikoto" },
+              { label: "「ミコトの氷とルナリアの炎を重ね、巨牙と氷冠を一気に粉砕する！」", replySpeaker: "mikoto", reply: "素晴らしい判断ですわ隊長殿！氷と炎の舞、心ゆくまでご覧くださいませ。", bondChar: "mikoto" },
               { label: "「リリィの聖壁とシルフィの疾風で翻弄し、全員の総攻撃で仕留めるぞ！」", replySpeaker: "lily", reply: "はいっ！みんなの笑顔と聖夜の光、この盾で必ず守り抜きます！", bondChar: "lily" }
             ]
           },
-          { bg: "danger", sfx: "boom", fx: "redflash", speaker: "protagonist", text: "聖夜の蒼氷マンモスを撃破し、みんなで笑顔のクリスマスを迎えるぞ！総員、突撃！！" }
+          { bg: "danger", sfx: "boom", fx: "redflash", speaker: "protagonist", text: "聖夜の蒼氷マンモスを撃破し、みんなで笑顔の聖夜を迎えるぞ！総員、突撃！！" }
         ]
       },
       {
@@ -311,7 +305,7 @@
     });
   }
 
-  // ---------- 4. イベントノベル描画＆進行の完全アップグレード（選択肢・絆UP・SE/揺れ/フラッシュ対応） ----------
+  // ---------- 3. ノベル描画＆進行（選択肢・絆UP・SE/揺れ/フラッシュ対応） ----------
   let evPendingReply = null;
   let evWaitingChoice = false;
 
@@ -331,8 +325,7 @@
 
   function triggerEvSceneEffects(sc) {
     if (!sc) return;
-    if (sc.bgm && window.MF_AUDIO?.playBgm) {
-      try { window.MF_AUDIO.playBgm(sc.bgm); } catch (_) {}
+    if (sc.bgm && window.MF_AUDIO.playBgm(sc.bgm); } catch (_) {}
     }
     if (sc.sfx && typeof playSfx === "function") {
       try { playSfx(sc.sfx); } catch (_) {}
@@ -367,7 +360,7 @@
 
     if (speakerId === "narrator") {
       stage.classList.add("ev-narrator-stage");
-      stage.innerHTML = `<div style="display:flex; align-items:center; justify-content:center; height:100%; font-size:12px; color:rgba(255,255,255,0.65); letter-spacing:0.12em;">✦ EVENT STORY ✦</div>`;
+      stage.innerHTML = `<div style="display:flex; align-items:center; justify-content:center; height:100%; font-size:12px; color:rgba(255,255,255,0.68); letter-spacing:0.14em;">✦ 特別作戦記録 ✦</div>`;
       spEl.textContent = "ナレーション";
     } else {
       const ch = typeof getCharProfile === "function" ? getCharProfile(speakerId) : { name: speakerId };
@@ -375,7 +368,6 @@
       spEl.textContent = ch?.name || speakerId;
     }
 
-    // 選択肢UIの制御
     evWaitingChoice = Array.isArray(choices) && choices.length > 0;
     if (choicesBox) {
       if (evWaitingChoice) {
@@ -456,12 +448,8 @@
       document.getElementById("ev-novel-text").textContent = evFullText;
       return;
     }
-    // 選択肢待ちの間はタップで飛ばさせない
     if (evWaitingChoice) return;
-
-    if (evPendingReply) {
-      evPendingReply = null;
-    }
+    if (evPendingReply) evPendingReply = null;
 
     const { ev, st, idx } = activeEventNovel;
     if (idx < st.scenes.length - 1) {
@@ -481,11 +469,12 @@
       saveGame();
       if (typeof playSfx === "function") playSfx("gift");
       if (typeof showToast === "function") {
-        showToast(`📖 イベント話読了！💎+${st.rewardGems} / ${ev.currencyIcon}+${st.rewardMedals} / 🏆+${st.rewardMedals * 2}Pt`);
+        showToast(`📖 物語読了！💎+${st.rewardGems} / ${ev.currencyIcon}+${st.rewardMedals} / 🏆+${st.rewardMedals * 2}Pt`);
       }
     }
     if (window.MF_AUDIO) window.MF_AUDIO.playBgm("home");
     renderEventView();
+    if (typeof renderHomeEventBanner === "function") renderHomeEventBanner();
   };
 
   const origCloseEv = window.closeEventNovel;
@@ -495,12 +484,10 @@
     if (typeof origCloseEv === "function") origCloseEv.apply(this, arguments);
   };
 
-  // グローバル同期（events.js 内の直接呼び出しにも対応）
   try { renderEventNovelScene = window.renderEventNovelScene; } catch (_) {}
   try { advanceEventNovel = window.advanceEventNovel; } catch (_) {}
   try { closeEventNovel = window.closeEventNovel; } catch (_) {}
 
-  // renderEventView 実行前に必ず長編ストーリーを反映
   if (typeof window.renderEventView === "function" && !window.renderEventView._storyOverhauled) {
     const origRenderEv = window.renderEventView;
     window.renderEventView = function() {
