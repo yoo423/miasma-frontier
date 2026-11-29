@@ -1,5 +1,5 @@
 // =========================================================
-// 🖥️ 完全PCゲーム仕様レイアウト（左サイドバー・2カラム化）＆ キーボード全対応
+// 🖥️ 完全PCゲーム仕様レイアウト（左サイドバー・右下タブレット常設・OP/読込非表示）＆ キーボード全対応
 // =========================================================
 (function initPcDesktopEdition() {
   const LS_KEY = "mf_pc_desktop_mode_v2";
@@ -38,42 +38,128 @@
     {
       title: "拠点・交流・設定",
       items: [
-        { id: "camp",     ico: "🏭", label: "キャンプ",   key: "", lockFrom: "tb-lock-camp",    action: () => switchView("camp") },
-        { id: "craft",    ico: "🔨", label: "クラフト",   key: "", lockFrom: "tb-lock-craft",   action: () => switchView("craft") },
-        { id: "arena",    ico: "🏆", label: "対人アリーナ", key: "", lockFrom: "tb-lock-arena", action: () => switchView("arena") },
-        { id: "friends",  ico: "🤝", label: "フレンド",   key: "", lockFrom: "tb-lock-friends", action: () => switchView("friends") },
-        { id: "board",    ico: "💬", label: "交流掲示板", key: "", action: () => switchView("board") },
-        { id: "mail",     ico: "🎁", label: "配布箱",     key: "", badgeFrom: "home-mail-badge", action: () => switchView("mail") },
-        { id: "bag",      ico: "🎒", label: "持ち物倉庫", key: "", action: () => switchView("bag") },
-        { id: "feedback", ico: "💌", label: "意見箱",     key: "", badgeFrom: "tablet-feedback-badge", action: () => switchView("feedback") },
-        { id: "terminal", ico: "⚙️", label: "端末設定",   key: "", action: () => switchView("terminal") }
+        { id: "camp",     ico: "🏭", label: "キャンプ",     key: "", lockFrom: "tb-lock-camp",          action: () => switchView("camp") },
+        { id: "craft",    ico: "🔨", label: "クラフト",     key: "", lockFrom: "tb-lock-craft",         action: () => switchView("craft") },
+        { id: "arena",    ico: "🏆", label: "対人アリーナ", key: "", lockFrom: "tb-lock-arena",         action: () => switchView("arena") },
+        { id: "friends",  ico: "🤝", label: "フレンド",     key: "", lockFrom: "tb-lock-friends",       action: () => switchView("friends") },
+        { id: "board",    ico: "💬", label: "交流掲示板",   key: "",                                    action: () => switchView("board") },
+        { id: "mail",     ico: "🎁", label: "配布箱",       key: "", badgeFrom: "home-mail-badge",      action: () => switchView("mail") },
+        { id: "bag",      ico: "🎒", label: "持ち物倉庫",   key: "",                                    action: () => switchView("bag") },
+        { id: "feedback", ico: "💌", label: "意見箱",       key: "", badgeFrom: "tablet-feedback-badge", action: () => switchView("feedback") },
+        { id: "terminal", ico: "⚙️", label: "端末設定",     key: "",                                    action: () => switchView("terminal") }
       ]
     }
+  ];
+
+  // ホーム右下の空きスペースへ常設する「タブレット主要機能」12個
+  const HOME_TABLET_QUICK_ITEMS = [
+    { id: "gacha",       ico: "🌠", label: "スカウト",   cls: "btn-primary",  action: () => switchView("gacha") },
+    { id: "missions",    ico: "📋", label: "任務",       cls: "btn-accent2",  badgeFrom: "home-mission-badge",  action: () => switchView("missions") },
+    { id: "login_bonus", ico: "📅", label: "ログボ",     cls: "btn-accent2",  badgeFrom: "home-login-badge",    action: () => { if (typeof tabletGo === "function") tabletGo("login_bonus"); else if (typeof openLoginBonusModal === "function") openLoginBonusModal(); } },
+    { id: "event",       ico: "🎪", label: "イベント",   cls: "btn-accent2",  action: () => switchView("event") },
+    { id: "bonds",       ico: "💞", label: "絆・称号",   cls: "btn-primary",  action: () => switchView("bonds") },
+    { id: "shop",        ico: "🏪", label: "ショップ",   cls: "btn-primary",  action: () => switchView("shop") },
+    { id: "card_dex",    ico: "📚", label: "カード図鑑", cls: "",             badgeFrom: "home-dex-badge",      action: () => switchView("card_dex") },
+    { id: "wiki",        ico: "📘", label: "攻略ガイド", cls: "",             action: () => switchView("wiki") },
+    { id: "camp",        ico: "🏭", label: "キャンプ",   cls: "",             lockFrom: "tb-lock-camp",         action: () => switchView("camp") },
+    { id: "craft",       ico: "🔨", label: "クラフト",   cls: "",             lockFrom: "tb-lock-craft",        action: () => switchView("craft") },
+    { id: "mail",        ico: "🎁", label: "配布箱",     cls: "",             badgeFrom: "home-mail-badge",     action: () => switchView("mail") },
+    { id: "bag",         ico: "🎒", label: "倉庫",       cls: "",             action: () => switchView("bag") }
   ];
 
   function isDesktopWidth() {
     return window.innerWidth >= 1024;
   }
 
-  function isPcModeActive() {
-    return document.body.classList.contains("pc-desktop-mode");
+  // ---------- 0. オープニング／読み込み画面の表示中は左コンソールを完全非表示 ----------
+  function isOverlayVisible(el) {
+    if (!el) return false;
+    const cs = getComputedStyle(el);
+    if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) <= 0.05) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
   }
 
-  // ---------- 1. ホーム画面の右カラムDOM構築（スマホでは display:contents で透過） ----------
+  function syncBlockingOverlayState() {
+    const op = document.getElementById("opening-overlay");
+    const ld = document.getElementById("loading-overlay");
+    const blocking = isOverlayVisible(op) || isOverlayVisible(ld);
+    document.body.classList.toggle("pc-overlay-active", blocking);
+  }
+
+  function observeBlockingOverlays() {
+    ["opening-overlay", "loading-overlay"].forEach(id => {
+      const el = document.getElementById(id);
+      if (!el || el._pcOvObserved) return;
+      el._pcOvObserved = true;
+      const obs = new MutationObserver(() => syncBlockingOverlayState());
+      obs.observe(el, { attributes: true, attributeFilter: ["class", "style"] });
+    });
+
+    if (typeof window.showLoadingScreen === "function" && !window.showLoadingScreen._pcOvHooked) {
+      const orig = window.showLoadingScreen;
+      window.showLoadingScreen = function() {
+        document.body.classList.add("pc-overlay-active");
+        const r = orig.apply(this, arguments);
+        setTimeout(syncBlockingOverlayState, 40);
+        return r;
+      };
+      window.showLoadingScreen._pcOvHooked = true;
+    }
+
+    syncBlockingOverlayState();
+  }
+
+  // ---------- 1. ホーム画面の右カラム＆右下「タブレット主要機能」パネル構築 ----------
   function ensureHomePcColumns() {
     const home = document.getElementById("view-home");
-    if (!home || home.querySelector(".pc-home-right-col")) return;
+    if (!home) return;
 
-    const rightCol = document.createElement("div");
-    rightCol.className = "pc-home-right-col";
+    let rightCol = home.querySelector(".pc-home-right-col");
+    if (!rightCol) {
+      rightCol = document.createElement("div");
+      rightCol.className = "pc-home-right-col";
+      Array.from(home.children).forEach(el => {
+        if (!el.classList.contains("home-hero-stage")) {
+          rightCol.appendChild(el);
+        }
+      });
+      home.appendChild(rightCol);
+    }
 
-    const children = Array.from(home.children);
-    children.forEach(el => {
-      if (!el.classList.contains("home-hero-stage")) {
-        rightCol.appendChild(el);
-      }
-    });
-    home.appendChild(rightCol);
+    if (!rightCol.querySelector("#pc-home-tablet-panel")) {
+      const panel = document.createElement("div");
+      panel.id = "pc-home-tablet-panel";
+      panel.className = "card pc-home-tablet-panel";
+      panel.innerHTML = `
+        <div class="top-row" style="margin-bottom:8px;">
+          <strong style="font-size:12.5px;">📱 タブレット主要機能（クイックアクセス）</strong>
+          <button class="btn-xs" onclick="openTabletMenu()">全機能を開く ▶</button>
+        </div>
+        <div class="pc-home-tablet-grid">
+          ${HOME_TABLET_QUICK_ITEMS.map(it => `
+            <button class="menu-btn ${it.cls}" data-pc-home-tb="${it.id}" type="button">
+              <span class="menu-badge" data-pc-home-badge="${it.id}" style="display:none;">!</span>
+              <span class="m-ico">${it.ico}</span>
+              <span>${it.label}</span>
+            </button>
+          `).join("")}
+        </div>
+      `;
+
+      panel.querySelectorAll("[data-pc-home-tb]").forEach(btn => {
+        const id = btn.getAttribute("data-pc-home-tb");
+        const item = HOME_TABLET_QUICK_ITEMS.find(x => x.id === id);
+        if (item) {
+          btn.addEventListener("click", () => {
+            if (typeof playSfx === "function") playSfx("tap");
+            item.action();
+          });
+        }
+      });
+
+      rightCol.appendChild(panel);
+    }
   }
 
   // ---------- 2. 左固定コマンドサイドバー生成＆上部ヘッダーPC切替ボタン ----------
@@ -129,7 +215,6 @@
 
     shell.prepend(nav);
 
-    // 上部ヘッダー右側にも「🖥️ PC / 📱 スマホ」切替ボタンを追加
     const topBtnGroup = document.querySelector(".top-bar .top-row > div:last-child");
     if (topBtnGroup && !document.getElementById("btn-pc-mode-toggle")) {
       const tgl = document.createElement("button");
@@ -141,43 +226,54 @@
     }
   }
 
+  function resolveBadgeText(it) {
+    if (it.lockFrom) {
+      const srcLock = document.getElementById(it.lockFrom);
+      if (srcLock && srcLock.style.display !== "none") return "🔒";
+    }
+    if (it.badgeFrom) {
+      const src = document.getElementById(it.badgeFrom);
+      if (src && src.style.display !== "none") return src.textContent.trim() || "!";
+    }
+    return "";
+  }
+
   function syncPcNavState(forcedViewId) {
     const nav = document.getElementById("pc-side-nav");
-    if (!nav) return;
+    if (nav) {
+      let activeId = forcedViewId || "";
+      if (!activeId) {
+        const activeView = document.querySelector(".view.active");
+        if (activeView && activeView.id) activeId = activeView.id.replace(/^view-/, "");
+      }
+      if (activeId === "char_detail") activeId = "squad";
 
-    let activeId = forcedViewId || "";
-    if (!activeId) {
-      const activeView = document.querySelector(".view.active");
-      if (activeView && activeView.id) activeId = activeView.id.replace(/^view-/, "");
-    }
-    if (activeId === "char_detail") activeId = "squad";
-
-    nav.querySelectorAll(".pc-nav-btn").forEach(btn => {
-      btn.classList.toggle("is-active", btn.getAttribute("data-pc-nav") === activeId);
-    });
-
-    // 既存タブレットの通知バッジ・ロック表示を左サイドバーへ同期
-    NAV_SECTIONS.forEach(sec => {
-      sec.items.forEach(it => {
-        const badgeEl = nav.querySelector(`[data-pc-badge="${it.id}"]`);
-        if (!badgeEl) return;
-        let showText = "";
-        if (it.lockFrom) {
-          const srcLock = document.getElementById(it.lockFrom);
-          if (srcLock && srcLock.style.display !== "none") showText = "🔒";
-        }
-        if (!showText && it.badgeFrom) {
-          const src = document.getElementById(it.badgeFrom);
-          if (src && src.style.display !== "none") showText = src.textContent.trim() || "!";
-        }
-        if (showText) {
-          badgeEl.textContent = showText;
-          badgeEl.style.display = "inline-flex";
-        } else {
-          badgeEl.style.display = "none";
-        }
+      nav.querySelectorAll(".pc-nav-btn").forEach(btn => {
+        btn.classList.toggle("is-active", btn.getAttribute("data-pc-nav") === activeId);
       });
-    });
+
+      NAV_SECTIONS.forEach(sec => {
+        sec.items.forEach(it => {
+          const badgeEl = nav.querySelector(`[data-pc-badge="${it.id}"]`);
+          if (!badgeEl) return;
+          const txt = resolveBadgeText(it);
+          if (txt) { badgeEl.textContent = txt; badgeEl.style.display = "inline-flex"; }
+          else badgeEl.style.display = "none";
+        });
+      });
+    }
+
+    // ホーム右下のタブレット主要機能バッジも同期
+    const homePanel = document.getElementById("pc-home-tablet-panel");
+    if (homePanel) {
+      HOME_TABLET_QUICK_ITEMS.forEach(it => {
+        const b = homePanel.querySelector(`[data-pc-home-badge="${it.id}"]`);
+        if (!b) return;
+        const txt = resolveBadgeText(it);
+        if (txt) { b.textContent = txt; b.style.display = "inline-flex"; }
+        else b.style.display = "none";
+      });
+    }
   }
 
   function applyPcDesktopMode() {
@@ -192,6 +288,7 @@
       tgl.textContent = active ? "📱" : "🖥️";
       tgl.title = active ? "スマホ幅表示へ切り替え" : "PC大画面仕様へ切り替え";
     }
+    syncBlockingOverlayState();
     syncPcNavState();
   }
 
@@ -202,7 +299,7 @@
     if (typeof playSfx === "function") playSfx("tap");
   };
 
-  // ---------- 3. 攻略Wikiのキーボード入力完全対応（IME保護＋専用ガイド＋タブ切替） ----------
+  // ---------- 3. 攻略Wikiのキーボード入力完全対応（IME保護＋タブ切替） ----------
   let wikiComposing = false;
 
   function enhanceWikiKeyboardAndLayout() {
@@ -226,7 +323,6 @@
       else card.appendChild(bar);
     }
 
-    // Wiki検索入力欄のIME保護と再描画フォーカス復元
     const inp = document.getElementById("wiki-search-input") || wikiView.querySelector("input[type='text'], input[type='search'], input:not([type])");
     if (inp && !inp._pcKbBound) {
       inp._pcKbBound = true;
@@ -303,7 +399,6 @@
     const typing = isTyping(activeEl);
     const wikiActive = document.getElementById("view-wiki")?.classList.contains("active");
 
-    // 入力欄（Wiki検索・部屋番号・フレンドコード等）への入力中
     if (typing) {
       if (e.key === "Escape") {
         if (wikiActive && activeEl.value) {
@@ -321,12 +416,11 @@
       return;
     }
 
-    // 0. オープニング画面（Enter/Spaceでスタート）
     const opOv = document.getElementById("opening-overlay");
-    if (opOv && getComputedStyle(opOv).display !== "none" && opOv.offsetParent !== null) {
+    if (isOverlayVisible(opOv)) {
       if (e.key === "Enter" || e.key === " ") {
         const titleBox = document.getElementById("op-title-box");
-        if (titleBox && getComputedStyle(titleBox).display !== "none" && typeof tapTitleToStart === "function") {
+        if (isOverlayVisible(titleBox) && typeof tapTitleToStart === "function") {
           tapTitleToStart();
           e.preventDefault();
         }
@@ -334,12 +428,10 @@
       return;
     }
 
-    // 1. Esc：最前面モーダルを閉じる
     if (e.key === "Escape") {
       if (closeTopmostModal()) { e.preventDefault(); return; }
     }
 
-    // 2. 強化カットイン演出中：Enter / Space で閉じる
     const cineOv = document.getElementById("ef-cine-overlay");
     if (cineOv && cineOv.classList.contains("active")) {
       if (e.key === "Enter" || e.key === " " || e.key === "Escape") {
@@ -349,7 +441,6 @@
       }
     }
 
-    // 3. ガチャ演出中：Enter / Space で1枚ずつ次へ、S でスキップ
     const dropOv = document.getElementById("go-drop-overlay");
     if (dropOv && dropOv.classList.contains("active")) {
       if (e.key === "Enter" || e.key === " ") {
@@ -363,7 +454,6 @@
       return;
     }
 
-    // 4. 絆エピソードモーダル中
     const boModal = document.getElementById("modal-bo-episode");
     if (boModal && boModal.classList.contains("active")) {
       if (e.key === "Enter" || e.key === " " || e.key === "ArrowRight") {
@@ -379,7 +469,6 @@
 
     if (document.querySelector(".modal-overlay.active")) return;
 
-    // 5. 攻略Wiki画面の専用キー操作
     if (wikiActive) {
       if (e.key === "/" || (e.ctrlKey && e.key.toLowerCase() === "k")) {
         const inp = document.getElementById("wiki-search-input") || document.querySelector("#view-wiki input");
@@ -402,7 +491,6 @@
       }
     }
 
-    // 6. メインストーリー / イベント物語の会話送り（Enter / Space）
     const storyNovel = document.getElementById("story-novel-panel");
     if (storyNovel && getComputedStyle(storyNovel).display !== "none") {
       if (e.key === "Enter" || e.key === " ") {
@@ -419,7 +507,6 @@
       }
     }
 
-    // 7. バトル中：1〜9で手札選択、Enterでチェイン発動、Backspaceでやり直し
     const btlArena = document.getElementById("btl-arena-panel");
     if (btlArena && getComputedStyle(btlArena).display !== "none") {
       if (/^[1-9]$/.test(e.key)) {
@@ -437,14 +524,12 @@
       return;
     }
 
-    // 8. 隊員詳細画面：← / → で前後の隊員へ切替
     const charDetail = document.getElementById("view-char_detail");
     if (charDetail && charDetail.classList.contains("active")) {
       if (e.key === "ArrowLeft" && typeof cycleDetailChar === "function") { cycleDetailChar(-1); e.preventDefault(); return; }
       if (e.key === "ArrowRight" && typeof cycleDetailChar === "function") { cycleDetailChar(1); e.preventDefault(); return; }
     }
 
-    // 9. PCグローバル画面移動ショートカット（Ctrl/Altなし単押し）
     if (!e.ctrlKey && !e.metaKey && !e.altKey) {
       const k = e.key.toUpperCase();
       const map = { H: "home", S: "story", B: "battle", D: "deck", Q: "squad", G: "gacha", E: "endgame", W: "wiki" };
@@ -455,12 +540,12 @@
     }
   });
 
-  // ---------- 5. 既存関数フック（画面切替・バッジ更新に同期） ----------
   if (typeof window.switchView === "function" && !window.switchView._pcDeskHooked) {
     const origSwitch = window.switchView;
     window.switchView = function(viewId) {
       const r = origSwitch.apply(this, arguments);
       setTimeout(() => {
+        syncBlockingOverlayState();
         syncPcNavState(viewId);
         if (viewId === "wiki") enhanceWikiKeyboardAndLayout();
       }, 20);
@@ -484,9 +569,11 @@
   const boot = () => {
     ensureHomePcColumns();
     mountPcSidebar();
+    observeBlockingOverlays();
     installWikiHooks();
     applyPcDesktopMode();
     setTimeout(() => {
+      syncBlockingOverlayState();
       enhanceWikiKeyboardAndLayout();
       syncPcNavState();
     }, 260);
@@ -494,4 +581,3 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();
-    
