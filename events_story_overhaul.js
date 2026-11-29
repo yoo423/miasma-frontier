@@ -499,3 +499,38 @@
 
   applyOverhauledStoriesToData();
 })();
+
+// =========================================================
+// 🔧 長編イベント物語の確実適用パッチ（簡易データへの先祖返り防止）
+// =========================================================
+(function lockOverhauledEventStories() {
+  function forceApplyAllOverhauls() {
+    if (typeof window.renderEventView === "function" && window.renderEventView._storyOverhauled) {
+      // 既にフック済みの内部処理を安全に発火させるため、直接データ確認
+    }
+    if (typeof ensurePreLaunchEventData === "function") ensurePreLaunchEventData();
+  }
+
+  // openEventStory が呼ばれる直前に必ず長編データを再適用
+  if (typeof window.openEventStory === "function" && !window.openEventStory._forceLongHooked) {
+    const origOpen = window.openEventStory;
+    window.openEventStory = function(storyId) {
+      if (typeof window.renderEventView === "function") {
+        try {
+          // renderEventViewのフック経由で最新長編を適用
+          const ev = typeof getCurrentActiveEvent === "function" ? getCurrentActiveEvent() : null;
+          if (ev && ev.stories && ev.stories[0] && (ev.stories[0].scenes?.length || 0) < 5) {
+            window.renderEventView();
+          }
+        } catch (_) {}
+      }
+      return origOpen.apply(this, arguments);
+    };
+    window.openEventStory._forceLongHooked = true;
+    try { openEventStory = window.openEventStory; } catch (_) {}
+  }
+
+  window.addEventListener("DOMContentLoaded", () => {
+    setTimeout(forceApplyAllOverhauls, 100);
+  });
+})();
