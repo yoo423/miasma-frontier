@@ -1564,3 +1564,106 @@ window.enhanceGrowthQuestSweepButtons = enhanceGrowthQuestSweepButtons;
   };
   try { executeTurnQueue = window.executeTurnQueue; } catch (_) {}
 })();
+
+// =========================================================
+// 💥 チャージ中の崩しカード「行動キャンセル」完全修正パッチ
+// =========================================================
+(function installChargeCancelFix() {
+  function isBreakTacticCard(card) {
+    if (!card) return false;
+    if (card.type === "break" || card.isBreakCard) return true;
+    if (Number(card.guardBreakMult || 0) > 0) return true;
+    const text = `${card.name || ""} ${card.summary || ""} ${card.desc || ""}`;
+    return /崩し|行動キャンセル|チャージ中断/.test(text);
+  }
+
+  function isEnemyChargingNow() {
+    if (typeof btl === "undefined" || !btl) return false;
+    const intent = btl.enemyIntent || btl.intent;
+    if (intent === "charge") return true;
+    if (intent && typeof intent === "object") {
+      if (intent.type === "charge" || intent.kind === "charge" || intent.isCharge) return true;
+      const label = `${intent.name || ""} ${intent.label || ""} ${intent.text || ""}`;
+      if (/チャージ|溜め|大技準備|詠唱/.test(label)) return true;
+    }
+    if (btl.enemyCharging || btl.isCharging) return true;
+    const intentEl = document.getElementById("btl-enemy-intent");
+    if (intentEl && /チャージ|溜め|大技準備/.test(intentEl.textContent || "")) return true;
+    return false;
+  }
+
+  // 1. 崩しカード使用時にチャージ中なら確実にキャンセルフラグを立てる
+  if (typeof window.resolveSingleCard === "function" && !window.resolveSingleCard._chargeCancelFixed) {
+    const prevResolve = window.resolveSingleCard;
+    window.resolveSingleCard = function(card, isThirdChain) {
+      const wasCharging = isEnemyChargingNow();
+      const isBreak = isBreakTacticCard(card);
+      const res = prevResolve.apply(this, arguments);
+
+      if (btl && !btl.finished && wasCharging && isBreak && !btl._chargeCancelled) {
+        btl.stunned = true;
+        btl.enemyStunned = true;
+        btl.enemyCharging = false;
+        btl.isCharging = false;
+        btl._chargeCancelled = true;
+
+        if (typeof pushBattleLog === "function") {
+          pushBattleLog(`💥 【行動キャンセル】${card.name || "崩し"}で敵のチャージを強制中断！`);
+        }
+        if (typeof spawnBattleFloat === "function") {
+          spawnBattleFloat("CANCEL!!", "#00f0ff");
+        }
+        if (typeof playSfx === "function") playSfx("break");
+
+        const intentEl = document.getElementById("btl-enemy-intent");
+        if (intentEl) intentEl.textContent = "💫 行動キャンセル（スタン中）";
+      }
+      return res;
+    };
+    window.resolveSingleCard._chargeCancelFixed = true;
+    try { resolveSingleCard = window.resolveSingleCard; } catch (_) {}
+  }
+
+  // 2. 敵ターン開始時にキャンセル／スタン状態なら攻撃を完全スキップして次ターンへ
+  if (typeof window.resolveEnemyTurn === "function" && !window.resolveEnemyTurn._chargeCancelFixed) {
+    const prevEnemyTurn = window.resolveEnemyTurn;
+    window.resolveEnemyTurn = function() {
+      if (btl && !btl.finished && (btl._chargeCancelled || btl.stunned || btl.enemyStunned)) {
+        btl._chargeCancelled = false;
+        btl.stunned = false;
+        btl.enemyStunned = false;
+        btl.enemyCharging = false;
+        btl.isCharging = false;
+
+        if (typeof pushBattleLog === "function") {
+          pushBattleLog("💫 行動キャンセル！敵は体勢を崩して動けない！");
+        }
+        if (typeof spawnBattleFloat === "function") {
+          spawnBattleFloat("STUNNED!", "#ffd13b");
+        }
+
+        // 次ターンへ安全に進行
+        setTimeout(() => {
+          if (!btl || btl.finished) return;
+          btl.turn = (btl.turn || 1) + 1;
+          const carryAp = Math.min(4, Number(btl.ap || 0));
+          btl.ap = Math.min(8, (btl.maxAp || 4) + carryAp);
+          btl.turnBaseAp = btl.ap;
+          btl.apGainThisTurn = 0;
+          if (typeof pickNextEnemyIntent === "function") {
+            try { pickNextEnemyIntent(); } catch (_) {}
+          }
+          if (typeof drawCards === "function") {
+            try { drawCards(Math.max(2, 5 - (btl.hand?.length || 0))); } catch (_) {}
+          }
+          btl.resolving = false;
+          if (typeof renderBattleHUD === "function") renderBattleHUD();
+        }, typeof getStepDelay === "function" ? getStepDelay(700) : 700);
+        return;
+      }
+      return prevEnemyTurn.apply(this, arguments);
+    };
+    window.resolveEnemyTurn._chargeCancelFixed = true;
+    try { resolveEnemyTurn = window.resolveEnemyTurn; } catch (_) {}
+  }
+})();
