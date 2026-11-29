@@ -1,5 +1,5 @@
 // =========================================================
-// 🎬 ステップ3：レベルアップ・昇格・限界突破 専用カットイン演出
+// 🎬 ステップ3改：レベルアップ・昇格・限界突破 専用カットイン演出（5連星表示修正）
 //    ＆ エンドフィールド風 インダストリアル重厚演出システム
 // =========================================================
 let cineAscendKeyCache = null;
@@ -87,7 +87,6 @@ function playIndustrialSfx(kind = "levelup") {
     const ctx = cineAudioCtx;
     const now = ctx.currentTime;
 
-    // 1. 重低音サブベース・インパクト
     const sub = ctx.createOscillator();
     const subGain = ctx.createGain();
     sub.type = "sine";
@@ -101,7 +100,6 @@ function playIndustrialSfx(kind = "levelup") {
     sub.start(now);
     sub.stop(now + 0.72);
 
-    // 2. 金属ロック＆デジタルスキャン和音
     const freqs = kind === "limitbreak"
       ? [220, 330, 440, 659.25, 880]
       : (kind === "ascend" ? [261.6, 392, 523.25, 784] : [329.6, 493.88, 659.25]);
@@ -180,15 +178,20 @@ function triggerEnhancementCinematic(cfg) {
     ? ch.voiceLines[Math.floor(Math.random() * ch.voiceLines.length)]
     : "出力安定。次の作戦へ移行します。";
 
-  // 突破スロット（限界突破時）
+  // 突破スロット（限界突破時：toVal / toText / 現在凸数から正確に5連星を描画）
   let slotsHtml = "";
   if (mode === "limitbreak") {
-    const newVal = Math.min(5, Number(cfg.toVal || 1));
+    const parsedFromText = Number(String(cfg.toText || "").replace(/[^0-9]/g, "")) || 0;
+    const fromState = window.MF_LIMIT_BREAK?.getDupeCount ? window.MF_LIMIT_BREAK.getDupeCount(cfg.charId) : 0;
+    const newVal = Math.min(5, Math.max(1, Number(cfg.toVal) || parsedFromText || fromState || 1));
     slotsHtml = `
-      <div class="ef-cine-nodes">
+      <div class="ef-cine-nodes" style="display:flex; justify-content:center; gap:8px; margin:6px 0 8px;">
         ${[1, 2, 3, 4, 5].map(n => {
-          const cls = n < newVal ? "lit" : (n === newVal ? "lit newly" : "");
-          return `<span class="ef-node ${cls}">◆</span>`;
+          const lit = n <= newVal;
+          const isNew = n === newVal;
+          const cls = n < newVal ? "lit" : (isNew ? "lit newly" : "");
+          const colorStyle = lit ? "color:#f3cf00; text-shadow:0 0 12px rgba(243,207,0,0.85);" : "color:rgba(255,255,255,0.28);";
+          return `<span class="ef-node ${cls}" style="font-size:22px; ${colorStyle}">${lit ? "★" : "☆"}</span>`;
         }).join("")}
       </div>
     `;
@@ -252,22 +255,18 @@ function triggerEnhancementCinematic(cfg) {
     </div>
   `;
 
-  // アニメーション再発火
   void ov.offsetWidth;
   ov.classList.add("active");
   playIndustrialSfx(mode);
 
-  // レベルアップだけは連打テンポを壊さないよう1.95秒で自動フェードアウト（昇格・限界突破はタップ確認）
   if (mode === "levelup") {
     cineAutoCloseTimer = setTimeout(() => closeEnhancementCinematic(), 1950);
   }
 }
 
-// セーブ時にレベル・昇格の増加を自動検出してカットイン発動
 function inspectGrowthDeltas() {
   if (typeof state === "undefined" || !state) return;
 
-  // 隊員詳細画面が開いているときだけ強化演出を発火（ロード直後・ガチャ新規取得では誤爆させない）
   const detailView = document.getElementById("cd-hero-box")?.closest(".view, section");
   const isDetailActive = detailView && detailView.classList.contains("active");
 
@@ -314,7 +313,6 @@ function inspectGrowthDeltas() {
   }
 }
 
-// 画面切替時の超高速インダストリアル・シャッターフラッシュ（重厚感演出・操作は一切遅延しない）
 function flashViewTransition() {
   let bar = document.getElementById("ef-view-wipe");
   if (!bar) {
@@ -331,11 +329,10 @@ function flashViewTransition() {
 window.triggerEnhancementCinematic = triggerEnhancementCinematic;
 window.closeEnhancementCinematic = closeEnhancementCinematic;
 
-// ---------- 安全フック（既存 growth.js / limit_break.js / main.js に自動接続） ----------
 (function installCinematicHooks() {
   syncCineSnapshot();
 
-  // 1. 手動限界突破フック（ステップ2の limit_break.js と直結）
+  // 1. 手動限界突破フック（toVal: nextDupe を正確に受け渡す）
   if (typeof window.executeManualLimitBreak === "function" && !window.executeManualLimitBreak._cineHooked) {
     const origLb = window.executeManualLimitBreak;
     window.executeManualLimitBreak = function(charId, source) {
@@ -352,6 +349,7 @@ window.closeEnhancementCinematic = closeEnhancementCinematic;
           metricLabel: "POTENTIAL",
           fromText: `＋${prevDupe}`,
           toText: `＋${nextDupe}`,
+          toVal: nextDupe,
           fromPower: prevPwr,
           toPower: nextPwr
         });
@@ -372,7 +370,7 @@ window.closeEnhancementCinematic = closeEnhancementCinematic;
     window.saveGame._cineHooked = true;
   }
 
-  // 3. switchView フック（軽快な戦術画面切替ワイプ＆スナップショット同期）
+  // 3. switchView フック
   if (typeof window.switchView === "function" && !window.switchView._cineHooked) {
     const origSwitch = window.switchView;
     window.switchView = function() {
