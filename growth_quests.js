@@ -131,3 +131,153 @@ function startGrowthQuest(questId) {
     }
   });
 }
+
+// =========================================================
+// 📘 育成クエスト：新ステータス基準同期 ＆ 極限（超級）3クエスト追加
+// =========================================================
+(function syncGrowthQuestsToNewBenchmark() {
+  const list = (typeof GROWTH_QUESTS !== "undefined" && Array.isArray(GROWTH_QUESTS))
+    ? GROWTH_QUESTS
+    : (Array.isArray(window.GROWTH_QUESTS) ? window.GROWTH_QUESTS : (window.MF_DATA?.GROWTH_QUESTS || null));
+  if (!Array.isArray(list) || list.length === 0) return;
+
+  // 1. 既存の初級・中級・上級を新基準へスケーリング
+  list.forEach(q => {
+    if (!q || q._v2Scaled) return;
+    const t = String(q.title || q.name || "");
+    if (/初級/.test(t) || (q.enCost || 15) <= 15) {
+      q.overrideLv = 10;
+      q.recLv = 10;
+      q.recPower = 1800;
+      q.hpMult = 0.85;
+      q.atkMult = 0.80;
+      q.huntTier = 0;
+    } else if (/中級/.test(t) || (q.enCost || 20) <= 22) {
+      q.overrideLv = 42;
+      q.recLv = 42;
+      q.recPower = 9500;
+      q.hpMult = 1.10;
+      q.atkMult = 1.00;
+      q.huntTier = 1;
+    } else if (/上級/.test(t)) {
+      q.overrideLv = 74;
+      q.recLv = 74;
+      q.recPower = 24000;
+      q.hpMult = 1.40;
+      q.atkMult = 1.15;
+      q.huntTier = 2;
+    }
+    q._v2Scaled = true;
+  });
+
+  // 2. 終盤育成・施設強化向けの『👑 極限』育成クエスト3種を追加
+  const exQuests = [
+    {
+      id: "gq_books_ex",
+      cat: "books",
+      icon: "📘",
+      title: "【極限】戦術記録の極秘演習",
+      name: "【極限】戦術記録の極秘演習",
+      desc: "融光翼竜との実戦演習で大量の作戦記録を獲得（推奨戦力 42,000）",
+      enCost: 30,
+      enemyId: "radiant_wyvern",
+      recLv: 92,
+      overrideLv: 92,
+      recPower: 42000,
+      hpMult: 1.85,
+      atkMult: 1.24,
+      huntTier: 3,
+      bonus: { books: 140, credits: 12000 },
+      reward: { books: 140, credits: 12000 },
+      _v2Scaled: true
+    },
+    {
+      id: "gq_credits_ex",
+      cat: "credits",
+      icon: "🪙",
+      title: "【極限】星晶鉱脈の黄金奪還",
+      name: "【極限】星晶鉱脈の黄金奪還",
+      desc: "煌角の巨獣を退け、莫大な精錬クレジットを回収（推奨戦力 42,000）",
+      enCost: 30,
+      enemyId: "radiant_behemoth",
+      recLv: 92,
+      overrideLv: 92,
+      recPower: 42000,
+      hpMult: 1.85,
+      atkMult: 1.24,
+      huntTier: 3,
+      bonus: { credits: 85000, books: 15 },
+      reward: { credits: 85000, books: 15 },
+      _v2Scaled: true
+    },
+    {
+      id: "gq_cores_ex",
+      cat: "cores",
+      icon: "💠",
+      title: "【極限】深層コア結晶の極限採掘",
+      name: "【極限】深層コア結晶の極限採掘",
+      desc: "絶対零度の帝王を制し、希少な元素コアを大量採取（推奨戦力 42,000）",
+      enCost: 30,
+      enemyId: "radiant_mammoth",
+      recLv: 92,
+      overrideLv: 92,
+      recPower: 42000,
+      hpMult: 1.85,
+      atkMult: 1.24,
+      huntTier: 3,
+      bonus: { cores: 24, credits: 18000 },
+      reward: { cores: 24, credits: 18000 },
+      _v2Scaled: true
+    }
+  ];
+
+  exQuests.forEach(q => {
+    if (!list.some(x => x && x.id === q.id)) list.push(q);
+  });
+
+  // 3. startGrowthQuest → startBattle へ新基準レベル・倍率を確実に受け渡す
+  let pendingGq = null;
+  function attachHooks() {
+    if (typeof window.startGrowthQuest === "function" && !window.startGrowthQuest._gqV2Bound) {
+      const origStartGq = window.startGrowthQuest;
+      window.startGrowthQuest = function(qId) {
+        pendingGq = list.find(x => x && x.id === qId) || null;
+        try {
+          return origStartGq.apply(this, arguments);
+        } finally {
+          setTimeout(() => { pendingGq = null; }, 2500);
+        }
+      };
+      window.startGrowthQuest._gqV2Bound = true;
+      try { startGrowthQuest = window.startGrowthQuest; } catch (_) {}
+    }
+
+    if (typeof window.startBattle === "function" && !window.startBattle._gqV2BattleBound) {
+      const origStartBtl = window.startBattle;
+      window.startBattle = function(enemyId, opts) {
+        if (pendingGq) {
+          const q = pendingGq;
+          pendingGq = null;
+          const merged = {
+            ...(opts || {}),
+            overrideLv: q.overrideLv || opts?.overrideLv,
+            hpMult: q.hpMult || opts?.hpMult || 1.0,
+            atkMult: q.atkMult || opts?.atkMult || 1.0,
+            huntTier: q.huntTier ?? opts?.huntTier ?? 0,
+            growthQuestId: q.id
+          };
+          return origStartBtl.call(this, enemyId, merged);
+        }
+        return origStartBtl.apply(this, arguments);
+      };
+      window.startBattle._gqV2BattleBound = true;
+      try { startBattle = window.startBattle; } catch (_) {}
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => setTimeout(attachHooks, 80));
+  } else {
+    setTimeout(attachHooks, 80);
+  }
+})();
