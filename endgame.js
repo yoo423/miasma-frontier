@@ -63,29 +63,29 @@ const RAID_BOSSES = [
 
 // =========================================================
 // 🌌 極限レイド評価ランク（通常5段階 C〜SS ＋ 隠しランク12段階！）
-//   ※降順（高ランクが先頭）で定義
+//   ※毎回報酬の石は 10〜60 に調整（初発見ボーナス・クレスト・券は豪華なまま維持）
 // =========================================================
 const RAID_TIERS = [
   // --- 隠しランク12種（到達するまでシークレット！） ---
-  { rank: "ZERO-BREAKER", label: "創世の奇跡", min: 11000000, gems: 1500, tickets: 15, credits: 180000, crests: 120, secret: true, color: "#ff4dff", discoverGems: 2000, discoverCrests: 150, title: "🌌 創世の奇跡・ZERO-BREAKER" },
-  { rank: "ORIGIN",       label: "原初凌駕",   min: 8500000,  gems: 1200, tickets: 12, credits: 145000, crests: 90,  secret: true, color: "#ff5e7e", discoverGems: 1400, discoverCrests: 100, title: "🌠 原初を凌駕せし者" },
-  { rank: "∞",            label: "無限超越",   min: 6500000,  gems: 1000, tickets: 10, credits: 120000, crests: 70,  secret: true, color: "#00f5ff", discoverGems: 1000, discoverCrests: 80,  title: "♾️ 無限火力の超越者" },
-  { rank: "MYTH",         label: "神話刻銘",   min: 5000000,  gems: 850,  tickets: 9,  credits: 100000, crests: 55,  secret: true, color: "#ffd700", discoverGems: 800,  discoverCrests: 60,  title: "👑 戦場に刻まれし神話" },
-  { rank: "APEX",         label: "頂点君臨",   min: 4000000,  gems: 750,  tickets: 8,  credits: 85000,  crests: 45,  secret: true, color: "#ff9f1c", discoverGems: 650,  discoverCrests: 50,  title: "⚜️ 極限レイド頂点君臨" },
-  { rank: "Ω+",           label: "神域踏破",   min: 3200000,  gems: 660,  tickets: 7,  credits: 72000,  crests: 36,  secret: true, color: "#c77dff", discoverGems: 550,  discoverCrests: 40,  title: "✨ 神域踏破の極光" },
-  { rank: "Ω",            label: "終焉の覇者", min: 2500000,  gems: 580,  tickets: 7,  credits: 62000,  crests: 30,  secret: true, color: "#a855f7", discoverGems: 480,  discoverCrests: 35,  title: "🔥 終焉の覇者・Ω" },
-  { rank: "ZZ",           label: "深淵穿孔",   min: 1900000,  gems: 510,  tickets: 6,  credits: 54000,  crests: 24,  secret: true, color: "#38bdf8", discoverGems: 420,  discoverCrests: 28,  title: "⚡ 深淵穿孔・ZZ" },
-  { rank: "Z",            label: "零域到達",   min: 1400000,  gems: 450,  tickets: 6,  credits: 46000,  crests: 18,  secret: true, color: "#2dd4bf", discoverGems: 360,  discoverCrests: 22,  title: "💎 零域到達者・Z" },
-  { rank: "EX+",          label: "百万の閃光", min: 1000000,  gems: 400,  tickets: 5,  credits: 40000,  crests: 14,  secret: true, color: "#fb7185", discoverGems: 320,  discoverCrests: 18,  title: "💥 百万ダメージの閃光" },
-  { rank: "EX",           label: "星晶覚醒",   min: 650000,   gems: 360,  tickets: 5,  credits: 34000,  crests: 10,  secret: true, color: "#facc15", discoverGems: 260,  discoverCrests: 12,  title: "🌟 星晶覚醒・EX" },
-  { rank: "SSS",          label: "極限突破",   min: 400000,   gems: 320,  tickets: 4,  credits: 29000,  crests: 6,   secret: true, color: "#fde047", discoverGems: 200,  discoverCrests: 8,   title: "⚔️ 極限突破・SSS" },
+  { rank: "ZERO-BREAKER", label: "創世の奇跡", min: 11000000, gems: 60, tickets: 15, credits: 180000, crests: 120, secret: true, color: "#ff4dff", discoverGems: 2000, discoverCrests: 150, title: "🌌 創世の奇跡・ZERO-BREAKER" },
+  { rank: "ORIGIN",       label: "原初凌駕",   min: 8500000,  gems: 60, tickets: 12, credits: 145000, crests: 90,  secret: true, color: "#ff5e7e", discoverGems: 1400, discoverCrests: 100, title: "🌠 原初を凌駕せし者" },
+  { rank: "∞",            label: "無限超越",   min: 6500000,  gems: 60, tickets: 10, credits: 120000, crests: 70,  secret: true, color: "#00f5ff", discoverGems: 1000, discoverCrests: 80,  title: "♾️ 無限火力の超越者" },
+  { rank: "MYTH",         label: "神話刻銘",   min: 5000000,  gems: 59, tickets: 9,  credits: 100000, crests: 55,  secret: true, color: "#ffd700", discoverGems: 800,  discoverCrests: 60,  title: "👑 戦場に刻まれし神話" },
+  { rank: "APEX",         label: "頂点君臨",   min: 4000000,  gems: 59, tickets: 8,  credits: 85000,  crests: 45,  secret: true, color: "#ff9f1c", discoverGems: 650,  discoverCrests: 50,  title: "⚜️ 極限レイド頂点君臨" },
+  { rank: "Ω+",           label: "神域踏破",   min: 3200000,  gems: 58, tickets: 7,  credits: 72000,  crests: 36,  secret: true, color: "#c77dff", discoverGems: 550,  discoverCrests: 40,  title: "✨ 神域踏破の極光" },
+  { rank: "Ω",            label: "終焉の覇者", min: 2500000,  gems: 58, tickets: 7,  credits: 62000,  crests: 30,  secret: true, color: "#a855f7", discoverGems: 480,  discoverCrests: 35,  title: "🔥 終焉の覇者・Ω" },
+  { rank: "ZZ",           label: "深淵穿孔",   min: 1900000,  gems: 57, tickets: 6,  credits: 54000,  crests: 24,  secret: true, color: "#38bdf8", discoverGems: 420,  discoverCrests: 28,  title: "⚡ 深淵穿孔・ZZ" },
+  { rank: "Z",            label: "零域到達",   min: 1400000,  gems: 56, tickets: 6,  credits: 46000,  crests: 18,  secret: true, color: "#2dd4bf", discoverGems: 360,  discoverCrests: 22,  title: "💎 零域到達者・Z" },
+  { rank: "EX+",          label: "百万の閃光", min: 1000000,  gems: 55, tickets: 5,  credits: 40000,  crests: 14,  secret: true, color: "#fb7185", discoverGems: 320,  discoverCrests: 18,  title: "💥 百万ダメージの閃光" },
+  { rank: "EX",           label: "星晶覚醒",   min: 650000,   gems: 54, tickets: 5,  credits: 34000,  crests: 10,  secret: true, color: "#facc15", discoverGems: 260,  discoverCrests: 12,  title: "🌟 星晶覚醒・EX" },
+  { rank: "SSS",          label: "極限突破",   min: 400000,   gems: 52, tickets: 4,  credits: 29000,  crests: 6,   secret: true, color: "#fde047", discoverGems: 200,  discoverCrests: 8,   title: "⚔️ 極限突破・SSS" },
 
   // --- 通常公開ランク5種 ---
-  { rank: "SS", label: "", min: 220000, gems: 260, tickets: 4, credits: 24000, crests: 0, secret: false, color: "#ffd000" },
-  { rank: "S",  label: "", min: 100000, gems: 190, tickets: 3, credits: 16000, crests: 0, secret: false, color: "#ffd000" },
-  { rank: "A",  label: "", min: 45000,  gems: 130, tickets: 2, credits: 10000, crests: 0, secret: false, color: "#6fffe9" },
-  { rank: "B",  label: "", min: 15000,  gems: 80,  tickets: 1, credits: 6000,  crests: 0, secret: false, color: "#a5b4fc" },
-  { rank: "C",  label: "", min: 0,      gems: 40,  tickets: 1, credits: 3000,  crests: 0, secret: false, color: "#cbd5e1" }
+  { rank: "SS", label: "", min: 220000, gems: 50, tickets: 4, credits: 24000, crests: 0, secret: false, color: "#ffd000" },
+  { rank: "S",  label: "", min: 100000, gems: 40, tickets: 3, credits: 16000, crests: 0, secret: false, color: "#ffd000" },
+  { rank: "A",  label: "", min: 45000,  gems: 30, tickets: 2, credits: 10000, crests: 0, secret: false, color: "#6fffe9" },
+  { rank: "B",  label: "", min: 15000,  gems: 20, tickets: 1, credits: 6000,  crests: 0, secret: false, color: "#a5b4fc" },
+  { rank: "C",  label: "", min: 0,      gems: 10, tickets: 1, credits: 3000,  crests: 0, secret: false, color: "#cbd5e1" }
 ];
 
 function ensureEndgameState() {
@@ -155,14 +155,12 @@ function getTowerFloorSpec(floor) {
 
   let overrideLv, scale, atkMult, recPower;
   if (!isEndless) {
-    // 1F〜100F：序盤から終盤（完凸恒常SSR〜限定SSR中凸級）へ滑らかに上昇
     const prog = f / 100;
     overrideLv = Math.min(100, Math.max(3, Math.round(f * 0.98 + 2)));
     scale = Number((0.72 + prog * 1.65 + (isMajorBoss ? 0.28 : (isBoss ? 0.14 : 0))).toFixed(2));
     atkMult = Number((0.68 + prog * 0.62 + (isMajorBoss ? 0.10 : (isBoss ? 0.05 : 0))).toFixed(2));
     recPower = Math.round(500 + f * 180 + Math.pow(f, 1.92) * 3.8 + (isMajorBoss ? 2400 : (isBoss ? 900 : 0)));
   } else {
-    // 101F〜∞：完凸限定SSRフル編成（戦力55,000）を基準に際限なく強化され続ける！
     const over = f - 100;
     overrideLv = 100;
     scale = Number((2.65 * Math.pow(1.065, over) * (isMajorBoss ? 1.18 : (isBoss ? 1.08 : 1.0))).toFixed(2));
@@ -237,9 +235,10 @@ function renderEndgameView() {
   else renderRaidPanel(eg);
 }
 
+// 無限タワー毎日掃討：結晶石は上限 💎100/日（100Fで💎80・200F〜💎100）
 function calcTowerDailyRewards(cleared) {
-  const baseGems = 20 + Math.min(100, cleared) * 3.2 + Math.max(0, cleared - 100) * 1.5;
-  const gems = Math.min(600, Math.round(baseGems));
+  const baseGems = 10 + Math.min(100, cleared) * 0.7 + Math.max(0, cleared - 100) * 0.2;
+  const gems = Math.min(100, Math.round(baseGems));
   const books = Math.min(180, 5 + Math.floor(cleared * 1.1));
   const credits = 2000 + Math.min(100, cleared) * 800 + Math.max(0, cleared - 100) * 1200;
   const crests = cleared >= 100 ? Math.min(40, 5 + Math.floor((cleared - 100) / 10) * 2) : 0;
@@ -389,7 +388,6 @@ function renderRaidPanel(eg) {
   const bestTier = getRaidTierByScore(eg.raidBestScore || 0);
   const allSecrets = RAID_TIERS.filter(t => t.secret);
   const discoveredSet = new Set(eg.discoveredRaidRanks || []);
-  // 過去ハイスコアがすでに隠しランクに届いていた場合も自動同期
   allSecrets.forEach(s => { if ((eg.raidBestScore || 0) >= s.min) discoveredSet.add(s.rank); });
 
   const discoveredSecrets = allSecrets.filter(s => discoveredSet.has(s.rank));
@@ -485,7 +483,6 @@ function startRaidBattle() {
         state.credits += tier.credits;
         if (tier.crests) state.arcCrests = (state.arcCrests || 0) + tier.crests;
 
-        // 今回新たに到達した隠しランクをすべて解放＆初発見ボーナス付与
         const newlyDiscovered = [];
         const secretAsc = RAID_TIERS.filter(t => t.secret).slice().reverse();
         secretAsc.forEach(s => {
