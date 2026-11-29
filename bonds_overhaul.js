@@ -1283,3 +1283,314 @@ window.renderBondsViewOverhaul = renderBondsViewOverhaul;
 window.renderBondsView = renderBondsViewOverhaul;
 window.renderBondView = renderBondsViewOverhaul;
 window.renderAffinityView = renderBondsViewOverhaul;
+
+// =========================================================
+// 💗 絆Lv.5以降 ホーム画面完全同期 ＆ 高絆レベル専用コメント拡張
+// =========================================================
+(function installBondHomeSync() {
+  function getSecretaryCharId() {
+    return (
+      state?.secretaryId ||
+      state?.homeSecretary ||
+      state?.secretaryChar ||
+      state?.secretary ||
+      (state?.party || []).find(id => id && id !== "protagonist") ||
+      "aoi"
+    );
+  }
+
+  function getRealBondInfo(charId) {
+    const ch = window.MF_DATA?.CHARACTERS?.[charId] || {};
+    const isUr = typeof window.isUrCharacter === "function" ? window.isUrCharacter(charId) : !!ch.limited;
+    const rar = isUr ? "UR" : (ch.rarity || "R");
+    const defaultMax = { UR: 20, SSR: 20, SR: 12, R: 8, N: 5 }[rar] || 20;
+
+    let lv = 1;
+    let pts = 0;
+    let maxLv = defaultMax;
+
+    if (typeof window.boGetPts === "function") {
+      pts = Number(window.boGetPts(charId) || 0);
+    } else {
+      const map = state?.bonds || state?.bondPoints || state?.charBonds || {};
+      pts = Number(map[charId] || 0);
+    }
+
+    if (typeof window.boGetMaxLevel === "function") {
+      maxLv = Number(window.boGetMaxLevel(charId) || defaultMax);
+    }
+    if (typeof window.boGetLevel === "function") {
+      lv = Number(window.boGetLevel(charId) || 1);
+    } else {
+      // フォールバック算出
+      if (pts >= 100) lv = Math.min(maxLv, 5 + Math.floor((pts - 100) / 40));
+      else if (pts >= 65) lv = 4;
+      else if (pts >= 35) lv = 3;
+      else if (pts >= 15) lv = 2;
+      else lv = 1;
+    }
+
+    return { lv: Math.max(1, lv), maxLv: Math.max(5, maxLv), pts };
+  }
+
+  // 主要隊員の絆Lv.6〜20 個別専用コメント（t1:Lv6-9 / t2:Lv10-14 / t3:Lv15-19 / t4:Lv20）
+  const HIGH_BOND_LINES = {
+    aoi: {
+      t1: [
+        "隊長と隣で歩いていると、どんな濃霧の中でも不思議と怖くなくなるんです。",
+        "作戦会議のあと、少しだけ二人でお茶にしませんか？隊長に聞いてほしい話があるんです。"
+      ],
+      t2: [
+        "もう『隊長と副官』だけじゃなく……私にとって一番大切な人です。えへへ、今のは聞き流さないでくださいね？",
+        "あなたが前を向く限り、私は何度でもその背中を支えます。約束しましたからね！"
+      ],
+      t3: [
+        "地上に青空が戻ったあとも、ずっとあなたの隣にいさせてください。……それが私の本当の願いです。",
+        "あなたと結んだこの絆は、どんな瘴霧にも絶対に汚させません。今日も一緒に戦いましょう、隊長！"
+      ],
+      t4: [
+        "【絆Lv.20】百年の霧が晴れた新世界で、一番最初に見たい景色は——あなたの笑顔です。これからもずっと、そばにいますね。"
+      ]
+    },
+    mikoto: {
+      t1: [
+        "ふふ、隊長殿の気配は目を閉じていてもすぐに分かりますわ。すっかり私の一部になってしまわれたようです。",
+        "今宵は月が綺麗ですわね。よろしければ、私と二人きりで夜風にあたりませんか？"
+      ],
+      t2: [
+        "白狐は一度心を許した相手を生涯忘れませんのよ。……覚悟しておいてくださいませ、隊長殿。",
+        "他の誰かに甘えるなど考えたこともありませんでしたのに、貴方の前では不思議と気が緩んでしまいますわ。"
+      ],
+      t3: [
+        "この身も、氷華の力も、すべては貴方の未来を護るためにございます。どうか私の手を離さないでくださいませ。",
+        "戦場では冷徹な白狐でいられても、貴方の隣ではただの一人の女性に戻ってしまいますわね……。"
+      ],
+      t4: [
+        "【絆Lv.20】幾星霜を経ても変わらぬ誓いを貴方へ。私の永遠は、隊長殿と共にあるこの瞬間に宿っておりますわ。"
+      ]
+    },
+    lunaria: {
+      t1: [
+        "べ、別にアンタを待ってたわけじゃないんだからね！……でも、顔見たらちょっと安心したかも。",
+        "アンタの指揮なら、あたしの炎はいくらでも強く燃えるわよ！もっと頼りなさいよね！"
+      ],
+      t2: [
+        "ちょ、ちょっと近いってば！……でも、嫌じゃないから……もう少しだけそのままでいて。",
+        "他のヤツには絶対見せないけど、アンタになら弱音くらい吐いてもいいかなって、最近思うのよ。"
+      ],
+      t3: [
+        "あたしの炎が消えない理由、アンタならもう分かってるでしょ？……そう、アンタがいるからよ！",
+        "世界を取り戻したら、二人で一番高い丘から夕日を見に行くの。約束、破ったら燃やすからね！"
+      ],
+      t4: [
+        "【絆Lv.20】もう隠さないわ。アンタはあたしだけの特別な人よ！この先何があっても、一生隣で燃え続けてあげるんだから！"
+      ]
+    },
+    valeria: {
+      t1: [
+        "隊長、本日の身だしなみも完璧ですわね。貴方の傍に仕える誇りが、日ごとに増して参ります。",
+        "名門の槍は主を選びますの。……ええ、私の槍はもう貴方以外の指揮には応えませんわ。"
+      ],
+      t2: [
+        "もしよろしければ、今夜は特別なお茶会を開きませんか？もちろん、招待客は貴方お一人だけですわ。",
+        "戦場で傷を負うのは私だけで十分です。貴方はどうか、私の後ろで笑っていてくださいませ。"
+      ],
+      t3: [
+        "家名も誇りも大切ですが……今の私にとって一番守りたい宝物は、間違いなく貴方そのものですわ。",
+        "この手を取ってくださいますか、隊長。貴方と一緒なら、どんな終焉の闇も切り拓いてみせますわ。"
+      ],
+      t4: [
+        "【絆Lv.20】貴方に捧げた忠誠は、いつの間にか揺るぎない愛に変わっておりました。どうか末永く、私を傍に置いてくださいませ。"
+      ]
+    },
+    kaede: {
+      t1: [
+        "おっつかれさまー隊長！今日も頑張ったご褒美に、隊長の大好物を特別に作っておいたよ！",
+        "なんだか最近、隊長と目が合うだけで胸がぽかぽかするんだよねー。これってなんだろ？"
+      ],
+      t2: [
+        "みんなの前では明るくしてるけど、隊長の前ではちょっとだけ甘えてもいい……かな？",
+        "隊長の好きな味付け、もう完全に覚えちゃった！一生分の手料理、あたしに任せてよ！"
+      ],
+      t3: [
+        "戦いが全部終わったらさ、地上に小さな食堂を開いて、毎日隊長と笑って過ごしたいな。",
+        "ねえ隊長、手をつないでもいい？こうしてると、どんな強敵が来ても絶対に負けない気がするんだ！"
+      ],
+      t4: [
+        "【絆Lv.20】あたしの毎日をこんなに幸せにしてくれてありがとう！これからもずーっと、隊長のいちばん近くで笑っていさせてね！"
+      ]
+    },
+    momo: {
+      t1: [
+        "えへへっ、隊長だー！今日もモモのこといっぱいなでなでしてくれるよねっ？",
+        "隊長と一緒にお出かけする時間が、モモにとっていっちばん楽しいんだよ！"
+      ],
+      t2: [
+        "ねえねえ隊長、モモもっと強くなって、今度はモモが隊長を守る番になるからね！",
+        "隊長の隣ってすっごく落ち着くんだ〜……このままちょっとだけくっついてていい？"
+      ],
+      t3: [
+        "モモね、世界中のどんな宝物より、隊長と過ごす毎日がいちばん大切なんだよ！",
+        "ずっと一緒って指切りしよっ！青空の下で、また二人でピクニックするんだから！"
+      ],
+      t4: [
+        "【絆Lv.20】だいすきだよ、隊長っ！これからもずっとずーっと、モモのヒーローでいてね！"
+      ]
+    }
+  };
+
+  // 全32名共通の高絆コメント（個別定義がない隊員にも口調に合わせて自然に適用）
+  const GENERIC_HIGH_BOND = {
+    t1: [
+      "隊長とここまで息が合うようになるなんて、最初の頃は想像もしていませんでした。",
+      "あなたと一緒に戦場へ出るたび、もっと強くなりたいと心から思えるんです。",
+      "少し休憩しませんか？隊長の隣で過ごす静かな時間が、今はいちばんの癒やしです。"
+    ],
+    t2: [
+      "もう迷いません。隊長が目指す未来を、私も同じ歩幅で追いかけ続けます。",
+      "言葉にしなくても、あなたの考えていることが分かるようになってきました……不思議な絆ですね。",
+      "どんな強敵が立ち塞がっても、あなたが隣にいるなら絶対に乗り越えられます。"
+    ],
+    t3: [
+      "あなたと出会えたことが、この過酷な世界で私に訪れた一番の奇跡です。",
+      "地上の霧がすべて晴れたあとも、どうか変わらず私の隣にいてください。",
+      "この絆は、どんな星晶の力よりも強く、揺るがないものです。ずっと信じていますよ、隊長。"
+    ],
+    t4: [
+      "【絆Lv.20】あなたと共に歩んだ日々が、私のすべてになりました。これから先、永遠にあなたの傍で戦い、笑い続けます。"
+    ]
+  };
+
+  let lastPickedLine = "";
+  function pickHighBondComment(charId, lv) {
+    if (lv <= 5) return "";
+    const tier = lv >= 20 ? "t4" : (lv >= 15 ? "t3" : (lv >= 10 ? "t2" : "t1"));
+    const specific = HIGH_BOND_LINES[charId]?.[tier] || [];
+    const generic = GENERIC_HIGH_BOND[tier] || [];
+    const pool = specific.length > 0 ? specific : generic;
+    if (!pool.length) return "";
+    const candidates = pool.length > 1 ? pool.filter(s => s !== lastPickedLine) : pool;
+    const chosen = candidates[Math.floor(Math.random() * candidates.length)] || pool[0];
+    lastPickedLine = chosen;
+    return chosen;
+  }
+
+  function getBondRankTitle(lv) {
+    if (lv >= 20) return "💖 永遠の絆";
+    if (lv >= 15) return "💞 誓いの共鳴";
+    if (lv >= 10) return "💓 特別な絆";
+    if (lv >= 6)  return "💗 深い信頼";
+    return "💕 絆";
+  }
+
+  // ホーム画面の秘書官ステージに実絆Lv＆専用コメントを同期
+  function syncHomeSecretaryBondUI(forceNewComment = false) {
+    const stage = document.getElementById("cf-home-main-stage") || document.getElementById("view-home");
+    if (!stage || typeof state === "undefined" || !state) return;
+
+    const secId = getSecretaryCharId();
+    const info = getRealBondInfo(secId);
+
+    // 1. 既存の「絆Lv.5」等のテキスト表記を実際の絆Lv（Lv.6〜20）へ書き換え
+    const walker = document.createTreeWalker(stage, NodeFilter.SHOW_TEXT, null);
+    let node;
+    while ((node = walker.nextNode())) {
+      const txt = node.nodeValue || "";
+      if (/絆\s*Lv\.?\s*\d+/i.test(txt)) {
+        const replaced = txt.replace(/絆\s*Lv\.?\s*\d+(\s*\/\s*\d+|\s*\(MAX\))?/gi, `絆Lv.${info.lv}/${info.maxLv}${info.lv >= info.maxLv ? " MAX" : ""}`);
+        if (replaced !== txt) node.nodeValue = replaced;
+      }
+    }
+
+    // 2. 絆Lv.6以上のとき、ホームステージに高絆バッジ＆専用コメントを同期表示
+    let badgeEl = document.getElementById("bo-home-bond-sync-pill");
+    if (info.lv >= 6) {
+      if (!badgeEl) {
+        badgeEl = document.createElement("div");
+        badgeEl.id = "bo-home-bond-sync-pill";
+        badgeEl.style.cssText = "display:inline-flex; align-items:center; gap:5px; padding:3px 9px; border-radius:999px; font-size:10px; font-weight:900; background:linear-gradient(135deg, rgba(255,77,158,0.88), rgba(157,78,221,0.88)); color:#fff; border:1px solid rgba(255,255,255,0.45); box-shadow:0 2px 8px rgba(0,0,0,0.28); margin:4px 0;";
+        const topRow = stage.querySelector(".cf-stage-top") || stage.firstElementChild;
+        if (topRow && topRow.parentNode === stage) topRow.insertAdjacentElement("afterend", badgeEl);
+        else stage.prepend(badgeEl);
+      }
+      badgeEl.innerHTML = `${getBondRankTitle(info.lv)} <strong>Lv.${info.lv} / ${info.maxLv}</strong>（絆Pt: ${info.pts.toLocaleString()}）`;
+
+      // セリフ吹き出しがあれば高絆コメントへ差し替え（なければ下部へ専用セリフ枠を作成）
+      const bubble =
+        stage.querySelector(".cf-secretary-speech, .cf-home-speech, .secretary-bubble, .cf-speech-box, [id*='secretary-line'], [id*='speech']");
+
+      const comment = pickHighBondComment(secId, info.lv);
+      if (comment) {
+        if (bubble) {
+          if (forceNewComment || !bubble.dataset.boSyncedLv || Number(bubble.dataset.boSyncedLv) !== info.lv) {
+            bubble.textContent = `「${comment}」`;
+            bubble.dataset.boSyncedLv = String(info.lv);
+          }
+        } else {
+          let customBox = document.getElementById("bo-home-bond-quote");
+          if (!customBox) {
+            customBox = document.createElement("div");
+            customBox.id = "bo-home-bond-quote";
+            customBox.style.cssText = "margin-top:6px; padding:7px 10px; border-radius:10px; background:rgba(15,20,35,0.72); border:1px solid rgba(255,120,190,0.55); color:#fff; font-size:11px; line-height:1.45; text-align:left; cursor:pointer;";
+            customBox.onclick = (e) => {
+              e.stopPropagation();
+              if (typeof playSfx === "function") playSfx("tap");
+              syncHomeSecretaryBondUI(true);
+            };
+            stage.appendChild(customBox);
+          }
+          if (forceNewComment || !customBox.dataset.boInit) {
+            customBox.innerHTML = `<span style="color:#ff99d6; font-weight:900; font-size:10px;">${getBondRankTitle(info.lv)} Lv.${info.lv}</span><br>「${comment}」`;
+            customBox.dataset.boInit = "1";
+          }
+        }
+      }
+
+      // 秘書官ステージのタップでも高絆コメントが切り替わるよう連動（1回だけ登録）
+      if (!stage.dataset.boTapBound) {
+        stage.dataset.boTapBound = "1";
+        stage.addEventListener("click", (e) => {
+          if (e.target.closest("button")) return;
+          const curInfo = getRealBondInfo(getSecretaryCharId());
+          if (curInfo.lv >= 6) {
+            setTimeout(() => syncHomeSecretaryBondUI(true), 60);
+          }
+        });
+      }
+    } else if (badgeEl) {
+      badgeEl.remove();
+    }
+  }
+
+  function installBondSyncHooks() {
+    // 1. グローバルの getBondLevel を最新（Lv.20対応）へ統一同期
+    if (typeof window.boGetLevel === "function") {
+      window.getBondLevel = function(charId) {
+        return getRealBondInfo(charId).lv;
+      };
+      try { getBondLevel = window.getBondLevel; } catch (_) {}
+    }
+
+    // 2. ホーム描画・画面切替・絆加算のたびに即時同期
+    ["cfRenderHomeWidgets", "renderHomeView", "switchView", "boAddPts"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._boHomeSyncHooked) {
+        const orig = window[fnName];
+        window[fnName] = function() {
+          const r = orig.apply(this, arguments);
+          setTimeout(() => syncHomeSecretaryBondUI(false), 50);
+          return r;
+        };
+        window[fnName]._boHomeSyncHooked = true;
+      }
+    });
+  }
+
+  window.syncHomeSecretaryBondUI = syncHomeSecretaryBondUI;
+
+  const boot = () => {
+    installBondSyncHooks();
+    setTimeout(() => syncHomeSecretaryBondUI(false), 320);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
