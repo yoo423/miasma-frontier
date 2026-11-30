@@ -300,3 +300,590 @@
   window.addEventListener("DOMContentLoaded", () => setTimeout(applyAllFix002, 220));
   window.addEventListener("load", () => setTimeout(applyAllFix002, 450));
 })();
+
+// ---------------------------------------------------------
+// [FIX #003] 主人公（protagonist）の絆レベル（最大Lv.20）＆専用称号追加
+// ---------------------------------------------------------
+(function fix003_ProtagonistBond() {
+  const PROTAG_ID = "protagonist";
+  const PROTAG_MAX_LV = 20;
+  const PROTAG_TITLES = [
+    { lv: 3,  title: "💕 第7小隊の魂" },
+    { lv: 5,  title: "💖 小隊と結ぶ信頼の隊長" },
+    { lv: 8,  title: "💓 揺るぎない指揮官の絆" },
+    { lv: 10, title: "💗 全隊員が信じる道標" },
+    { lv: 12, title: "💞 方舟の希望を背負う者" },
+    { lv: 15, title: "✨ 誓いの第7クリアラー隊長" },
+    { lv: 20, title: "👑 ミアズマに刻まれし永遠の隊長" }
+  ];
+
+  const PROTAG_TALK_LINES = {
+    t0: [
+      "（第7小隊のみんなの笑顔を守るため、今日も前線へ立とう）",
+      "（装備の点検よし。みんなの背中を預かる隊長として、一歩も引けないな）"
+    ],
+    t1: [
+      "（仲間たちとの息が日に日に合ってきた。この小隊なら、どんな霧獣にも負けない）",
+      "（作戦記録を見返していると、これまでの激戦が昨日のことのように思い出される）"
+    ],
+    t2: [
+      "（もう迷いはない。第7小隊の絆こそが、方舟と大地を繋ぐ一番の光だ）",
+      "（みんなが自分を信じてくれるように、自分も誰よりみんなを信じている）"
+    ],
+    t3: [
+      "（百年の霧を越えた先にある青い空を、必ず全員で見に行こう——それが俺たちの誓いだ）",
+      "（ここまで一緒に歩んでくれた仲間たちへ、指揮官として最高の未来を届けたい）"
+    ],
+    t4: [
+      "【絆Lv.20】（第7クリアラー小隊は、ただの部隊じゃない。かけがえのない家族だ。これからも共に前線へ！）"
+    ]
+  };
+
+  function getBondStoreKey() {
+    if (typeof state === "undefined" || !state) return "bonds";
+    if (state.bondPoints && typeof state.bondPoints === "object" && Object.keys(state.bondPoints).length > 0) return "bondPoints";
+    if (state.charBonds && typeof state.charBonds === "object" && Object.keys(state.charBonds).length > 0) return "charBonds";
+    state.bonds = state.bonds || {};
+    return "bonds";
+  }
+
+  function getProtagPts() {
+    if (typeof state === "undefined" || !state) return 0;
+    return Math.max(
+      0,
+      Number(state.bonds?.[PROTAG_ID] || 0),
+      Number(state.bondPoints?.[PROTAG_ID] || 0),
+      Number(state.charBonds?.[PROTAG_ID] || 0)
+    );
+  }
+
+  function calcProtagLvFromPts(pts) {
+    const p = Math.max(0, Number(pts || 0));
+    if (p >= 100) return Math.min(PROTAG_MAX_LV, 5 + Math.floor((p - 100) / 40));
+    if (p >= 65) return 4;
+    if (p >= 35) return 3;
+    if (p >= 15) return 2;
+    return 1;
+  }
+
+  function getProtagNextThreshold(lv) {
+    if (lv >= PROTAG_MAX_LV) return 100 + (PROTAG_MAX_LV - 5) * 40;
+    const base = [0, 15, 35, 65, 100];
+    if (lv < 5) return base[lv];
+    return 100 + (lv - 4) * 40;
+  }
+
+  function getProtagPrevThreshold(lv) {
+    if (lv <= 1) return 0;
+    const base = [0, 15, 35, 65, 100];
+    if (lv <= 5) return base[lv - 1];
+    return 100 + (lv - 5) * 40;
+  }
+
+  function syncProtagTitles(notify = false) {
+    if (typeof state === "undefined" || !state) return;
+    const lv = calcProtagLvFromPts(getProtagPts());
+    state.unlockedTitles = Array.isArray(state.unlockedTitles) ? state.unlockedTitles : ["第7小隊・新任隊長"];
+    const added = [];
+    PROTAG_TITLES.forEach(t => {
+      if (lv >= t.lv && !state.unlockedTitles.includes(t.title)) {
+        state.unlockedTitles.push(t.title);
+        if (Array.isArray(state.titles) && !state.titles.includes(t.title)) state.titles.push(t.title);
+        added.push(t.title);
+      }
+    });
+    if (added.length > 0 && notify && typeof showToast === "function") {
+      showToast(`🏅 主人公の絆称号『${added[added.length - 1]}』を解放しました！`);
+    }
+  }
+
+  function addProtagBondPts(amount, silent = false) {
+    if (typeof state === "undefined" || !state || amount <= 0) return;
+    const beforePts = getProtagPts();
+    const beforeLv = calcProtagLvFromPts(beforePts);
+
+    const nextPts = beforePts + Math.round(amount);
+    const key = getBondStoreKey();
+    state[key] = state[key] || {};
+    state[key][PROTAG_ID] = nextPts;
+    if (state.bonds && typeof state.bonds === "object") state.bonds[PROTAG_ID] = nextPts;
+    if (state.bondPoints && typeof state.bondPoints === "object") state.bondPoints[PROTAG_ID] = nextPts;
+    if (state.charBonds && typeof state.charBonds === "object") state.charBonds[PROTAG_ID] = nextPts;
+
+    const afterLv = calcProtagLvFromPts(nextPts);
+    syncProtagTitles(!silent);
+    if (typeof saveGame === "function") saveGame();
+
+    if (!silent && afterLv > beforeLv && typeof showToast === "function") {
+      if (typeof playSfx === "function") playSfx("win");
+      showToast(`💗 隊長（主人公）の絆レベルが Lv.${afterLv} にアップしました！`);
+    }
+  }
+
+  // 主人公と「語らう」（1日3回まで無料 +8Pt）
+  function hfProtagTalk() {
+    if (typeof state === "undefined" || !state) return;
+    const today = new Date().toISOString().slice(0, 10);
+    state.protagBondDaily = state.protagBondDaily || { date: today, count: 0 };
+    if (state.protagBondDaily.date !== today) state.protagBondDaily = { date: today, count: 0 };
+
+    const lv = calcProtagLvFromPts(getProtagPts());
+    const tier = lv >= 20 ? "t4" : (lv >= 15 ? "t3" : (lv >= 10 ? "t2" : (lv >= 6 ? "t1" : "t0")));
+    const lines = PROTAG_TALK_LINES[tier] || PROTAG_TALK_LINES.t0;
+    const line = lines[Math.floor(Math.random() * lines.length)];
+
+    if (state.protagBondDaily.count < 3) {
+      state.protagBondDaily.count += 1;
+      addProtagBondPts(8, false);
+      if (typeof playSfx === "function") playSfx("gift");
+      if (typeof showToast === "function") showToast(`💬 ${line}（絆Pt +8 / 本日残り${3 - state.protagBondDaily.count}回）`);
+    } else {
+      if (typeof playSfx === "function") playSfx("tap");
+      if (typeof showToast === "function") showToast(`💬 ${line}`);
+    }
+    injectProtagBondCard();
+  }
+
+  // 主人公へブーケを贈る（1個で +20Pt）
+  function hfProtagGift(count = 1) {
+    if (typeof state === "undefined" || !state) return;
+    const owned = Number(state.bondGifts || 0);
+    const use = Math.min(owned, Math.max(1, Number(count || 1)));
+    if (use <= 0) {
+      if (typeof showToast === "function") showToast("💐 アーク花のブーケが不足しています");
+      return;
+    }
+    state.bondGifts = owned - use;
+    addProtagBondPts(use * 20, false);
+    if (typeof playSfx === "function") playSfx("gift");
+    if (typeof renderTopBar === "function") renderTopBar();
+    if (typeof showToast === "function") showToast(`💐 隊長（主人公）にブーケ×${use}を贈りました！（絆Pt +${use * 20}）`);
+    injectProtagBondCard();
+  }
+
+  // 絆一覧画面に主人公の専用カードが未表示なら先頭へ自動配置
+  function injectProtagBondCard() {
+    if (typeof state === "undefined" || !state) return;
+    const view =
+      document.getElementById("view-bonds") ||
+      document.getElementById("view-bond") ||
+      document.querySelector(".view.active[id*='bond']");
+    if (!view) return;
+
+    const existing = document.getElementById("hf-protag-bond-card");
+    const pts = getProtagPts();
+    const lv = calcProtagLvFromPts(pts);
+    const prevTh = getProtagPrevThreshold(lv);
+    const nextTh = getProtagNextThreshold(lv);
+    const pct = lv >= PROTAG_MAX_LV ? 100 : Math.min(100, Math.max(0, Math.round(((pts - prevTh) / Math.max(1, nextTh - prevTh)) * 100)));
+    const gifts = Number(state.bondGifts || 0);
+    const today = new Date().toISOString().slice(0, 10);
+    const talkLeft = state.protagBondDaily?.date === today ? Math.max(0, 3 - Number(state.protagBondDaily.count || 0)) : 3;
+
+    const ch = window.MF_DATA?.CHARACTERS?.[PROTAG_ID] || { name: "隊長（主人公）", emoji: "🧑‍✈️", image: "assets/protagonist.jpg" };
+    const card = existing || document.createElement("div");
+    card.id = "hf-protag-bond-card";
+    card.className = "card";
+    card.style.cssText = "padding:10px; margin-bottom:8px; border:1.5px solid #ff66b2; background:linear-gradient(135deg, rgba(255,102,178,0.14), rgba(56,163,255,0.12)); text-align:left;";
+    card.innerHTML = `
+      <div class="top-row" style="margin-bottom:5px; gap:8px;">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <img src="${ch.image || "assets/protagonist.jpg"}" alt="" style="width:42px; height:42px; border-radius:10px; object-fit:cover; border:1.5px solid #ff66b2;" onerror="this.style.display='none'" />
+          <div>
+            <strong style="font-size:13px;">${ch.emoji || "🧑‍✈️"} ${ch.name}</strong>
+            <div style="font-size:10px; color:var(--muted);">第7小隊・指揮官の絆（最大Lv.${PROTAG_MAX_LV}）</div>
+          </div>
+        </div>
+        <span class="rank-pill" style="background:linear-gradient(135deg,#ff4d9e,#9d4edd); color:#fff;">💗 絆Lv.${lv}/${PROTAG_MAX_LV}${lv >= PROTAG_MAX_LV ? " MAX" : ""}</span>
+      </div>
+      <div class="gauge-bar" style="height:7px; margin-bottom:4px;">
+        <div style="width:${pct}%; background:linear-gradient(90deg,#ff66b2,#ffd13b);"></div>
+      </div>
+      <div style="display:flex; justify-content:space-between; font-size:10px; color:var(--muted); margin-bottom:7px;">
+        <span>累計絆Pt：<strong>${pts.toLocaleString()}</strong>${lv < PROTAG_MAX_LV ? `（次Lvまで ${Math.max(0, nextTh - pts)}Pt）` : "（MAX到達！）"}</span>
+        <span>所持💐：<strong>${gifts}</strong></span>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr 0.85fr; gap:5px;">
+        <button class="btn-xs btn-primary" style="padding:6px 4px;" onclick="hfProtagTalk()">💬 語らう（残${talkLeft}）</button>
+        <button class="btn-xs btn-accent2" style="padding:6px 4px;" ${gifts >= 1 ? "" : "disabled"} onclick="hfProtagGift(1)">💐 贈る(+20)</button>
+        <button class="btn-xs" style="padding:6px 4px;" ${gifts >= 5 ? "" : "disabled"} onclick="hfProtagGift(5)">💐×5</button>
+      </div>
+    `;
+
+    if (!existing) {
+      const listContainer =
+        view.querySelector("#bo-bond-list, #bond-list, .bond-list, .card-grid") || view;
+      listContainer.prepend(card);
+    }
+  }
+
+  function installFix003Hooks() {
+    // 1. BO_CHAR_LORE へ主人公データを補完
+    if (window.BO_CHAR_LORE && !window.BO_CHAR_LORE[PROTAG_ID]) {
+      window.BO_CHAR_LORE[PROTAG_ID] = {
+        tone: "指揮官",
+        hobby: "小隊の作戦立案と仲間との語らい",
+        gift: "アーク花のブーケ",
+        quote: "第7小隊のみんなと一緒なら、どんな瘴霧も必ず切り拓ける！"
+      };
+    }
+
+    // 2. boGetMaxLevel / boGetLevel / getBondLevel を主人公Lv.20対応へ
+    if (typeof window.boGetMaxLevel === "function" && !window.boGetMaxLevel._hf003Hooked) {
+      const origMax = window.boGetMaxLevel;
+      window.boGetMaxLevel = function(charId) {
+        if (charId === PROTAG_ID) return PROTAG_MAX_LV;
+        return origMax.apply(this, arguments);
+      };
+      window.boGetMaxLevel._hf003Hooked = true;
+    }
+
+    ["boGetLevel", "getBondLevel"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._hf003Hooked) {
+        const orig = window[fnName];
+        const wrapped = function(charId) {
+          if (charId === PROTAG_ID) return Math.max(Number(orig.apply(this, arguments) || 1), calcProtagLvFromPts(getProtagPts()));
+          return orig.apply(this, arguments);
+        };
+        wrapped._hf003Hooked = true;
+        window[fnName] = wrapped;
+        try { if (fnName === "getBondLevel") getBondLevel = wrapped; } catch (_) {}
+      }
+    });
+
+    // 3. バトル勝利時、小隊に主人公がいれば確実に絆Pt+3加算
+    if (typeof window.finishBattle === "function" && !window.finishBattle._hf003Hooked) {
+      const origFin = window.finishBattle;
+      window.finishBattle = function(isWin) {
+        const beforePts = getProtagPts();
+        const inParty = Array.isArray(state?.party) && state.party.includes(PROTAG_ID);
+        const r = origFin.apply(this, arguments);
+        if (isWin && inParty && getProtagPts() === beforePts) {
+          addProtagBondPts(3, false);
+        }
+        return r;
+      };
+      window.finishBattle._hf003Hooked = true;
+    }
+
+    // 4. 絆画面描画・画面切替時に主人公カードを自動配置
+    ["renderBondsViewOverhaul", "renderBondsView", "renderBondView", "switchView"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._hf003Hooked) {
+        const orig = window[fnName];
+        window[fnName] = function() {
+          const r = orig.apply(this, arguments);
+          setTimeout(injectProtagBondCard, 40);
+          return r;
+        };
+        window[fnName]._hf003Hooked = true;
+      }
+    });
+
+    // 5. ロードマップ・地上奪還率の絆Lv.5カウントに主人公も含める
+    if (typeof window.gsGetMiscStats === "function" && !window.gsGetMiscStats._hf003Hooked) {
+      const origStats = window.gsGetMiscStats;
+      window.gsGetMiscStats = function() {
+        const res = origStats.apply(this, arguments);
+        if (res && calcProtagLvFromPts(getProtagPts()) >= 5) {
+          // 既に含まれていない分だけ+1補完
+          const otherCount = Object.keys(window.MF_DATA?.CHARACTERS || {}).filter(id => {
+            if (id === PROTAG_ID) return false;
+            const lv = typeof window.boGetLevel === "function" ? Number(window.boGetLevel(id) || 1) : 1;
+            return lv >= 5;
+          }).length;
+          res.bondMaxCount = Math.max(Number(res.bondMaxCount || 0), otherCount + 1);
+        }
+        return res;
+      };
+      window.gsGetMiscStats._hf003Hooked = true;
+      try { gsGetMiscStats = window.gsGetMiscStats; } catch (_) {}
+    }
+
+    syncProtagTitles(false);
+    injectProtagBondCard();
+  }
+
+  window.hfProtagTalk = hfProtagTalk;
+  window.hfProtagGift = hfProtagGift;
+
+  const boot = () => {
+    installFix003Hooks();
+    setTimeout(installFix003Hooks, 350);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
+
+// ---------------------------------------------------------
+// [FIX #004] Lv.100超えできないバグの完全修正（通常強化連動＆パネル確実表示）
+// ---------------------------------------------------------
+(function fix004_UncappedLv100Unlock() {
+  let _lastOpenedCharId = "";
+
+  function getSafeCharLv(charId) {
+    if (!charId || typeof state === "undefined" || !state) return 1;
+    if (window.MF_UNCAPPED?.getCharLv) return Number(window.MF_UNCAPPED.getCharLv(charId) || 1);
+    return Math.max(1, Number(state.charLevels?.[charId] || 1), Number(state.uncapped?.charLevels?.[charId] || 1));
+  }
+
+  function getSafeCharDupe(charId) {
+    if (!charId || typeof state === "undefined" || !state) return 0;
+    if (window.MF_UNCAPPED?.getCharDupe) return Number(window.MF_UNCAPPED.getCharDupe(charId) || 0);
+    return Math.max(0, Number(state.charDupes?.[charId] || 0), Number(state.uncapped?.charDupes?.[charId] || 0));
+  }
+
+  function getSafeMaxDupe(charId, lv) {
+    if (window.MF_UNCAPPED?.getMaxDupe) return Number(window.MF_UNCAPPED.getMaxDupe(charId, lv) || 5);
+    return lv < 100 ? 5 : 5 + Math.floor((lv - 100) / 10);
+  }
+
+  function detectCharIdInContainer(container) {
+    if (!container) return "";
+    // 1. ボタンの onclick から charId を確実抽出
+    const btns = container.querySelectorAll("[onclick]");
+    for (const b of btns) {
+      const oc = b.getAttribute("onclick") || "";
+      const m = oc.match(/(?:levelUpCharacter|levelUpChar|unlockSkillNode|executeManualLimitBreak|attemptAscensionTrial|ucUpgradeCharLv|ucUpgradeCharDupe)\(\s*['"]([^'"]+)['"]/);
+      if (m && m[1]) return m[1];
+    }
+    // 2. 見出しやテキスト内の隊員名から照合
+    const chars = window.MF_DATA?.CHARACTERS || {};
+    const headText = Array.from(container.querySelectorAll("h2, h3, h4, strong")).slice(0, 6).map(e => e.textContent || "").join(" ");
+    const hit = Object.entries(chars).find(([id, ch]) => ch?.name && headText.includes(ch.name));
+    if (hit) return hit[0];
+    return _lastOpenedCharId || "";
+  }
+
+  function buildUncappedPanelHtml(charId) {
+    const lv = getSafeCharLv(charId);
+    const dupe = getSafeCharDupe(charId);
+    const maxDupe = getSafeMaxDupe(charId, lv);
+    const overLv = Math.max(0, lv - 100);
+    const overDupe = Math.max(0, dupe - 5);
+    const mult = Math.pow(1.035, overLv) * Math.pow(1.15, overDupe);
+
+    const nextLv = lv + 1;
+    const isBreakthrough = nextLv % 10 === 0;
+    const lvCost = {
+      books:   Math.round(80 * Math.pow(1.14, overLv)),
+      cores:   Math.round(15 * Math.pow(1.15, overLv)),
+      crests:  Math.round(12 * Math.pow(1.14, overLv)),
+      credits: Math.round(45000 * Math.pow(1.16, overLv)),
+      rainbow: isBreakthrough ? (1 + Math.floor(Math.max(0, nextLv - 110) / 40)) : 0
+    };
+
+    const dpStep = Math.max(0, dupe - 5);
+    const dpCost = {
+      reqLv:   110 + dpStep * 10,
+      rainbow: 1 + Math.floor(dpStep / 2),
+      crests:  Math.round(150 * Math.pow(1.35, dpStep)),
+      cores:   Math.round(40 * Math.pow(1.30, dpStep)),
+      credits: Math.round(120000 * Math.pow(1.35, dpStep))
+    };
+
+    const canLv =
+      Number(state.expBooks || 0) >= lvCost.books &&
+      Number(state.cores || 0) >= lvCost.cores &&
+      Number(state.arcCrests || 0) >= lvCost.crests &&
+      Number(state.credits || 0) >= lvCost.credits &&
+      Number(state.rainbowCores || 0) >= lvCost.rainbow;
+
+    const dupeReadyByLv = dupe >= 5 && dupe < maxDupe && lv >= dpCost.reqLv;
+    const canDupe =
+      dupeReadyByLv &&
+      Number(state.rainbowCores || 0) >= dpCost.rainbow &&
+      Number(state.arcCrests || 0) >= dpCost.crests &&
+      Number(state.cores || 0) >= dpCost.cores &&
+      Number(state.credits || 0) >= dpCost.credits;
+
+    const curPwr = typeof window.calcCharPower === "function" ? Number(window.calcCharPower(charId) || 0) : 0;
+    const estNextLvPwr = Math.round(curPwr * 1.035);
+    const estNextDpPwr = Math.round(curPwr * 1.15);
+
+    return `
+      <div style="margin-top:10px; padding:10px; border-radius:11px; background:linear-gradient(135deg, rgba(139,70,232,0.22), rgba(0,229,255,0.14)); border:1.5px solid #c77dff; text-align:left;">
+        <div class="top-row" style="margin-bottom:5px;">
+          <strong style="font-size:12px; color:#e9d5ff;">🌌 限界超越育成（Lv.101〜∞ 解放中）</strong>
+          <span class="tag" style="background:#9d4edd; color:#fff;">超越倍率 ×${mult.toFixed(2)}</span>
+        </div>
+        <div style="font-size:10.5px; margin-bottom:7px; font-weight:800;">
+          現在：<strong style="color:#ffd13b;">Lv.${lv}</strong> ｜ 限界突破：<strong style="color:#6fffe9;">+${dupe} / 上限 +${maxDupe}</strong>
+        </div>
+
+        <div style="background:rgba(0,0,0,0.28); border-radius:8px; padding:7px 8px; margin-bottom:7px;">
+          <div class="top-row" style="font-size:11px; margin-bottom:2px;">
+            <strong>⬆️ Lv.${lv} ▶ Lv.${nextLv}${isBreakthrough ? "（⭐凸上限+1！）" : ""}</strong>
+            <span style="color:#6fffe9; font-weight:900;">全ステ +3.5%</span>
+          </div>
+          ${curPwr > 0 ? `<div style="font-size:10px; color:#e2e8f0; margin-bottom:4px;">戦力：${curPwr.toLocaleString()} ▶ <strong style="color:#6fffe9;">${estNextLvPwr.toLocaleString()}</strong></div>` : ""}
+          <div style="font-size:10px; color:var(--muted); margin-bottom:5px; line-height:1.45;">
+            必要：📘${lvCost.books.toLocaleString()} / 💠コア${lvCost.cores.toLocaleString()} / 💠クレスト${lvCost.crests.toLocaleString()} / 🪙${lvCost.credits.toLocaleString()}${lvCost.rainbow ? ` / 🌈虹コア${lvCost.rainbow}` : ""}
+          </div>
+          <button class="btn-xs ${canLv ? "btn-accent2" : ""}" style="width:100%; padding:8px; font-size:11.5px;" ${canLv ? "" : "disabled"} onclick="hfRunUncappedLv('${charId}')">
+            ${canLv ? `🌌 Lv.${nextLv} へ超越強化する！` : "素材が不足しています"}
+          </button>
+        </div>
+
+        <div style="background:rgba(0,0,0,0.28); border-radius:8px; padding:7px 8px;">
+          <div class="top-row" style="font-size:11px; margin-bottom:2px;">
+            <strong>⭐ 超越限界突破（+${dupe} ▶ +${dupe + 1}）</strong>
+            <span style="color:#ffd13b; font-weight:900;">全ステ +15.0%</span>
+          </div>
+          ${dupe < 5 ? `
+            <div style="font-size:10px; color:var(--muted);">※通常の限界突破で完凸（+5）に達すると解放されます。</div>
+          ` : `
+            ${curPwr > 0 ? `<div style="font-size:10px; color:#e2e8f0; margin-bottom:4px;">戦力：${curPwr.toLocaleString()} ▶ <strong style="color:#ffd13b;">${estNextDpPwr.toLocaleString()}</strong></div>` : ""}
+            <div style="font-size:10px; color:var(--muted); margin-bottom:5px; line-height:1.45;">
+              解放条件：Lv.${dpCost.reqLv}以上（現在 Lv.${lv}）<br>
+              必要：🌈虹コア${dpCost.rainbow} / 💠クレスト${dpCost.crests.toLocaleString()} / 💠コア${dpCost.cores.toLocaleString()} / 🪙${dpCost.credits.toLocaleString()}
+            </div>
+            <button class="btn-xs ${canDupe ? "btn-primary" : ""}" style="width:100%; padding:8px; font-size:11.5px;" ${canDupe ? "" : "disabled"} onclick="hfRunUncappedDupe('${charId}')">
+              ${!dupeReadyByLv ? `🔒 Lv.${dpCost.reqLv} 到達で凸+${dupe + 1}解放` : (canDupe ? `⭐ 超越凸 +${dupe + 1} を実行！` : "素材が不足しています")}
+            </button>
+          `}
+        </div>
+      </div>
+    `;
+  }
+
+  function ensureUncappedPanelVisible(preferredCharId = "") {
+    if (typeof state === "undefined" || !state) return;
+
+    // 対象コンテナ候補：開いているモーダル または 表示中の育成/隊員画面の詳細枠
+    const targets = [];
+    const activeModalBox = document.querySelector(".modal-overlay.active .modal-box");
+    if (activeModalBox) targets.push(activeModalBox);
+
+    const activeView = document.querySelector(".view.active[id*='growth'], .view.active[id*='squad'], .view.active[id*='char']");
+    if (activeView) {
+      const detailSub = activeView.querySelector("#char-detail-box, #growth-detail, #squad-detail, .char-detail-panel");
+      if (detailSub) targets.push(detailSub);
+    }
+
+    targets.forEach(box => {
+      const charId = preferredCharId || detectCharIdInContainer(box);
+      if (!charId || !window.MF_DATA?.CHARACTERS?.[charId]) return;
+      const lv = getSafeCharLv(charId);
+      if (lv < 100) return;
+
+      // すでに uncapped_growth.js のパネルがあり Lv>=100 用になっていればスキップ
+      const existingUc = box.querySelector(".uc-char-panel");
+      if (existingUc && existingUc.querySelector("button[onclick*='ucUpgradeCharLv']")) return;
+
+      box.querySelectorAll(".hf-uc-fallback-panel").forEach(el => el.remove());
+      const wrap = document.createElement("div");
+      wrap.className = "hf-uc-fallback-panel";
+      wrap.innerHTML = buildUncappedPanelHtml(charId);
+      box.appendChild(wrap);
+    });
+  }
+
+  function hfRunUncappedLv(charId) {
+    _lastOpenedCharId = charId;
+    if (typeof window.ucUpgradeCharLv === "function") {
+      window.ucUpgradeCharLv(charId);
+    }
+    setTimeout(() => {
+      if (window.MF_HOTFIXES?.forceSyncSquadScreen) window.MF_HOTFIXES.forceSyncSquadScreen();
+      ensureUncappedPanelVisible(charId);
+    }, 50);
+  }
+
+  function hfRunUncappedDupe(charId) {
+    _lastOpenedCharId = charId;
+    if (typeof window.ucUpgradeCharDupe === "function") {
+      window.ucUpgradeCharDupe(charId);
+    }
+    setTimeout(() => {
+      if (window.MF_HOTFIXES?.forceSyncSquadScreen) window.MF_HOTFIXES.forceSyncSquadScreen();
+      ensureUncappedPanelVisible(charId);
+    }, 50);
+  }
+
+  function installFix004Hooks() {
+    // 1. Lv.100到達済みキャラのレベル上限を解放（Lv.1〜99の昇格試練は一切壊さない）
+    ["getCharMaxLevel", "getMaxCharLevel", "getCharLevelCap", "getAscensionMaxLv"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._hf004Hooked) {
+        const orig = window[fnName];
+        window[fnName] = function(charId) {
+          const baseCap = Number(orig.apply(this, arguments) || 100);
+          if (charId && baseCap >= 100 && getSafeCharLv(charId) >= 100) {
+            return 9999;
+          }
+          return baseCap;
+        };
+        window[fnName]._hf004Hooked = true;
+      }
+    });
+
+    // 2. 通常の「Lvアップ」ボタン（levelUpCharacter / levelUpChar）を Lv.100以降は自動で超越強化へ接続
+    ["levelUpCharacter", "levelUpChar", "upgradeCharLevel"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._hf004Hooked) {
+        const orig = window[fnName];
+        window[fnName] = function(charId) {
+          if (charId && getSafeCharLv(charId) >= 100 && typeof window.ucUpgradeCharLv === "function") {
+            hfRunUncappedLv(charId);
+            return;
+          }
+          const r = orig.apply(this, arguments);
+          setTimeout(() => ensureUncappedPanelVisible(charId), 40);
+          return r;
+        };
+        window[fnName]._hf004Hooked = true;
+      }
+    });
+
+    // 3. キャラ詳細・育成画面を開くあらゆる関数で超越パネルを確実に表示
+    [
+      "openCharDetail",
+      "openCharacterDetail",
+      "openCharModal",
+      "showCharDetail",
+      "renderCharDetail",
+      "selectGrowthChar",
+      "renderGrowthView",
+      "renderSquadView"
+    ].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._hf004Hooked) {
+        const orig = window[fnName];
+        window[fnName] = function(arg) {
+          if (typeof arg === "string" && window.MF_DATA?.CHARACTERS?.[arg]) {
+            _lastOpenedCharId = arg;
+          }
+          const r = orig.apply(this, arguments);
+          setTimeout(() => ensureUncappedPanelVisible(typeof arg === "string" ? arg : ""), 45);
+          return r;
+        };
+        window[fnName]._hf004Hooked = true;
+      }
+    });
+
+    // 4. セーブ時に Lv.101以上が 100 に巻き戻されないよう保護
+    if (typeof window.saveGame === "function" && !window.saveGame._hf004Hooked) {
+      const origSave = window.saveGame;
+      window.saveGame = function() {
+        if (typeof state !== "undefined" && state?.uncapped?.charLevels) {
+          state.charLevels = state.charLevels || {};
+          Object.entries(state.uncapped.charLevels).forEach(([id, uLv]) => {
+            if (Number(uLv) > Number(state.charLevels[id] || 1)) {
+              state.charLevels[id] = Number(uLv);
+            }
+          });
+        }
+        return origSave.apply(this, arguments);
+      };
+      window.saveGame._hf004Hooked = true;
+      try { saveGame = window.saveGame; } catch (_) {}
+    }
+  }
+
+  window.hfRunUncappedLv = hfRunUncappedLv;
+  window.hfRunUncappedDupe = hfRunUncappedDupe;
+
+  const boot = () => {
+    installFix004Hooks();
+    setTimeout(installFix004Hooks, 350);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
