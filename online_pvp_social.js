@@ -3388,14 +3388,17 @@
           <div style="font-size:10.5px; margin-bottom:7px;">
             発動共鳴：<strong style="color:${myRes.color};">${myRes.icon} ${myRes.name}</strong>（${myRes.desc}）
           </div>
-        
+          <button class="btn-xs btn-primary" style="width:100%; padding:7px; font-size:11.5px;" onclick="openRankingHubPage('pvp')">🏆 オンライン対戦ランキングを見る</button>
+        </div>
+
+        ${window.MF_PVP_CAREER?.buildArenaCareerPanelHtml?.() || ""}
 
         ${!v.ok ? `
           <div style="padding:8px 10px; margin-bottom:8px; border-radius:9px; border:1.5px solid #f59e0b; background:rgba(245,158,11,0.14); text-align:left; font-size:10.5px;">
             ⚠️ 対戦デッキが未完成です（現在 隊員${v.partyCnt}/${v.reqParty}名・戦術${v.tacticCnt}/${v.reqTactics}枚）。「🃏 24枚デッキ」で整えてください。
           </div>
         ` : ""}
-
+                    
         <div class="card" style="padding:10px; margin-bottom:8px; border:1.5px solid #f59e0b; text-align:left;">
           <div class="top-row" style="margin-bottom:4px;">
             <strong style="font-size:13px;">🏆 ランク戦（自動マッチング）</strong>
