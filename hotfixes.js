@@ -1735,7 +1735,7 @@
 })();
 
 // ---------------------------------------------------------
-// [FIX #012] 単騎制覇実績（R / SR / SSR / UR レア度別）
+// [FIX #012] 単騎制覇実績（完全隠し実績：達成した項目のみ出現）
 // ---------------------------------------------------------
 (function fix012_SoloRarityAchievements() {
   let _obsTimer = null;
@@ -1892,11 +1892,29 @@
     return { isBoss, isCalamity, isEnd, isRadiant, isManual };
   }
 
+  function isSoloAchClaimed(id) {
+    const claimed = state?.claimedAchievements;
+    if (Array.isArray(claimed)) return claimed.includes(id);
+    if (claimed && typeof claimed === "object") return !!claimed[id];
+    return false;
+  }
+
+  function markSoloAchClaimed(id) {
+    if (!state.claimedAchievements) state.claimedAchievements = [];
+    if (Array.isArray(state.claimedAchievements)) {
+      if (!state.claimedAchievements.includes(id)) state.claimedAchievements.push(id);
+    } else if (typeof state.claimedAchievements === "object") {
+      state.claimedAchievements[id] = true;
+    }
+  }
+
   function recordSoloVictory(snapInfo) {
     const party = Array.isArray(state?.party) ? state.party.filter(Boolean) : [];
     if (party.length !== 1) return;
     const stats = ensureSoloStats();
     if (!stats) return;
+
+    const beforeDone = new Set(SOLO_ACHIEVEMENTS.filter(a => a.get() >= a.target).map(a => a.id));
 
     const charId = party[0];
     const rarity = getTrueCharRarity(charId);
@@ -1916,28 +1934,13 @@
       if (isEnd || isRadiant) stats.anyHighEndManualWins += 1;
     }
 
+    const newlyUnlocked = SOLO_ACHIEVEMENTS.filter(a => !beforeDone.has(a.id) && a.get() >= a.target);
+
     if (typeof saveGame === "function") saveGame();
     updateSoloAchHomeBadge();
 
-    const chName = window.MF_DATA?.CHARACTERS?.[charId]?.name || charId;
-    if (isCalamity && isManual && typeof showToast === "function") {
-      showToast(`⚔️ ${rarity} ${chName} 単騎撃破達成！`);
-    }
-  }
-
-  function isSoloAchClaimed(id) {
-    const claimed = state?.claimedAchievements;
-    if (Array.isArray(claimed)) return claimed.includes(id);
-    if (claimed && typeof claimed === "object") return !!claimed[id];
-    return false;
-  }
-
-  function markSoloAchClaimed(id) {
-    if (!state.claimedAchievements) state.claimedAchievements = [];
-    if (Array.isArray(state.claimedAchievements)) {
-      if (!state.claimedAchievements.includes(id)) state.claimedAchievements.push(id);
-    } else if (typeof state.claimedAchievements === "object") {
-      state.claimedAchievements[id] = true;
+    if (newlyUnlocked.length > 0 && typeof showToast === "function") {
+      showToast(`🏆 隠し実績『${newlyUnlocked[0].title}』を達成しました！`);
     }
   }
 
@@ -1950,7 +1953,7 @@
     const ach = SOLO_ACHIEVEMENTS.find(a => a.id === id);
     if (!ach || typeof state === "undefined" || !state) return;
     if (isSoloAchClaimed(id)) return;
-    if (ach.get() < ach.target) { showToast?.("まだ達成条件を満たしていません"); return; }
+    if (ach.get() < ach.target) return;
 
     markSoloAchClaimed(id);
     const rw = ach.reward || {};
@@ -1966,7 +1969,7 @@
     if (typeof saveGame === "function") saveGame();
     if (typeof playSfx === "function") playSfx("win");
     if (typeof renderTopBar === "function") renderTopBar();
-    showToast?.(`🏆 実績達成『${ach.title}』！ ${ach.rewardText} を獲得！`);
+    showToast?.(`🏆 隠し実績『${ach.title}』達成報酬：${ach.rewardText} を獲得！`);
 
     injectSoloAchievementsIntoModal(true);
     updateSoloAchHomeBadge();
@@ -1987,13 +1990,26 @@
     if (!box) return;
 
     const txt = box.textContent || "";
-    const isAchModal = /実績|アチーブメント/.test(txt) && (/受取|達成|報酬|バトル|育成|収集/.test(txt));
-    if (!isAchModal || txt.includes("オンライン総合ランキング") || txt.includes("戦術ブースト")) return;
+    // 戦術報酬ハブの「実績」タブが開いている時だけ対象にする（派遣・週次タブでは非表示）
+    const isAchTab = txt.includes("達成済み") && (txt.includes("戦術報酬ハブ") || txt.includes("実績"));
+    const unlockedList = SOLO_ACHIEVEMENTS.filter(a => a.get() >= a.target || isSoloAchClaimed(a.id));
+
+    // 未達成のみ（0件）または実績タブ以外なら完全非表示
+    if (!isAchTab || unlockedList.length === 0) {
+      box.querySelector("#hf-solo-ach-section")?.remove();
+      return;
+    }
 
     let container = box.querySelector("#hf-solo-ach-section");
     if (container && !forceRedraw) return;
 
-    const scrollTarget = Array.from(box.querySelectorAll("div")).find(d => {
+    // 既存の実績カードが並んでいるスクロール領域の末尾へ自然に追加
+    const sampleCard = Array.from(box.querySelectorAll(".card, div")).find(el => {
+      if (el.closest("#hf-solo-ach-section")) return false;
+      const t = el.textContent || "";
+      return (t.includes("進行中") || t.includes("受取")) && t.length < 220 && el.parentElement;
+    });
+    const scrollTarget = sampleCard?.parentElement || Array.from(box.querySelectorAll("div")).find(d => {
       const st = window.getComputedStyle(d);
       return (st.overflowY === "auto" || st.overflowY === "scroll") && d.clientHeight > 120 && !d.closest("#hf-solo-ach-section");
     }) || box;
@@ -2005,29 +2021,20 @@
       scrollTarget.appendChild(container);
     }
 
-    const doneCount = SOLO_ACHIEVEMENTS.filter(a => a.get() >= a.target).length;
-    const rowsHtml = SOLO_ACHIEVEMENTS.map(a => {
-      const cur = Math.min(a.target, a.get());
-      const done = cur >= a.target;
+    const rowsHtml = unlockedList.map(a => {
       const claimed = isSoloAchClaimed(a.id);
-      const pct = Math.round((cur / a.target) * 100);
       return `
-        <div class="card" style="padding:8px 9px; margin-bottom:6px; border:1.5px solid ${done && !claimed ? "#f59e0b" : "var(--border)"}; opacity:${claimed ? 0.65 : 1};">
+        <div class="card" style="padding:8px 9px; margin-bottom:6px; border:1.5px solid ${!claimed ? "#f59e0b" : "var(--border)"}; opacity:${claimed ? 0.65 : 1};">
           <div class="top-row" style="gap:5px; margin-bottom:3px;">
             <strong style="font-size:11.5px;">${a.title}</strong>
             <span class="tag" style="background:${getRarityBadgeColor(a.rarityTag)}; color:#fff; font-weight:900; font-size:9.5px; flex-shrink:0;">${a.rarityTag}</span>
           </div>
           <div style="font-size:10px; color:var(--muted); margin-bottom:5px;">${a.desc}</div>
-          <div class="gauge-bar" style="height:5px; margin-bottom:5px;">
-            <div style="width:${pct}%; background:${done ? "#10b981" : "#8b5cf6"};"></div>
-          </div>
           <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:10px;">
-            <span>進捗：<strong>${cur}/${a.target}</strong> ｜ 報酬：<strong>${a.rewardText}</strong></span>
+            <span>報酬：<strong>${a.rewardText}</strong></span>
             ${claimed
               ? `<span class="tag" style="flex-shrink:0;">受取済</span>`
-              : (done
-                ? `<button class="btn-xs btn-accent2" style="flex-shrink:0; padding:4px 8px;" onclick="hfClaimSoloAchievement('${a.id}')">🎁 受取</button>`
-                : `<span style="color:var(--muted); flex-shrink:0;">未達成</span>`)}
+              : `<button class="btn-xs btn-accent2" style="flex-shrink:0; padding:4px 8px;" onclick="hfClaimSoloAchievement('${a.id}')">🎁 受取</button>`}
           </div>
         </div>
       `;
@@ -2035,8 +2042,8 @@
 
     container.innerHTML = `
       <div class="top-row" style="margin-bottom:6px;">
-        <strong style="font-size:12.5px; color:#7c3aed;">⚔️ 単騎制覇実績</strong>
-        <span class="tag" style="background:#7c3aed; color:#fff; font-weight:900;">${doneCount} / ${SOLO_ACHIEVEMENTS.length}</span>
+        <strong style="font-size:12px; color:#7c3aed;">⚔️ 隠し実績</strong>
+        <span class="tag" style="background:#7c3aed; color:#fff; font-weight:900;">${unlockedList.length} 達成</span>
       </div>
       ${rowsHtml}
     `;
@@ -2244,106 +2251,123 @@
 })();
 
 // ---------------------------------------------------------
-// [FIX #014] ゲーム内攻略ウィキを最新仕様へ完全アップデート
+// [FIX #014] 攻略ウィキ最新化（隠し要素は到達者のみ表示・ネタバレ完全防止）
 // ---------------------------------------------------------
 (function fix014_LatestWikiUpdater() {
   let _wikiObsTimer = null;
   let _isUpdatingWiki = false;
 
-  const LATEST_WIKI_SECTIONS = [
-    {
-      id: "wiki_latest_growth",
-      icon: "🌌",
-      title: "限界超越・覚醒・絆",
-      items: [
-        {
-          q: "Lv.100以降の限界超越と超越限界突破について",
-          a: "隊員がLv.100に到達すると限界超越育成が解放され、作戦記録・元素コア・スタークレスト・クレジットを用いてLv.101以降もどこまでも強化できます。10レベル上昇するごとに虹の共鳴コアが必要になり、同時に限界突破の上限も1段階ずつ解放されます。戦術カードもLv.5到達後から限界超越でさらなる強化が可能です。"
-        },
-        {
-          q: "極・覚醒と超極・覚醒の解放条件",
-          a: "極・覚醒にはLv.100・スキルツリー全解放・絆Lv.5以上に加え、対象隊員1人による★★★災厄以上の手動撃破が必要です。超極・覚醒は極・覚醒済み・完凸・絆Lv.20に加え、対象隊員1人による★★★★終焉の手動撃破、および異なる3体の★★★★終焉ボスを12ターン以内・部位破壊ありで手動撃破する超絶試練を達成することで解放されます。"
-        },
-        {
-          q: "隊長の絆レベルと単騎制覇実績",
-          a: "仲間隊員だけでなく主人公も絆レベルを最大Lv.20まで深められ、拠点の絆画面で語らうことやアーク花のブーケ贈呈、バトル勝利によって絆ポイントが蓄積し専用称号が解放されます。また実績にはR・SR・SSR・URそれぞれのレアリティで隊員1人による撃破を称える単騎制覇実績が用意されています。"
-        }
-      ]
-    },
-    {
-      id: "wiki_latest_deck_shop",
-      icon: "🃏",
-      title: "デッキ・小隊・補給ショップ",
-      items: [
-        {
-          q: "編成人数による固定カード枚数とデッキ合計枚数",
-          a: "バトル時のデッキには、編成している隊員1人につき3枚の固定カードが自動で組み込まれます。これに戦術カードを8〜28枚加えたものが総枚数となり、1人編成なら11〜31枚、2人編成なら14〜34枚、3人編成なら17〜37枚、4人編成なら20〜40枚で構成されます。"
-        },
-        {
-          q: "小隊プリセット機能",
-          a: "隊員編成とマイデッキの組み合わせを最大5枠まで保存でき、拠点や編成画面から1タップで切り替えられます。周回用・単騎試練用・極限レイド用などの編成を使い分けるのに便利です。"
-        },
-        {
-          q: "補給ショップの品揃え更新とマンスリーパス",
-          a: "日替わり補給は毎日0時に切り替わります。手動での品揃え更新は1日の中で回数を重ねるごとに必要クレジットが2倍ずつ増加し、翌0時にリセットされます。フロンティア・マンスリーパスでは毎日💎25・戦術パック券×1・予備EN+100を受け取れるほか、累計7日・15日・30日の節目報酬を獲得できます。"
-        }
-      ]
-    },
-    {
-      id: "wiki_latest_endgame",
-      icon: "🏆",
-      title: "極限作戦の深層・ランキング",
-      items: [
-        {
-          q: "極限レイドの超越スコア評価",
-          a: "極限レイドの最終隠しランクに到達すると、その先へ続く超越スコア評価が解放されます。2,000万ダメージを起点に記録を伸ばすほどランクが無限に昇格し、初到達ごとに結晶石とスタークレスト、5段階ごとに虹の共鳴コアと限定称号を獲得できます。"
-        },
-        {
-          q: "終焉アビス・エンドレスラッシュ",
-          a: "無限の瘴霧タワー100階踏破と極限レイド最終隠しランクをともに制覇した隊長にのみ開かれる無限ボス連戦モードです。EN消費ゼロで出撃でき、HPとEXゲージを引き継ぎながら1WAVE撃破ごとに3択の戦術ブーストを選んで限界へ挑みます。5WAVEごとの節目報酬と、1日3回までの帰還報酬2倍枠があります。"
-        },
-        {
-          q: "オンライン総合ランキングと新着通知",
-          a: "極限作戦画面のランキングボタンから、無限タワー最高到達階・極限レイド最高ダメージ・終焉アビス最高WAVE・主力小隊総戦力の4部門で全国の隊長と記録を競えます。他プレイヤーの記録更新や掲示板の新着通知がある場合は、該当ボタンに赤い通知マークが点灯します。"
-        }
-      ]
+  function getProgressFlags() {
+    if (typeof state === "undefined" || !state) {
+      return { hasLv100: false, raidUnlocked: false, abyssUnlocked: false };
     }
-  ];
+    const lvMap = { ...(state.charLevels || {}), ...(state.uncapped?.charLevels || {}) };
+    const hasLv100 = Object.values(lvMap).some(v => Number(v || 0) >= 100);
 
-  // 1. WIKI_SECTIONS 配列へ直接追加（wiki.js が公開配列を使っている場合）
-  function mergeIntoWikiArray() {
-    let arr = null;
-    try {
-      if (typeof WIKI_SECTIONS !== "undefined" && Array.isArray(WIKI_SECTIONS)) arr = WIKI_SECTIONS;
-      else if (Array.isArray(window.WIKI_SECTIONS)) arr = window.WIKI_SECTIONS;
-    } catch (_) {}
-    if (!arr) return false;
+    const eg = state.endgame || {};
+    const rd = (state.raid && typeof state.raid === "object") ? state.raid : {};
+    const tw = (state.tower && typeof state.tower === "object") ? state.tower : {};
 
-    let added = false;
-    LATEST_WIKI_SECTIONS.forEach(sec => {
-      if (!arr.some(s => s && s.id === sec.id)) {
-        arr.push(sec);
-        added = true;
-      }
-    });
-    return added;
+    const bestRaid = Math.max(
+      0,
+      Number(eg.raidBestScore || 0), Number(eg.raidBest || 0), Number(eg.raidBestDamage || 0),
+      Number(rd.bestScore || 0), Number(rd.bestDamage || 0),
+      Number(state.raidBestScore || 0), Number(state.raidBestDamage || 0)
+    );
+    const bestFloor = Math.max(
+      0,
+      Number(eg.towerClearedFloor || 0), Number(eg.towerBest || 0), Number(eg.towerMaxFloor || 0),
+      Number(tw.clearedFloor || 0), Number(tw.maxFloor || 0),
+      Number(state.towerClearedFloor || 0), Number(state.towerMaxFloor || 0)
+    );
+
+    const raidUnlocked = bestRaid >= 11000000 || Number(state.endgameInf?.raidBeyondTier || 0) > 0;
+    const abyssUnlocked = (bestFloor >= 100 && bestRaid >= 11000000) || Number(state.endgameInf?.abyssBestWave || 0) > 0;
+    return { hasLv100, raidUnlocked, abyssUnlocked };
   }
 
-  // 2. 既存ウィキ画面内の古い表記を最新仕様へ自動補正＆セクション未反映時のDOM補完
+  function buildAllowedWikiSections() {
+    const { hasLv100, raidUnlocked, abyssUnlocked } = getProgressFlags();
+
+    const growthItems = [];
+    if (hasLv100) {
+      growthItems.push({
+        q: "Lv.100以降の限界超越と超越限界突破について",
+        a: "隊員がLv.100に到達すると限界超越育成が解放され、作戦記録・元素コア・スタークレスト・クレジットを用いてLv.101以降も強化できます。10レベル上昇するごとに虹の共鳴コアが必要になり、同時に限界突破の上限も1段階ずつ解放されます。戦術カードもLv.5到達後から限界超越が可能です。"
+      });
+    }
+    growthItems.push(
+      {
+        q: "極・覚醒と超極・覚醒の解放条件",
+        a: "極・覚醒にはLv.100・スキルツリー全解放・絆Lv.5以上に加え、対象隊員1人による★★★災厄以上の手動撃破が必要です。超極・覚醒は極・覚醒済み・完凸・絆Lv.20に加え、対象隊員1人による★★★★終焉の手動撃破、および異なる3体の★★★★終焉ボスを12ターン以内・部位破壊ありで手動撃破する超絶試練を達成することで解放されます。"
+      },
+      {
+        q: "隊長の絆レベルについて",
+        a: "仲間隊員だけでなく主人公も絆レベルを最大Lv.20まで深められ、拠点の絆画面で語らうことやアーク花のブーケ贈呈、バトル勝利によって絆ポイントが蓄積し専用称号が解放されます。"
+      }
+    );
+
+    const endgameItems = [
+      {
+        q: "オンライン総合ランキングと新着通知",
+        a: "極限作戦画面のランキングボタンから、無限タワー最高到達階・極限レイド最高ダメージ・主力小隊総戦力などで全国の隊長と記録を競えます。他プレイヤーの記録更新や掲示板の新着通知がある場合は、該当ボタンに赤い通知マークが点灯します。"
+      }
+    ];
+    if (raidUnlocked) {
+      endgameItems.push({
+        q: "極限レイドの超越スコア評価",
+        a: "2,000万ダメージを起点に記録を伸ばすほどランクが無限に昇格し、初到達ごとに結晶石とスタークレスト、5段階ごとに虹の共鳴コアと限定称号を獲得できます。"
+      });
+    }
+    if (abyssUnlocked) {
+      endgameItems.push({
+        q: "終焉アビス・エンドレスラッシュ",
+        a: "EN消費ゼロで出撃できる無限ボス連戦モードです。HPとEXゲージを引き継ぎながら1WAVE撃破ごとに3択の戦術ブーストを選んで限界へ挑めます。5WAVEごとの節目報酬と、1日3回までの帰還報酬2倍枠があります。"
+      });
+    }
+
+    return [
+      {
+        id: "wiki_latest_growth",
+        icon: "✨",
+        title: "覚醒・絆・育成ガイド",
+        items: growthItems
+      },
+      {
+        id: "wiki_latest_deck_shop",
+        icon: "🃏",
+        title: "デッキ・小隊・補給ショップ",
+        items: [
+          {
+            q: "編成人数による固定カード枚数とデッキ合計枚数",
+            a: "バトル時のデッキには、編成している隊員1人につき3枚の固定カードが自動で組み込まれます。これに戦術カードを8〜28枚加えたものが総枚数となり、1人編成なら11〜31枚、2人編成なら14〜34枚、3人編成なら17〜37枚、4人編成なら20〜40枚で構成されます。"
+          },
+          {
+            q: "小隊プリセット機能",
+            a: "隊員編成とマイデッキの組み合わせを最大5枠まで保存でき、拠点や編成画面から1タップで切り替えられます。"
+          },
+          {
+            q: "補給ショップの品揃え更新とマンスリーパス",
+            a: "日替わり補給は毎日0時に切り替わります。手動での品揃え更新は1日の中で回数を重ねるごとに必要クレジットが2倍ずつ増加し、翌0時にリセットされます。フロンティア・マンスリーパスでは毎日💎25・戦術パック券×1・予備EN+100を受け取れるほか、累計7日・15日・30日の節目報酬を獲得できます。"
+          }
+        ]
+      },
+      {
+        id: "wiki_latest_endgame",
+        icon: "🏆",
+        title: "極限作戦・ランキング",
+        items: endgameItems
+      }
+    ];
+  }
+
   function syncWikiScreen() {
     if (_isUpdatingWiki) return;
-    const wikiView =
-      document.getElementById("view-wiki") ||
-      Array.from(document.querySelectorAll(".modal-overlay.active .modal-box, [id^='view-']")).find(el => {
-        if (el.offsetParent === null) return false;
-        const t = el.textContent || "";
-        return /攻略ウィキ|攻略ガイド|ミアズマ.*ウィキ|フロンティア.*辞典/.test(t);
-      });
+    const wikiView = document.getElementById("view-wiki");
     if (!wikiView || wikiView.offsetParent === null) return;
 
     _isUpdatingWiki = true;
     try {
-      // 古い記述を最新仕様へ自動書き換え
       const walker = document.createTreeWalker(wikiView, NodeFilter.SHOW_TEXT, null);
       let node;
       while ((node = walker.nextNode())) {
@@ -2357,14 +2381,20 @@
         if (next !== v) node.nodeValue = next;
       }
 
-      // WIKI_SECTIONS に直接入ったか確認し、画面上にまだ出ていない場合だけウィキ末尾へ自然統合
-      const hasMergedTab = (wikiView.textContent || "").includes("限界超越・覚醒・絆");
-      if (!hasMergedTab && !wikiView.querySelector("#hf-wiki-latest-hub")) {
-        const hub = document.createElement("div");
+      const sections = buildAllowedWikiSections();
+      const sig = sections.map(s => `${s.id}:${s.items.length}`).join("|");
+
+      let hub = wikiView.querySelector("#hf-wiki-latest-hub");
+      if (!hub) {
+        hub = document.createElement("div");
         hub.id = "hf-wiki-latest-hub";
         hub.style.cssText = "margin-top:12px; display:flex; flex-direction:column; gap:8px; text-align:left;";
+        wikiView.appendChild(hub);
+      }
 
-        hub.innerHTML = LATEST_WIKI_SECTIONS.map(sec => `
+      if (hub.dataset.sig !== sig) {
+        hub.dataset.sig = sig;
+        hub.innerHTML = sections.map(sec => `
           <div class="card" style="padding:10px; border:1.5px solid var(--border);">
             <div style="font-size:13px; font-weight:900; margin-bottom:6px; color:var(--accent);">
               ${sec.icon} ${sec.title}
@@ -2377,8 +2407,6 @@
             `).join("")}
           </div>
         `).join("");
-
-        wikiView.appendChild(hub);
       }
     } finally {
       _isUpdatingWiki = false;
@@ -2386,13 +2414,10 @@
   }
 
   function installFix014() {
-    mergeIntoWikiArray();
-
     ["renderWikiView", "openWikiModal", "switchView"].forEach(fnName => {
       if (typeof window[fnName] === "function" && !window[fnName]._hf014WikiHooked) {
         const orig = window[fnName];
         window[fnName] = function() {
-          mergeIntoWikiArray();
           const r = orig.apply(this, arguments);
           setTimeout(syncWikiScreen, 40);
           return r;
