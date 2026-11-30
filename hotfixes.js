@@ -1617,16 +1617,14 @@
 })();
 
 // ---------------------------------------------------------
-// [FIX #011] 極・覚醒／超極・覚醒の試練を「そのキャラ1人（単騎）で」限定に変更
+// [FIX #011] 極・覚醒／超極・覚醒の試練を隊員1人限定に変更
 // ---------------------------------------------------------
 (function fix011_SoloOnlyAwakeningTrials() {
   let _obsTimer = null;
   let _isRewriting = false;
 
-  // 試練データを保持している可能性のある state キーを安全にスナップショット
   function isTrialStorageKey(key) {
     if (!key) return false;
-    // すでに解放済みの覚醒ステータス本体は保護する
     if (/^(?:awakenedChars|ultraAwakenedChars|claimedAchievements|unlockedTitles)$/i.test(key)) return false;
     return /^(?:extremeTrials|kiwamiTrials|ultraTrials|awakenTrials|charTrials|extremeTrialClears|ultraTrialBosses|superTrials)$/i.test(key) ||
       /(?:extreme|kiwami|ultra|awaken).*trial|trial.*(?:extreme|kiwami|ultra|awaken)/i.test(key);
@@ -1661,21 +1659,19 @@
   function isCurrentBattleSolo() {
     const party = Array.isArray(state?.party) ? state.party.filter(Boolean) : [];
     if (party.length !== 1) return false;
-    if (typeof btl !== "undefined" && btl && Array.isArray(btl.members) && btl.members.length > 1) {
-      return false;
-    }
+    if (typeof btl !== "undefined" && btl && Array.isArray(btl.members) && btl.members.length > 1) return false;
     return true;
   }
 
-  // 隊員詳細の覚醒条件テキストを「単騎（1人）」表記へ統一
-  function rewriteAwakeningTrialLabels() {
+  function rewriteUiLabelsNaturally() {
     if (_isRewriting) return;
     _isRewriting = true;
     try {
+      // 覚醒試練の条件文を自然な「この隊員1人で」表記へ統一
       const cards = Array.from(document.querySelectorAll(".card, section, div")).filter(el => {
         if (el.offsetParent === null) return false;
         const t = el.textContent || "";
-        return (t.includes("極の試練") || t.includes("超極の試練") || t.includes("超絶試練")) && t.length < 1800;
+        return (t.includes("極の試練") || t.includes("超極の試練") || t.includes("超絶試練") || t.includes("限界超越育成")) && t.length < 2000;
       });
 
       cards.forEach(box => {
@@ -1684,15 +1680,17 @@
         while ((node = walker.nextNode())) {
           const v = node.nodeValue || "";
           let next = v;
-          if (next.includes("この隊員を編成して")) {
-            next = next.replace(/この隊員を編成して/g, "この隊員1人（単騎）で");
-          }
-          if (next.includes("異なる3体の★★★★終焉ボスを『手動・12T以内・部位破壊あり』で撃破") && !next.includes("単騎")) {
+          next = next.replace(/この隊員を編成して/g, "この隊員1人で");
+          next = next.replace(/この隊員1人（単騎）で/g, "この隊員1人で");
+          if (next.includes("異なる3体の★★★★終焉ボスを『手動・12T以内・部位破壊あり』で撃破") && !next.includes("この隊員1人で")) {
             next = next.replace(
               "異なる3体の★★★★終焉ボスを『手動・12T以内・部位破壊あり』で撃破",
-              "この隊員1人（単騎）で異なる3体の★★★★終焉ボスを『手動・12T以内・部位破壊あり』で撃破"
+              "この隊員1人で異なる3体の★★★★終焉ボスを『手動・12T以内・部位破壊あり』で撃破"
             );
           }
+          // 限界超越パネルのメタ的なカッコ書きもスッキリ整理
+          next = next.replace(/青天井・限界超越育成（上限なし ∞）/g, "限界超越育成");
+          next = next.replace(/限界超越育成（Lv\.101〜∞ 解放中）/g, "限界超越育成");
           if (next !== v) node.nodeValue = next;
         }
       });
@@ -1707,15 +1705,10 @@
       const wrappedFinish = function(isWin) {
         const solo = isCurrentBattleSolo();
         const trialSnap = (!solo && isWin) ? snapshotTrialState() : null;
-
         const res = origFinish.apply(this, arguments);
-
-        // 2人以上編成での勝利だった場合、極・超極の試練進捗だけロールバックして単騎限定を徹底
         if (isWin && !solo && trialSnap) {
           const reverted = restoreTrialState(trialSnap);
-          if (reverted && typeof saveGame === "function") {
-            try { saveGame(); } catch (_) {}
-          }
+          if (reverted && typeof saveGame === "function") try { saveGame(); } catch (_) {}
         }
         return res;
       };
@@ -1728,24 +1721,21 @@
       const obs = new MutationObserver(() => {
         if (_isRewriting) return;
         if (_obsTimer) clearTimeout(_obsTimer);
-        _obsTimer = setTimeout(rewriteAwakeningTrialLabels, 60);
+        _obsTimer = setTimeout(rewriteUiLabelsNaturally, 60);
       });
       obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style"] });
       document._hf011Obs = obs;
     }
-    rewriteAwakeningTrialLabels();
+    rewriteUiLabelsNaturally();
   }
 
-  const boot = () => {
-    installFix011();
-    setTimeout(installFix011, 350);
-  };
+  const boot = () => { installFix011(); setTimeout(installFix011, 350); };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();
 
 // ---------------------------------------------------------
-// [FIX #012] 実績に「キャラ1人（単騎）で」（R / SR / SSR / UR レア度別）を10種追加
+// [FIX #012] 単騎制覇実績（R / SR / SSR / UR レア度別）
 // ---------------------------------------------------------
 (function fix012_SoloRarityAchievements() {
   let _obsTimer = null;
@@ -1783,8 +1773,8 @@
     {
       id: "solo_any_first",
       rarityTag: "全レア",
-      title: "⚔️ 孤高の初陣（単騎勝利）",
-      desc: "任意の隊員1人（単騎）でバトルに勝利する",
+      title: "⚔️ 孤高の初陣",
+      desc: "隊員1人でバトルに勝利する",
       target: 1,
       get: () => Number(ensureSoloStats()?.totalWins || 0),
       reward: { gems: 100 },
@@ -1792,9 +1782,9 @@
     },
     {
       id: "solo_r_boss",
-      rarityTag: "R限定",
-      title: "🛡️ 【R単騎】下克上の証",
-      desc: "R隊員1人（単騎）でボス戦に勝利する",
+      rarityTag: "R",
+      title: "🛡️ 下克上の証",
+      desc: "R隊員1人でボス戦に勝利する",
       target: 1,
       get: () => Number(ensureSoloStats()?.rBossWins || 0),
       reward: { gems: 150, crests: 20 },
@@ -1802,9 +1792,9 @@
     },
     {
       id: "solo_r_calamity",
-      rarityTag: "R限定",
-      title: "🔥 【R単騎】凡骨の奇蹟",
-      desc: "R隊員1人（単騎）で★★★災厄以上を手動撃破する",
+      rarityTag: "R",
+      title: "🔥 凡骨の奇蹟",
+      desc: "R隊員1人で★★★災厄以上を手動撃破する",
       target: 1,
       get: () => Number(ensureSoloStats()?.rCalamityManualWins || 0),
       reward: { gems: 300, crests: 40, title: "🔥 R単騎の奇蹟" },
@@ -1812,9 +1802,9 @@
     },
     {
       id: "solo_sr_calamity",
-      rarityTag: "SR限定",
-      title: "⚡ 【SR単騎】精鋭の証明",
-      desc: "SR隊員1人（単騎）で★★★災厄以上を手動撃破する",
+      rarityTag: "SR",
+      title: "⚡ 精鋭の証明",
+      desc: "SR隊員1人で★★★災厄以上を手動撃破する",
       target: 1,
       get: () => Number(ensureSoloStats()?.srCalamityManualWins || 0),
       reward: { gems: 250, crests: 30 },
@@ -1822,9 +1812,9 @@
     },
     {
       id: "solo_sr_end",
-      rarityTag: "SR限定",
-      title: "🌟 【SR単騎】限界突破の極み",
-      desc: "SR隊員1人（単騎）で★★★★終焉を手動撃破する",
+      rarityTag: "SR",
+      title: "🌟 限界突破の極み",
+      desc: "SR隊員1人で★★★★終焉を手動撃破する",
       target: 1,
       get: () => Number(ensureSoloStats()?.srEndManualWins || 0),
       reward: { gems: 400, rainbow: 1, title: "⚡ SR単騎の極み" },
@@ -1832,9 +1822,9 @@
     },
     {
       id: "solo_ssr_calamity",
-      rarityTag: "SSR限定",
-      title: "💠 【SSR単騎】孤高のエース",
-      desc: "SSR隊員1人（単騎）で★★★災厄以上を手動撃破する",
+      rarityTag: "SSR",
+      title: "💠 孤高のエース",
+      desc: "SSR隊員1人で★★★災厄以上を手動撃破する",
       target: 1,
       get: () => Number(ensureSoloStats()?.ssrCalamityManualWins || 0),
       reward: { gems: 200, crests: 25 },
@@ -1842,9 +1832,9 @@
     },
     {
       id: "solo_ssr_end",
-      rarityTag: "SSR限定",
-      title: "👑 【SSR単騎】終焉を征す者",
-      desc: "SSR隊員1人（単騎）で★★★★終焉を手動撃破する",
+      rarityTag: "SSR",
+      title: "👑 終焉を征す者",
+      desc: "SSR隊員1人で★★★★終焉を手動撃破する",
       target: 1,
       get: () => Number(ensureSoloStats()?.ssrEndManualWins || 0),
       reward: { gems: 350, crests: 50, title: "👑 SSR単騎の覇者" },
@@ -1852,9 +1842,9 @@
     },
     {
       id: "solo_ur_end",
-      rarityTag: "UR限定",
-      title: "🌌 【UR単騎】絶対強者の降臨",
-      desc: "UR隊員1人（単騎）で★★★★終焉を手動撃破する",
+      rarityTag: "UR",
+      title: "🌌 絶対強者の降臨",
+      desc: "UR隊員1人で★★★★終焉を手動撃破する",
       target: 1,
       get: () => Number(ensureSoloStats()?.urEndManualWins || 0),
       reward: { gems: 300, crests: 40 },
@@ -1862,9 +1852,9 @@
     },
     {
       id: "solo_ur_radiant",
-      rarityTag: "UR限定",
-      title: "✨ 【UR単騎】融光種・単騎討伐",
-      desc: "UR隊員1人（単騎）で融光種ボスを手動撃破する",
+      rarityTag: "UR",
+      title: "✨ 融光種・単騎討伐",
+      desc: "UR隊員1人で融光種ボスを手動撃破する",
       target: 1,
       get: () => Number(ensureSoloStats()?.urRadiantManualWins || 0),
       reward: { gems: 450, rainbow: 1, title: "🌌 UR単騎・融光斬り" },
@@ -1874,7 +1864,7 @@
       id: "solo_legend_5",
       rarityTag: "全レア",
       title: "♾️ 孤高の単騎伝説",
-      desc: "任意の隊員1人（単騎）で★★★★終焉または融光種を通算5回手動撃破する",
+      desc: "隊員1人で★★★★終焉または融光種を通算5回手動撃破する",
       target: 5,
       get: () => Number(ensureSoloStats()?.anyHighEndManualWins || 0),
       reward: { gems: 500, rainbow: 2, title: "♾️ 孤高の単騎伝説" },
@@ -1893,18 +1883,12 @@
       btl?.enemyName, btl?.title, ctx.title, ctx.difficulty, ctx.tier
     ].filter(Boolean).join(" ");
 
-    const starNum = Math.max(
-      Number(enemyObj.stars || 0),
-      Number(enemyObj.tier || 0),
-      Number(ctx.stars || 0),
-      Number(ctx.tier || 0)
-    );
+    const starNum = Math.max(Number(enemyObj.stars || 0), Number(enemyObj.tier || 0), Number(ctx.stars || 0), Number(ctx.tier || 0));
     const isRadiant = !!(enemyObj.isRadiant || /融光/.test(labelText));
     const isEnd = isRadiant || starNum >= 4 || /終焉|★★★★/.test(labelText);
     const isCalamity = isEnd || starNum >= 3 || /災厄|★★★/.test(labelText);
     const isBoss = isCalamity || !!(enemyObj.isBoss || (Array.isArray(enemyObj.parts) && enemyObj.parts.length > 0) || /主霧獣|ボス/.test(labelText));
     const isManual = !(typeof btl !== "undefined" && btl && (btl.isAuto || btl.auto || btl.autoUsed || btl.usedAuto));
-
     return { isBoss, isCalamity, isEnd, isRadiant, isManual };
   }
 
@@ -1937,7 +1921,7 @@
 
     const chName = window.MF_DATA?.CHARACTERS?.[charId]?.name || charId;
     if (isCalamity && isManual && typeof showToast === "function") {
-      showToast(`⚔️ 【${rarity}単騎】${chName} 1人で撃破達成！`);
+      showToast(`⚔️ ${rarity} ${chName} 単騎撃破達成！`);
     }
   }
 
@@ -1966,10 +1950,7 @@
     const ach = SOLO_ACHIEVEMENTS.find(a => a.id === id);
     if (!ach || typeof state === "undefined" || !state) return;
     if (isSoloAchClaimed(id)) return;
-    if (ach.get() < ach.target) {
-      showToast?.("まだ達成条件を満たしていません");
-      return;
-    }
+    if (ach.get() < ach.target) { showToast?.("まだ達成条件を満たしていません"); return; }
 
     markSoloAchClaimed(id);
     const rw = ach.reward || {};
@@ -1992,10 +1973,10 @@
   }
 
   function getRarityBadgeColor(tag) {
-    if (tag.includes("UR"))  return "linear-gradient(135deg,#9333ea,#ec4899)";
-    if (tag.includes("SSR")) return "linear-gradient(135deg,#f59e0b,#ef4444)";
-    if (tag.includes("SR"))  return "linear-gradient(135deg,#3b82f6,#06b6d4)";
-    if (tag.includes("R限定")) return "linear-gradient(135deg,#10b981,#14b8a6)";
+    if (tag === "UR")  return "linear-gradient(135deg,#9333ea,#ec4899)";
+    if (tag === "SSR") return "linear-gradient(135deg,#f59e0b,#ef4444)";
+    if (tag === "SR")  return "linear-gradient(135deg,#3b82f6,#06b6d4)";
+    if (tag === "R")   return "linear-gradient(135deg,#10b981,#14b8a6)";
     return "#64748b";
   }
 
@@ -2006,17 +1987,12 @@
     if (!box) return;
 
     const txt = box.textContent || "";
-    // 実績モーダル（reward_hub の実績画面）かどうかを判定
     const isAchModal = /実績|アチーブメント/.test(txt) && (/受取|達成|報酬|バトル|育成|収集/.test(txt));
-    if (!isAchModal) return;
-
-    // 実績以外のタブ（デイリー任務やショップ等）が開いている場合は除外
-    if (txt.includes("オンライン総合ランキング") || txt.includes("戦術ブースト")) return;
+    if (!isAchModal || txt.includes("オンライン総合ランキング") || txt.includes("戦術ブースト")) return;
 
     let container = box.querySelector("#hf-solo-ach-section");
     if (container && !forceRedraw) return;
 
-    // スクロール可能な一覧コンテナがあればそこへ、なければ modal-box 末尾へ差し込む
     const scrollTarget = Array.from(box.querySelectorAll("div")).find(d => {
       const st = window.getComputedStyle(d);
       return (st.overflowY === "auto" || st.overflowY === "scroll") && d.clientHeight > 120 && !d.closest("#hf-solo-ach-section");
@@ -2059,7 +2035,7 @@
 
     container.innerHTML = `
       <div class="top-row" style="margin-bottom:6px;">
-        <strong style="font-size:12.5px; color:#7c3aed;">⚔️ 単騎（キャラ1人）制覇実績（レア度別）</strong>
+        <strong style="font-size:12.5px; color:#7c3aed;">⚔️ 単騎制覇実績</strong>
         <span class="tag" style="background:#7c3aed; color:#fff; font-weight:900;">${doneCount} / ${SOLO_ACHIEVEMENTS.length}</span>
       </div>
       ${rowsHtml}
@@ -2089,9 +2065,7 @@
         const isSolo = Array.isArray(state?.party) && state.party.filter(Boolean).length === 1;
         const snapInfo = (isWin && isSolo) ? analyzeCurrentEnemyInfo() : null;
         const res = origFin.apply(this, arguments);
-        if (isWin && isSolo && snapInfo) {
-          recordSoloVictory(snapInfo);
-        }
+        if (isWin && isSolo && snapInfo) recordSoloVictory(snapInfo);
         return res;
       };
       wrappedFin._hf012SoloAchHooked = true;
@@ -2128,24 +2102,20 @@
 
   window.hfClaimSoloAchievement = hfClaimSoloAchievement;
 
-  const boot = () => {
-    installFix012();
-    setTimeout(installFix012, 380);
-  };
+  const boot = () => { installFix012(); setTimeout(installFix012, 380); };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();
 
 // ---------------------------------------------------------
-// [FIX #013] カード編成ページの固有カード枚数・合計枚数を編成人数へ完全連動
+// [FIX #013] マイデッキ画面の上下表記を編成人数へ直接・完全同期（別枠なし）
 // ---------------------------------------------------------
-(function fix013_DynamicDeckUniqueCardCount() {
+(function fix013_DirectDeckCountSync() {
   let _deckObsTimer = null;
   let _isSyncingDeck = false;
 
   function getSelectedTacticCardCount() {
     if (typeof state === "undefined" || !state) return 0;
-    // アクティブデッキ（配列 or マップ）から戦術カード枚数を算出
     let deckObj = null;
     if (Array.isArray(state.decks) && state.decks.length > 0) {
       const idx = Math.max(0, Number(state.activeDeckIdx ?? state.currentDeckIdx ?? 0));
@@ -2154,7 +2124,6 @@
     } else {
       deckObj = state.activeDeck || state.deck || state.tacticDeck;
     }
-
     if (Array.isArray(deckObj)) return deckObj.filter(Boolean).length;
     if (deckObj && typeof deckObj === "object") {
       return Object.values(deckObj).reduce((sum, n) => sum + Math.max(0, Number(n || 0)), 0);
@@ -2167,7 +2136,6 @@
     const partyCount = Math.max(1, party.length);
     const tacticCount = getSelectedTacticCardCount();
 
-    // 1人あたり3枚の固有カードを基準とし、buildActiveDeck() からも実測で照合
     let uniqueCount = partyCount * 3;
     if (typeof window.buildActiveDeck === "function") {
       try {
@@ -2179,10 +2147,14 @@
       } catch (_) {}
     }
 
-    const totalCount = uniqueCount + tacticCount;
-    const minTotal = uniqueCount + 8;
-    const maxTotal = uniqueCount + 28;
-    return { partyCount, uniqueCount, tacticCount, totalCount, minTotal, maxTotal };
+    return {
+      partyCount,
+      uniqueCount,
+      tacticCount,
+      totalCount: uniqueCount + tacticCount,
+      minTotal: uniqueCount + 8,
+      maxTotal: uniqueCount + 28
+    };
   }
 
   function findActiveDeckView() {
@@ -2191,75 +2163,44 @@
     return Array.from(document.querySelectorAll("[id^='view-']")).find(el => {
       if (el.offsetParent === null) return false;
       const t = el.textContent || "";
-      return /デッキ編成|戦術カード編成/.test(t) && /固有|戦術カード/.test(t);
+      return /マイデッキ|デッキ編成/.test(t) && /固定カード|戦術カード|おまかせ/.test(t);
     }) || null;
   }
 
-  function syncDeckUniqueCardDisplay() {
+  function syncDeckDisplayDirectly() {
     if (_isSyncingDeck || typeof state === "undefined" || !state) return;
+
+    // 以前追加した青い後付け枠は完全撤去
+    document.getElementById("hf-deck-dynamic-summary")?.remove();
+
     const deckView = findActiveDeckView();
     if (!deckView) return;
 
     _isSyncingDeck = true;
     try {
-      const info = calcDynamicDeckCounts();
-      const { partyCount, uniqueCount, tacticCount, totalCount, minTotal, maxTotal } = info;
-      const oldWrongTotal = 12 + tacticCount;
+      const { uniqueCount, totalCount, minTotal, maxTotal } = calcDynamicDeckCounts();
 
-      // 1. 画面内にハードコードされている「12枚」前提の表記を編成人数に合わせて自動修正
-      if (uniqueCount !== 12) {
-        const walker = document.createTreeWalker(deckView, NodeFilter.SHOW_TEXT, null);
-        let node;
-        while ((node = walker.nextNode())) {
-          if (node.parentElement?.closest("#hf-deck-dynamic-summary")) continue;
-          const v = node.nodeValue || "";
-          let next = v;
+      const walker = document.createTreeWalker(deckView, NodeFilter.SHOW_TEXT, null);
+      let node;
+      while ((node = walker.nextNode())) {
+        const v = node.nodeValue || "";
+        let next = v;
 
-          // 「固有カード12枚」「隊員固有 12枚」「固有12枚」「キャラカード12枚」等
-          next = next.replace(/(固有(?:カード|戦術札|札)?|隊員(?:固有)?(?:カード|札)?|キャラ(?:固有)?(?:カード|札)?)\s*[:：]?\s*12\s*枚/g, `$1 ${uniqueCount}枚`);
-          // 「(固有12 + 戦術X)」や「12 + 8 = 20」など
-          next = next.replace(/(固有\s*)12(\s*[＋+])/g, `$1${uniqueCount}$2`);
-          // 「合計 20〜40枚」「20〜40枚」
-          next = next.replace(/20\s*[〜~～-]\s*40\s*枚/g, `${minTotal}〜${maxTotal}枚`);
-          // 「計 XX枚」「合計 XX枚」が12枚前提でズレている場合を補正
-          const wrongRe = new RegExp(`(合計|計|総枚数)\\s*[:：]?\\s*${oldWrongTotal}\\s*枚`, "g");
-          next = next.replace(wrongRe, `$1 ${totalCount}枚`);
+        // 1. 「マイデッキ (5枠保存・40枚対応)」→ 現在の最大枚数へ同期
+        next = next.replace(/(マイデッキ\s*[（(]5枠保存・)(?:最大)?\d+枚(?:対応)?([）)])/g, `$1最大${maxTotal}枚$2`);
 
-          if (next !== v) node.nodeValue = next;
-        }
-      }
+        // 2. 「編成隊員の固定カード (自動12枚)」→ 人数に応じた自動枚数へ同期
+        next = next.replace(/(編成隊員の固定カード\s*[（(]自動)\d+枚([）)])/g, `$1${uniqueCount}枚$2`);
+        next = next.replace(/(固有(?:カード|戦術札|札)?|固定カード)\s*[:：]?\s*12\s*枚/g, `$1 ${uniqueCount}枚`);
 
-      // 2. 常に正確な編成人数・固有枚数・合計枚数がひと目で分かるリアルタイムバーを表示
-      let bar = document.getElementById("hf-deck-dynamic-summary");
-      if (!bar) {
-        bar = document.createElement("div");
-        bar.id = "hf-deck-dynamic-summary";
-        bar.className = "card";
-        bar.style.cssText = "padding:8px 10px; margin-bottom:8px; text-align:left; border:1.5px solid #38bdf8; background:linear-gradient(135deg, rgba(56,189,248,0.14), rgba(139,70,232,0.12));";
-        const firstChild = deckView.firstElementChild;
-        if (firstChild && firstChild.nextSibling) deckView.insertBefore(bar, firstChild.nextSibling);
-        else deckView.prepend(bar);
-      }
+        // 3. 「合計 40 / 40枚」→ 実際の「合計 ○ / 最大○枚」へ直接同期
+        next = next.replace(/(合計\s*)\d+(\s*\/\s*)\d+(枚)/g, `$1${totalCount}$2${maxTotal}$3`);
 
-      const sig = `${partyCount}:${uniqueCount}:${tacticCount}:${totalCount}`;
-      if (bar.dataset.sig !== sig) {
-        bar.dataset.sig = sig;
-        const modeTag = partyCount === 1
-          ? `<span class="tag" style="background:#f43f5e; color:#fff; font-weight:900;">⚔️ 単騎編成（1人）</span>`
-          : `<span class="tag" style="background:#0284c7; color:#fff; font-weight:900;">👥 ${partyCount}人編成</span>`;
+        // 4. ボタン表記「おまかせ40枚編成」「基本20枚に戻す」も人数に応じて同期
+        next = next.replace(/(おまかせ)\d+(枚編成)/g, `$1${maxTotal}$2`);
+        next = next.replace(/(基本)\d+(枚に戻す)/g, `$1${minTotal}$2`);
 
-        bar.innerHTML = `
-          <div class="top-row" style="margin-bottom:4px;">
-            <strong style="font-size:11.5px;">🃏 現在のバトルデッキ構成（人数連動）</strong>
-            ${modeTag}
-          </div>
-          <div style="font-size:11px; line-height:1.45;">
-            固有カード <strong>${uniqueCount}枚</strong>（${partyCount}人×${Math.round(uniqueCount / partyCount)}枚）
-            ＋ 戦術カード <strong>${tacticCount}枚</strong>
-            ＝ <strong style="color:#0284c7; font-size:12.5px;">合計 ${totalCount}枚</strong>
-            <span style="font-size:10px; color:var(--muted);">（構成範囲：${minTotal}〜${maxTotal}枚）</span>
-          </div>
-        `;
+        if (next !== v) node.nodeValue = next;
       }
     } finally {
       _isSyncingDeck = false;
@@ -2270,13 +2211,14 @@
     [
       "renderDeckView", "renderCardDeckView", "switchView",
       "toggleDeckCard", "addCardToDeck", "removeCardFromDeck",
-      "selectDeckSlot", "ppLoadPreset", "togglePartyMember"
+      "selectDeckSlot", "ppLoadPreset", "togglePartyMember",
+      "autoBuildDeck", "resetDeckToBasic"
     ].forEach(fnName => {
       if (typeof window[fnName] === "function" && !window[fnName]._hf013DeckHooked) {
         const orig = window[fnName];
         window[fnName] = function() {
           const r = orig.apply(this, arguments);
-          setTimeout(syncDeckUniqueCardDisplay, 35);
+          setTimeout(syncDeckDisplayDirectly, 30);
           return r;
         };
         window[fnName]._hf013DeckHooked = true;
@@ -2287,19 +2229,192 @@
       const obs = new MutationObserver(() => {
         if (_isSyncingDeck) return;
         if (_deckObsTimer) clearTimeout(_deckObsTimer);
-        _deckObsTimer = setTimeout(syncDeckUniqueCardDisplay, 60);
+        _deckObsTimer = setTimeout(syncDeckDisplayDirectly, 50);
       });
       obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
       document._hf013DeckObs = obs;
     }
 
-    syncDeckUniqueCardDisplay();
+    syncDeckDisplayDirectly();
   }
 
-  const boot = () => {
-    installFix013();
-    setTimeout(installFix013, 350);
-  };
+  const boot = () => { installFix013(); setTimeout(installFix013, 350); };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
+
+// ---------------------------------------------------------
+// [FIX #014] ゲーム内攻略ウィキを最新仕様へ完全アップデート
+// ---------------------------------------------------------
+(function fix014_LatestWikiUpdater() {
+  let _wikiObsTimer = null;
+  let _isUpdatingWiki = false;
+
+  const LATEST_WIKI_SECTIONS = [
+    {
+      id: "wiki_latest_growth",
+      icon: "🌌",
+      title: "限界超越・覚醒・絆",
+      items: [
+        {
+          q: "Lv.100以降の限界超越と超越限界突破について",
+          a: "隊員がLv.100に到達すると限界超越育成が解放され、作戦記録・元素コア・スタークレスト・クレジットを用いてLv.101以降もどこまでも強化できます。10レベル上昇するごとに虹の共鳴コアが必要になり、同時に限界突破の上限も1段階ずつ解放されます。戦術カードもLv.5到達後から限界超越でさらなる強化が可能です。"
+        },
+        {
+          q: "極・覚醒と超極・覚醒の解放条件",
+          a: "極・覚醒にはLv.100・スキルツリー全解放・絆Lv.5以上に加え、対象隊員1人による★★★災厄以上の手動撃破が必要です。超極・覚醒は極・覚醒済み・完凸・絆Lv.20に加え、対象隊員1人による★★★★終焉の手動撃破、および異なる3体の★★★★終焉ボスを12ターン以内・部位破壊ありで手動撃破する超絶試練を達成することで解放されます。"
+        },
+        {
+          q: "隊長の絆レベルと単騎制覇実績",
+          a: "仲間隊員だけでなく主人公も絆レベルを最大Lv.20まで深められ、拠点の絆画面で語らうことやアーク花のブーケ贈呈、バトル勝利によって絆ポイントが蓄積し専用称号が解放されます。また実績にはR・SR・SSR・URそれぞれのレアリティで隊員1人による撃破を称える単騎制覇実績が用意されています。"
+        }
+      ]
+    },
+    {
+      id: "wiki_latest_deck_shop",
+      icon: "🃏",
+      title: "デッキ・小隊・補給ショップ",
+      items: [
+        {
+          q: "編成人数による固定カード枚数とデッキ合計枚数",
+          a: "バトル時のデッキには、編成している隊員1人につき3枚の固定カードが自動で組み込まれます。これに戦術カードを8〜28枚加えたものが総枚数となり、1人編成なら11〜31枚、2人編成なら14〜34枚、3人編成なら17〜37枚、4人編成なら20〜40枚で構成されます。"
+        },
+        {
+          q: "小隊プリセット機能",
+          a: "隊員編成とマイデッキの組み合わせを最大5枠まで保存でき、拠点や編成画面から1タップで切り替えられます。周回用・単騎試練用・極限レイド用などの編成を使い分けるのに便利です。"
+        },
+        {
+          q: "補給ショップの品揃え更新とマンスリーパス",
+          a: "日替わり補給は毎日0時に切り替わります。手動での品揃え更新は1日の中で回数を重ねるごとに必要クレジットが2倍ずつ増加し、翌0時にリセットされます。フロンティア・マンスリーパスでは毎日💎25・戦術パック券×1・予備EN+100を受け取れるほか、累計7日・15日・30日の節目報酬を獲得できます。"
+        }
+      ]
+    },
+    {
+      id: "wiki_latest_endgame",
+      icon: "🏆",
+      title: "極限作戦の深層・ランキング",
+      items: [
+        {
+          q: "極限レイドの超越スコア評価",
+          a: "極限レイドの最終隠しランクに到達すると、その先へ続く超越スコア評価が解放されます。2,000万ダメージを起点に記録を伸ばすほどランクが無限に昇格し、初到達ごとに結晶石とスタークレスト、5段階ごとに虹の共鳴コアと限定称号を獲得できます。"
+        },
+        {
+          q: "終焉アビス・エンドレスラッシュ",
+          a: "無限の瘴霧タワー100階踏破と極限レイド最終隠しランクをともに制覇した隊長にのみ開かれる無限ボス連戦モードです。EN消費ゼロで出撃でき、HPとEXゲージを引き継ぎながら1WAVE撃破ごとに3択の戦術ブーストを選んで限界へ挑みます。5WAVEごとの節目報酬と、1日3回までの帰還報酬2倍枠があります。"
+        },
+        {
+          q: "オンライン総合ランキングと新着通知",
+          a: "極限作戦画面のランキングボタンから、無限タワー最高到達階・極限レイド最高ダメージ・終焉アビス最高WAVE・主力小隊総戦力の4部門で全国の隊長と記録を競えます。他プレイヤーの記録更新や掲示板の新着通知がある場合は、該当ボタンに赤い通知マークが点灯します。"
+        }
+      ]
+    }
+  ];
+
+  // 1. WIKI_SECTIONS 配列へ直接追加（wiki.js が公開配列を使っている場合）
+  function mergeIntoWikiArray() {
+    let arr = null;
+    try {
+      if (typeof WIKI_SECTIONS !== "undefined" && Array.isArray(WIKI_SECTIONS)) arr = WIKI_SECTIONS;
+      else if (Array.isArray(window.WIKI_SECTIONS)) arr = window.WIKI_SECTIONS;
+    } catch (_) {}
+    if (!arr) return false;
+
+    let added = false;
+    LATEST_WIKI_SECTIONS.forEach(sec => {
+      if (!arr.some(s => s && s.id === sec.id)) {
+        arr.push(sec);
+        added = true;
+      }
+    });
+    return added;
+  }
+
+  // 2. 既存ウィキ画面内の古い表記を最新仕様へ自動補正＆セクション未反映時のDOM補完
+  function syncWikiScreen() {
+    if (_isUpdatingWiki) return;
+    const wikiView =
+      document.getElementById("view-wiki") ||
+      Array.from(document.querySelectorAll(".modal-overlay.active .modal-box, [id^='view-']")).find(el => {
+        if (el.offsetParent === null) return false;
+        const t = el.textContent || "";
+        return /攻略ウィキ|攻略ガイド|ミアズマ.*ウィキ|フロンティア.*辞典/.test(t);
+      });
+    if (!wikiView || wikiView.offsetParent === null) return;
+
+    _isUpdatingWiki = true;
+    try {
+      // 古い記述を最新仕様へ自動書き換え
+      const walker = document.createTreeWalker(wikiView, NodeFilter.SHOW_TEXT, null);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (node.parentElement?.closest("#hf-wiki-latest-hub")) continue;
+        const v = node.nodeValue || "";
+        let next = v;
+        next = next.replace(/この隊員を編成して/g, "この隊員1人で");
+        next = next.replace(/品揃え更新は(?:一律|固定)?3,000クレジット/g, "品揃え更新は1日の更新回数に応じて必要クレジットが上昇");
+        next = next.replace(/💎120＋🎟️×1＋⚡予備EN\+40/g, "💎25＋🎟️×1＋⚡予備EN+100");
+        next = next.replace(/固定カード(?:は)?12枚(?:固定)?/g, "固定カードは編成人数×3枚");
+        if (next !== v) node.nodeValue = next;
+      }
+
+      // WIKI_SECTIONS に直接入ったか確認し、画面上にまだ出ていない場合だけウィキ末尾へ自然統合
+      const hasMergedTab = (wikiView.textContent || "").includes("限界超越・覚醒・絆");
+      if (!hasMergedTab && !wikiView.querySelector("#hf-wiki-latest-hub")) {
+        const hub = document.createElement("div");
+        hub.id = "hf-wiki-latest-hub";
+        hub.style.cssText = "margin-top:12px; display:flex; flex-direction:column; gap:8px; text-align:left;";
+
+        hub.innerHTML = LATEST_WIKI_SECTIONS.map(sec => `
+          <div class="card" style="padding:10px; border:1.5px solid var(--border);">
+            <div style="font-size:13px; font-weight:900; margin-bottom:6px; color:var(--accent);">
+              ${sec.icon} ${sec.title}
+            </div>
+            ${sec.items.map(it => `
+              <div style="padding:7px 8px; margin-bottom:5px; border-radius:8px; background:var(--surface-sub); border:1px solid var(--border);">
+                <div style="font-size:11.5px; font-weight:900; margin-bottom:3px;">Q. ${it.q}</div>
+                <div style="font-size:10.5px; color:var(--muted); line-height:1.55;">${it.a}</div>
+              </div>
+            `).join("")}
+          </div>
+        `).join("");
+
+        wikiView.appendChild(hub);
+      }
+    } finally {
+      _isUpdatingWiki = false;
+    }
+  }
+
+  function installFix014() {
+    mergeIntoWikiArray();
+
+    ["renderWikiView", "openWikiModal", "switchView"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._hf014WikiHooked) {
+        const orig = window[fnName];
+        window[fnName] = function() {
+          mergeIntoWikiArray();
+          const r = orig.apply(this, arguments);
+          setTimeout(syncWikiScreen, 40);
+          return r;
+        };
+        window[fnName]._hf014WikiHooked = true;
+      }
+    });
+
+    if (!document._hf014WikiObs && typeof MutationObserver !== "undefined") {
+      const obs = new MutationObserver(() => {
+        if (_isUpdatingWiki) return;
+        if (_wikiObsTimer) clearTimeout(_wikiObsTimer);
+        _wikiObsTimer = setTimeout(syncWikiScreen, 60);
+      });
+      obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+      document._hf014WikiObs = obs;
+    }
+
+    syncWikiScreen();
+  }
+
+  const boot = () => { installFix014(); setTimeout(installFix014, 350); };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();
