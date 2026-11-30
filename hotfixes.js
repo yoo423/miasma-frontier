@@ -2804,7 +2804,7 @@
 })();
 
 // ---------------------------------------------------------
-// [FIX #018] ソロ手札その場選択＆解除時の自動左詰め ＆ 対人/ソロ手札スクロール位置維持
+// [FIX #018] ソロ手札その場選択＆解除時の安全な左詰め ＆ 対人/ソロ手札スクロール維持
 // ---------------------------------------------------------
 (function fix018_SoloKeepSelectedAndScrollLock() {
   if (window._hf018Loaded) return;
@@ -2822,6 +2822,10 @@
     hookedPvp: false,
     soloScrollLeft: 0,
     soloTurn: -1,
+    turnStartAp: 4,
+    turnStartApTurn: -1,
+    lastRemoveAt: 0,
+    lastRemovedUid: "",
     pvpScrollLeft: 0,
     pvpTurnKey: ""
   });
@@ -2868,7 +2872,7 @@
   }
 
   // =========================================================
-  // ソロバトル：手札並び順・左詰め・バッジ同期・スクロール維持
+  // ソロバトル：手札並び順・安全な左詰め・バッジ同期・スクロール維持
   // =========================================================
   function assignHandOrderIds() {
     if (typeof btl === "undefined" || !btl) return;
@@ -2879,10 +2883,23 @@
     });
   }
 
-  function compactSoloQueueAndRecalcAp() {
+  function recordTurnStartApIfEmpty() {
     if (typeof btl === "undefined" || !btl) return;
+    const qLen = Array.isArray(btl.queue) ? btl.queue.filter(Boolean).length : 0;
+    if (qLen === 0 && !btl.resolving) {
+      hookState.turnStartAp = Number(btl.ap ?? btl.turnBaseAp ?? btl.maxAp ?? 4);
+      hookState.turnStartApTurn = Number(btl.turn || 1);
+    }
+  }
+
+  function compactSoloQueueAndRecalcAp() {
+    if (typeof btl === "undefined" || !btl) return 0;
     const rawQueue = Array.isArray(btl.queue) ? btl.queue.filter(Boolean) : [];
-    let simAp = btl.turnBaseAp ?? btl.maxAp ?? 4;
+    const baseAp = hookState.turnStartApTurn === Number(btl.turn || 1)
+      ? hookState.turnStartAp
+      : Number(btl.turnBaseAp ?? btl.maxAp ?? 4);
+
+    let simAp = baseAp;
     const validQueue = [];
     const returnedExtra = [];
 
@@ -2914,6 +2931,43 @@
     return returnedExtra.length;
   }
 
+  function removeSoloQueueAtSafe(idx) {
+    if (typeof btl === "undefined" || !btl || btl.resolving || btl.finished) return;
+    const now = Date.now();
+    if (now - hookState.lastRemoveAt < 220) return;
+
+    assignHandOrderIds();
+    btl.queue = (btl.queue || []).filter(Boolean);
+    const i = Number(idx);
+    if (i < 0 || i >= btl.queue.length) return;
+
+    const removed = btl.queue.splice(i, 1)[0];
+    if (!removed) return;
+
+    hookState.lastRemoveAt = now;
+    hookState.lastRemovedUid = removed.uid != null ? String(removed.uid) : "";
+
+    if (Array.isArray(btl.hand) && !btl.hand.some(h => h && String(h.uid) === String(removed.uid))) {
+      btl.hand.push(removed);
+    }
+
+    const droppedCnt = compactSoloQueueAndRecalcAp();
+    if (typeof playSfx === "function") playSfx("tap");
+    if (droppedCnt > 0 && typeof showToast === "function") {
+      showToast("AP供給札を外したため、AP不足の後続札も手札へ戻しました");
+    }
+    if (typeof window.renderBattleHUD === "function") window.renderBattleHUD();
+  }
+
+  function removeSoloQueueByUidSafe(uid) {
+    if (typeof btl === "undefined" || !btl || btl.resolving || btl.finished) return;
+    btl.queue = (btl.queue || []).filter(Boolean);
+    const idx = btl.queue.findIndex(c => c && String(c.uid) === String(uid));
+    if (idx < 0) return;
+    removeSoloQueueAtSafe(idx);
+  }
+  window.hf018RemoveByUid = removeSoloQueueByUidSafe;
+
   function findSoloHandContainer() {
     const bv = document.getElementById("view-battle");
     if (!bv) return null;
@@ -2935,6 +2989,8 @@
     if (m1) return Number(m1[1]);
     const m2 = html.match(/openBattleCardDetail\(\s*['"]?(\d+)['"]?\s*\)/);
     if (m2) return Number(m2[1]);
+    const m3 = html.match(/hf018RemoveByUid\(\s*['"]?(\d+)['"]?\s*\)/);
+    if (m3) return Number(m3[1]);
     return null;
   }
 
@@ -2962,7 +3018,6 @@
       ? Array.from(handRoot.children)
       : Array.from(bv.querySelectorAll("[onclick*='selectHandCard'], [class*='hand-card'], [class*='tcg-card']"));
 
-    // 既存バッジ・選択装飾を一度クリアしてから現在のキュー順で付け直す
     candidates.forEach(el => {
       if (!el || el.closest("[onclick*='removeQueueCard']")) return;
       el.classList.remove("hf018-card-selected");
@@ -2979,6 +3034,9 @@
 
     candidates.forEach(el => {
       if (!el || el.closest("[onclick*='removeQueueCard']")) return;
+      // 入れ子の子要素に二重で貼らない
+      if (el.parentElement && el.parentElement.closest(".hf018-card-selected")) return;
+
       const uid = extractCardUidFromEl(el);
       if (uid == null || !queueMap.has(uid)) return;
 
@@ -2989,7 +3047,9 @@
       el.classList.remove("disabled", "unusable", "dim", "is-dim", "cant-play");
       el.removeAttribute("disabled");
       try { el.disabled = false; } catch (_) {}
-      el.setAttribute("onclick", `if(!event.target.closest('button')) removeQueueCard(${qIdx})`);
+
+      // 番号ではなく固有UID指定＋stopPropagationで二重解除を完全に防止
+      el.setAttribute("onclick", `event.stopPropagation(); if(!event.target.closest('button')) hf018RemoveByUid(${uid})`);
 
       const badge = document.createElement("span");
       badge.className = "hf018-order-badge";
@@ -3031,7 +3091,6 @@
 
     const curTurn = getCurrentPvpTurnKey();
     if (hookState.pvpTurnKey && curTurn && curTurn !== hookState.pvpTurnKey) {
-      // ターンが進んだときは先頭へリセット
       hookState.pvpScrollLeft = 0;
       hookState.pvpTurnKey = curTurn;
       tray.dataset.hf018Synced = "1";
@@ -3089,17 +3148,21 @@
     ensureSoloSelectStyle();
     installScrollListeners();
 
-    // 1. ソロ：selectHandCard（選択済みなら解除・常に配列詰め）
+    // 1. ソロ：selectHandCard（直前解除カードの二重発火無視＆選択済みならUID解除）
     if (!hookState.hookedSelect && typeof window.selectHandCard === "function") {
       hookState.hookedSelect = true;
       const origSelect = window.selectHandCard;
       const wrappedSelect = function(uid) {
         assignHandOrderIds();
+        recordTurnStartApIfEmpty();
+        if (Date.now() - hookState.lastRemoveAt < 220 && String(uid) === hookState.lastRemovedUid) {
+          return;
+        }
         if (typeof btl !== "undefined" && btl && !btl.resolving && !btl.finished) {
           btl.queue = (btl.queue || []).filter(Boolean);
           const qIdx = btl.queue.findIndex(c => c && String(c.uid) === String(uid));
           if (qIdx >= 0) {
-            if (typeof window.removeQueueCard === "function") window.removeQueueCard(qIdx);
+            removeSoloQueueByUidSafe(uid);
             return;
           }
         }
@@ -3109,33 +3172,17 @@
       try { selectHandCard = wrappedSelect; } catch (_) {}
     }
 
-    // 2. ソロ：removeQueueCard（1番目や途中を外したら後続を必ず前へ詰めて同期）
+    // 2. ソロ：removeQueueCard（220ms二重発火防止＋安全な左詰め）
     if (!hookState.hookedRemove && typeof window.removeQueueCard === "function") {
       hookState.hookedRemove = true;
       const wrappedRemove = function(qIdx) {
-        if (typeof btl === "undefined" || !btl || btl.resolving || btl.finished) return;
-        assignHandOrderIds();
-        btl.queue = (btl.queue || []).filter(Boolean);
-        const idx = Number(qIdx);
-        if (idx < 0 || idx >= btl.queue.length) return;
-
-        const removed = btl.queue.splice(idx, 1)[0];
-        if (removed && Array.isArray(btl.hand) && !btl.hand.some(h => h && String(h.uid) === String(removed.uid))) {
-          btl.hand.push(removed);
-        }
-
-        const droppedCnt = compactSoloQueueAndRecalcAp();
-        if (typeof playSfx === "function") playSfx("tap");
-        if (droppedCnt > 0 && typeof showToast === "function") {
-          showToast("AP供給札を外したため、AP不足の後続札も手札へ戻しました");
-        }
-        if (typeof window.renderBattleHUD === "function") window.renderBattleHUD();
+        removeSoloQueueAtSafe(qIdx);
       };
       window.removeQueueCard = wrappedRemove;
       try { removeQueueCard = wrappedRemove; } catch (_) {}
     }
 
-    // 3. ソロ：clearQueueCards（元の並び順を維持してリセット）
+    // 3. ソロ：clearQueueCards
     if (!hookState.hookedClear && typeof window.clearQueueCards === "function") {
       hookState.hookedClear = true;
       const origClear = window.clearQueueCards;
@@ -3144,6 +3191,9 @@
         const r = origClear.apply(this, arguments);
         if (typeof btl !== "undefined" && btl && Array.isArray(btl.hand)) {
           btl.queue = [];
+          if (hookState.turnStartApTurn === Number(btl.turn || 1)) {
+            btl.ap = hookState.turnStartAp;
+          }
           btl.hand.sort((a, b) => (a._hfSoloOrder || 0) - (b._hfSoloOrder || 0));
           if (typeof window.renderBattleHUD === "function") window.renderBattleHUD();
         }
@@ -3153,7 +3203,7 @@
       try { clearQueueCards = wrappedClear; } catch (_) {}
     }
 
-    // 4. ソロ：renderBattleHUD（選択カードを手札の元位置に表示＋スクロール位置復元）
+    // 4. ソロ：renderBattleHUD
     if (!hookState.hookedHud && typeof window.renderBattleHUD === "function") {
       hookState.hookedHud = true;
       const origHud = window.renderBattleHUD;
@@ -3162,6 +3212,8 @@
         hookState.inHud = true;
         try {
           assignHandOrderIds();
+          recordTurnStartApIfEmpty();
+
           const curTurn = (typeof btl !== "undefined" && btl) ? btl.turn : -1;
           const prevTray = findSoloHandContainer();
           if (curTurn !== hookState.soloTurn) {
@@ -3222,7 +3274,7 @@
       try { renderBattleHUD = wrappedHud; } catch (_) {}
     }
 
-    // 5. 対人戦：カード出し入れ関数をラップしてスクロール位置を保持
+    // 5. 対人戦：スクロール位置維持
     if (!hookState.hookedPvp && typeof window.pvpToggleHandCard === "function") {
       hookState.hookedPvp = true;
       ["pvpToggleHandCard", "pvpRemoveQueueAt", "pvpClearQueue", "pvpToggleExUlt", "pvpToggleBattleBgm"].forEach(fnName => {
