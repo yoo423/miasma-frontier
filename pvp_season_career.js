@@ -1,6 +1,6 @@
 // =========================================================
 // 🏆 オンライン対戦：月次シーズン決算（豪華報酬＆限定称号）
-// 📊 通算キャリア指標（アリーナ＆指揮官IDカード連動）
+// 📊 通算キャリア指標（アリーナ＆指揮官IDカードへ同期描画・チラつき完全解消）
 // =========================================================
 (function installPvpSeasonRewardsAndCareer() {
   const LS_CACHED_URL = "mf_dot_firebase_url_v1";
@@ -59,10 +59,9 @@
     { id: "c_gm",      check: c => c.gmCount >= 1,      title: "👑 生涯グランドマスター" }
   ];
 
-  let _obsTimer = null;
   let _autoPopupDone = false;
   let _lastCareerSyncSig = "";
-  let _careerModalTab = "career"; // "career" | "rewards"
+  let _careerModalTab = "career";
   let _idCardCache = {};
 
   function esc(s) {
@@ -156,8 +155,7 @@
     let seasonsPlayed = 0;
     const history = [];
 
-    const keys = Object.keys(seasons).sort().reverse();
-    keys.forEach(sid => {
+    Object.keys(seasons).sort().reverse().forEach(sid => {
       const s = seasons[sid];
       if (!s || typeof s !== "object") return;
       const w = Math.max(0, Math.floor(Number(s.wins || 0)));
@@ -177,7 +175,6 @@
         if (maxRp >= 1750) masterCount += 1;
       }
 
-      const tier = getTierForRp(maxRp);
       history.push({
         sid,
         label: formatSeasonLabel(sid),
@@ -185,7 +182,7 @@
         losses: l,
         rp,
         maxRp,
-        tier,
+        tier: getTierForRp(maxRp),
         rewarded: !!s.rewarded
       });
     });
@@ -199,20 +196,11 @@
     const bestTier = getTierForRp(bestRp);
 
     const summary = {
-      totalWins,
-      totalLosses,
-      totalMatches,
-      winRate,
-      bestRp,
-      bestTier,
-      bestStreak: maxStreakObserved,
-      gmCount,
-      masterCount,
-      seasonsPlayed,
-      history
+      totalWins, totalLosses, totalMatches, winRate,
+      bestRp, bestTier, bestStreak: maxStreakObserved,
+      gmCount, masterCount, seasonsPlayed, history
     };
 
-    // 通算キャリア称号の自動解放チェック
     CAREER_MILESTONES.forEach(ms => {
       if (ms.check(summary)) {
         if (grantTitleSafe(ms.title) && typeof showToast === "function") {
@@ -222,19 +210,13 @@
     });
 
     state.onlinePvp.career = {
-      totalWins,
-      totalLosses,
-      bestRp,
-      bestStreak: maxStreakObserved,
-      gmCount,
-      masterCount,
-      seasonsPlayed
+      totalWins, totalLosses, bestRp,
+      bestStreak: maxStreakObserved, gmCount, masterCount, seasonsPlayed
     };
 
     return summary;
   }
 
-  // Firebase の profiles/{uid} へ通算キャリア指標を自動同期
   async function syncCareerToFirebaseProfile(force = false) {
     const baseUrl = getFirebaseBaseUrl();
     const uid = state?.onlineRankingUid;
@@ -287,7 +269,6 @@
 
       const played = Number(s.wins || 0) + Number(s.losses || 0);
       if (played <= 0) {
-        // 1戦も参加していない過去シーズンは静かに完了扱い
         s.rewarded = true;
         return;
       }
@@ -298,13 +279,11 @@
       const titleStr = `${tier.icon} ${ymLabel}・${tier.titleSuffix}`;
 
       pending.push({
-        sid,
-        ymLabel,
+        sid, ymLabel,
         wins: Number(s.wins || 0),
         losses: Number(s.losses || 0),
         finalRp: Number(s.rp ?? 1000),
-        maxRp,
-        tier,
+        maxRp, tier,
         rewards: tier.rewards,
         titleStr
       });
@@ -356,7 +335,7 @@
 
     document.getElementById("modal-pvp-season-settlement")?.remove();
     refreshSeasonRewardDots();
-    injectArenaCareerPanel();
+    refreshInlineCareerBox();
 
     if (typeof showToast === "function") {
       showToast(`🏆 シーズン報酬を獲得！ ${formatRewardsSummary(totals)} ＋ 限定称号『${titles[titles.length - 1]}』`);
@@ -401,9 +380,7 @@
             ${esc(curMeta.label)}が開幕！全員RP 1,000から再スタートします。<br>前シーズンの到達ランク報酬と限定称号をお受け取りください！
           </div>
         </div>
-
         ${cardsHtml}
-
         <button class="btn-xs btn-accent2" style="width:100%; padding:12px; font-size:13.5px; font-weight:900;" onclick="pvpClaimSeasonSettlement()">
           🎁 豪華報酬＆限定称号をすべて受け取る！
         </button>
@@ -415,7 +392,7 @@
   }
 
   // =========================================================
-  // PART 3: 📊 通算キャリア ＆ シーズン報酬一覧モーダル
+  // PART 3: 📊 通算キャリア＆シーズン報酬一覧モーダル
   // =========================================================
   function ensureCareerModal() {
     let modal = document.getElementById("modal-pvp-career-hub");
@@ -536,12 +513,10 @@
         <strong style="font-size:14.5px;">📊 対戦キャリア＆シーズン報酬</strong>
         <button class="btn-xs" onclick="document.getElementById('modal-pvp-career-hub').classList.remove('active')">閉じる ✕</button>
       </div>
-
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:9px;">
         <button class="btn-xs ${_careerModalTab === "career" ? "btn-primary" : ""}" style="padding:7px; font-size:11.5px;" onclick="pvpSwitchCareerTab('career')">📊 通算キャリア</button>
         <button class="btn-xs ${_careerModalTab === "rewards" ? "btn-primary" : ""}" style="padding:7px; font-size:11.5px;" onclick="pvpSwitchCareerTab('rewards')">🎁 シーズン報酬一覧</button>
       </div>
-
       ${bodyHtml}
     `;
   }
@@ -555,35 +530,15 @@
   }
 
   // =========================================================
-  // PART 4: 🖥️ アリーナロビー＆指揮官IDカードへのUI自動統合
+  // PART 4: 🧩 同期埋め込み用HTMLビルダー（ボタンを押しても一瞬も消えない）
   // =========================================================
-  function injectArenaCareerPanel() {
-    const container = document.getElementById("mf-online-pvp-container") || document.getElementById("view-online-pvp");
-    if (!container || container.offsetParent === null) return;
-    if (typeof state === "undefined" || !state) return;
-
-    // 対戦ロビーの「対戦」タブが表示中のみ挿入（バトル中や別タブでは出さない）
-    const rankBtn = Array.from(container.querySelectorAll("button")).find(b => (b.textContent || "").includes("オンライン対戦ランキングを見る"));
-    const rankCard = rankBtn?.parentElement;
-    if (!rankCard || !rankCard.parentElement) return;
-
+  function buildArenaCareerPanelInnerHtml() {
+    if (typeof state === "undefined" || !state) return "";
     const c = computeCareerStats();
     const curMeta = getCurrentSeasonMeta();
     const pending = getUnclaimedEndedSeasons();
-    const sig = `${curMeta.id}:${curMeta.daysLeft}:${c.totalWins}:${c.totalLosses}:${c.bestRp}:${c.bestStreak}:${c.gmCount}:${pending.length}`;
 
-    let panel = container.querySelector("#pvp-career-summary-box");
-    if (panel && panel.dataset.sig === sig) return;
-
-    if (!panel) {
-      panel = document.createElement("div");
-      panel.id = "pvp-career-summary-box";
-      panel.style.cssText = "margin-bottom:9px; text-align:left;";
-      rankCard.after(panel);
-    }
-    panel.dataset.sig = sig;
-
-    panel.innerHTML = `
+    return `
       ${pending.length > 0 ? `
         <button class="btn-xs btn-accent2" style="width:100%; padding:9px; margin-bottom:7px; font-size:12px; font-weight:900; border:2px solid #ffd13b;" onclick="pvpOpenSeasonSettlement()">
           🎁 前シーズン終了報酬＆限定称号を受け取る！（${pending.length}件）
@@ -628,12 +583,20 @@
     `;
   }
 
-  // 指揮官IDカードモーダルに通算キャリア帯を自動表示
-  function injectCareerStripIntoIdCard(uid, profData) {
-    const box = document.getElementById("modal-player-idcard-box");
-    const modal = document.getElementById("modal-player-idcard");
-    if (!box || !modal || !modal.classList.contains("active")) return;
+  function buildArenaCareerPanelHtml() {
+    const inner = buildArenaCareerPanelInnerHtml();
+    if (!inner) return "";
+    return `<div id="pvp-career-summary-box" style="margin-bottom:9px; text-align:left;">${inner}</div>`;
+  }
 
+  function refreshInlineCareerBox() {
+    const box = document.getElementById("pvp-career-summary-box");
+    if (box) {
+      box.innerHTML = buildArenaCareerPanelInnerHtml();
+    }
+  }
+
+  function buildIdCardCareerStripInnerHtml(uid, profData) {
     const myUid = String(state?.onlineRankingUid || "");
     const isMe = String(uid || "") === myUid;
 
@@ -643,7 +606,7 @@
       wins = c.totalWins; losses = c.totalLosses; bestRp = c.bestRp;
       bestStreak = c.bestStreak; gmCount = c.gmCount;
     } else {
-      const p = profData || _idCardCache[uid] || {};
+      const p = { ...(_idCardCache[uid] || {}), ...(profData || {}) };
       wins = Number(p.careerWins ?? p.pvpWins ?? p.wins ?? 0);
       losses = Number(p.careerLosses ?? p.pvpLosses ?? p.losses ?? 0);
       bestRp = Number(p.careerBestRp ?? p.maxRp ?? p.pvpRp ?? p.rp ?? 1000);
@@ -655,17 +618,7 @@
     const rate = total > 0 ? Math.round((wins / total) * 100) : 0;
     const bestTier = getTierForRp(bestRp);
 
-    let strip = box.querySelector("#idcard-pvp-career-strip");
-    if (!strip) {
-      strip = document.createElement("div");
-      strip.id = "idcard-pvp-career-strip";
-      strip.style.cssText = "margin-top:8px; padding:7px 9px; border-radius:9px; border:1.5px solid var(--border); background:var(--surface-sub); text-align:left; font-size:10.5px;";
-      const firstCard = box.children[1]; // OPERATOR PASS 本体直下へ配置
-      if (firstCard && firstCard.nextSibling) box.insertBefore(strip, firstCard.nextSibling);
-      else box.appendChild(strip);
-    }
-
-    strip.innerHTML = `
+    return `
       <div class="top-row" style="margin-bottom:3px;">
         <strong style="font-size:11px;">🏟️ オンライン対戦・通算キャリア</strong>
         <span class="tag" style="background:${bestTier.bg}; color:#fff; font-weight:900; font-size:9px;">生涯最高 ${bestTier.icon} ${bestTier.name}</span>
@@ -677,6 +630,17 @@
         ${gmCount > 0 ? `<span>👑GM：<strong>${gmCount}回</strong></span>` : ""}
       </div>
     `;
+  }
+
+  function buildIdCardCareerStripHtml(uid, profData) {
+    return `<div id="idcard-pvp-career-strip" style="margin-top:8px; padding:7px 9px; border-radius:9px; border:1.5px solid var(--border); background:var(--surface-sub); text-align:left; font-size:10.5px;">${buildIdCardCareerStripInnerHtml(uid, profData)}</div>`;
+  }
+
+  function updateIdCardCareerStripInPlace(uid, profData) {
+    const strip = document.getElementById("idcard-pvp-career-strip");
+    if (strip) {
+      strip.innerHTML = buildIdCardCareerStripInnerHtml(uid, profData);
+    }
   }
 
   function refreshSeasonRewardDots() {
@@ -705,7 +669,6 @@
   // PART 5: フック登録
   // =========================================================
   function installHooks() {
-    // 1. セーブ時に通算キャリアを自動集計＆プロフィールへ反映
     if (typeof window.saveGame === "function" && !window.saveGame._pvpCareerHooked) {
       const origSave = window.saveGame;
       const wrappedSave = function() {
@@ -719,12 +682,10 @@
       try { saveGame = wrappedSave; } catch (_) {}
     }
 
-    // 2. IDカード閲覧時に相手の通算キャリアも取得して表示
     if (typeof window.openPlayerIdCard === "function" && !window.openPlayerIdCard._pvpCareerHooked) {
       const origOpenCard = window.openPlayerIdCard;
       window.openPlayerIdCard = async function(uid, fallbackRow) {
         const r = await origOpenCard.apply(this, arguments);
-        injectCareerStripIntoIdCard(uid, fallbackRow);
         const baseUrl = getFirebaseBaseUrl();
         if (baseUrl && uid && String(uid) !== String(state?.onlineRankingUid || "")) {
           try {
@@ -733,7 +694,7 @@
               const d = await res.json();
               if (d && typeof d === "object") {
                 _idCardCache[uid] = d;
-                injectCareerStripIntoIdCard(uid, d);
+                updateIdCardCareerStripInPlace(uid, d);
               }
             }
           } catch (_) {}
@@ -743,14 +704,13 @@
       window.openPlayerIdCard._pvpCareerHooked = true;
     }
 
-    // 3. 画面切替時（アリーナ遷移で未受取のシーズン報酬があれば自動ポップアップ）
     if (typeof window.switchView === "function" && !window.switchView._pvpCareerHooked) {
       const origSw = window.switchView;
       window.switchView = function(viewName) {
         const r = origSw.apply(this, arguments);
         if (String(viewName || "").toLowerCase().includes("arena")) {
           setTimeout(() => {
-            injectArenaCareerPanel();
+            refreshSeasonRewardDots();
             if (getUnclaimedEndedSeasons().length > 0 && !document.getElementById("modal-pvp-season-settlement")) {
               openSeasonSettlementModal();
             }
@@ -761,24 +721,9 @@
       window.switchView._pvpCareerHooked = true;
     }
 
-    // 4. アリーナ内の再描画を検知して通算キャリアパネルを維持
-    if (!document._pvpCareerObs && typeof MutationObserver !== "undefined") {
-      const obs = new MutationObserver(() => {
-        if (_obsTimer) clearTimeout(_obsTimer);
-        _obsTimer = setTimeout(() => {
-          injectArenaCareerPanel();
-          refreshSeasonRewardDots();
-        }, 60);
-      });
-      obs.observe(document.body, { childList: true, subtree: true });
-      document._pvpCareerObs = obs;
-    }
-
     computeCareerStats();
     refreshSeasonRewardDots();
-    injectArenaCareerPanel();
 
-    // 起動後、未受取の終了済みシーズン報酬があれば自動で決算モーダルを表示
     if (!_autoPopupDone) {
       _autoPopupDone = true;
       setTimeout(() => {
@@ -798,7 +743,9 @@
     computeCareerStats,
     getUnclaimedEndedSeasons,
     openCareerHubModal,
-    openSeasonSettlementModal
+    openSeasonSettlementModal,
+    buildArenaCareerPanelHtml,
+    buildIdCardCareerStripHtml
   };
 
   const boot = () => {
