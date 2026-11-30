@@ -1,11 +1,10 @@
 // =========================================================
-// ⭐ ステップ2改：手動限界突破（5連星表示修正）＆ クレスト交換所バランス調整
+// ⭐ 手動限界突破（本体ステータス完全同期・完凸後記憶保持対応）＆ クレスト交換所
 // =========================================================
-let lbDupeKeyCache = null;
+let lbNativeDupeKeysCache = null;
 let lbLastDupeSnap = {};
 let lbStashedDupes = null;
 let lbManualActionRunning = false;
-let lbSaveIntercepting = false;
 let lbDomUpdating = false;
 let lbLastCharId = null;
 
@@ -17,7 +16,6 @@ const LB_CREST_RATES = {
   N: 2
 };
 
-// 交換所コスト大幅調整（虹コア300＋育成素材も簡単レベリング防止バランスへ）
 const LB_SHOP_ITEMS = [
   { id: "rainbow_core", icon: "🌈", name: "虹の共鳴コア ×1",    desc: "どの隊員（主人公・限定SSR含む）でも手動で1段階限界突破できる最高位万能コア", cost: 1000 },
   { id: "gems_160",     icon: "💎", name: "結晶石 ×160",        desc: "隊員スカウト1回分の結晶石", cost: 150 },
@@ -28,6 +26,12 @@ const LB_SHOP_ITEMS = [
   { id: "credits_30k",  icon: "🪙", name: "クレジット ×30,000", desc: "強化・ショップ用の軍資金", cost: 70 }
 ];
 
+// 凸数専用のホワイトリスト（記憶・素材系キーには絶対に触れない）
+const LB_KNOWN_DUPE_KEYS = [
+  "charDupes", "charLimitBreaks", "charBreaks", "charLimit",
+  "dupes", "limitBreaks", "charStars", "charTotsu"
+];
+
 function lbEsc(s) {
   if (typeof escapeHtml === "function") return escapeHtml(s);
   return String(s || "").replace(/[&<>"']/g, c => ({
@@ -35,67 +39,91 @@ function lbEsc(s) {
   }[c]));
 }
 
-function detectDupeKey() {
-  if (lbDupeKeyCache) return lbDupeKeyCache;
-  const known = [
-    "charDupes", "charLimitBreaks", "charBreaks", "charLimit",
-    "dupes", "limitBreaks", "charCopies", "charStars", "charTotsu", "charAwaken"
-  ];
+// ゲーム本体（ステータス計算・詳細描画）が実際に使っている凸数キーをすべて特定
+function detectNativeDupeKeys() {
+  if (lbNativeDupeKeysCache && lbNativeDupeKeysCache.length > 0) return lbNativeDupeKeysCache;
+  const found = new Set(["charDupes"]);
 
   try {
-    const names = Object.keys(window).filter(k =>
-      /char|growth|roster|gacha|scout|pull|limit|dupe|power|detail/i.test(k) &&
-      typeof window[k] === "function"
-    );
-    const codeBlob = names.map(n => {
-      try { return window[n].toString(); } catch (_) { return ""; }
+    const coreFns = [
+      "calcCharStatsAt", "calcCharPower", "getCharStats",
+      "renderCharDetail", "showCharDetail", "renderGrowthView", "renderSquadView"
+    ];
+    const codeBlob = coreFns.map(n => {
+      try { return typeof window[n] === "function" ? window[n].toString() : ""; } catch (_) { return ""; }
     }).join("\n");
 
-    for (const k of known) {
+    LB_KNOWN_DUPE_KEYS.forEach(k => {
       if (codeBlob.includes(`state.${k}`) || codeBlob.includes(`"${k}"`) || codeBlob.includes(`'${k}'`)) {
-        lbDupeKeyCache = k;
-        return k;
+        found.add(k);
       }
-    }
+    });
   } catch (_) {}
 
   if (typeof state !== "undefined" && state) {
-    for (const k of known) {
+    LB_KNOWN_DUPE_KEYS.forEach(k => {
       if (state[k] && typeof state[k] === "object" && !Array.isArray(state[k])) {
-        lbDupeKeyCache = k;
-        return k;
+        found.add(k);
       }
-    }
+    });
   }
-  lbDupeKeyCache = "charDupes";
-  return lbDupeKeyCache;
+
+  lbNativeDupeKeysCache = Array.from(found);
+  return lbNativeDupeKeysCache;
 }
 
 function ensureLbState() {
   if (typeof state === "undefined" || !state) return null;
-  const key = detectDupeKey();
-  if (!state[key] || typeof state[key] !== "object") state[key] = {};
-  if (!state.charDupes || typeof state.charDupes !== "object") state.charDupes = state[key];
+  const keys = detectNativeDupeKeys();
+  keys.forEach(k => {
+    if (!state[k] || typeof state[k] !== "object") state[k] = {};
+  });
   if (!state.charMemories || typeof state.charMemories !== "object") state.charMemories = {};
   if (typeof state.arcCrests !== "number") state.arcCrests = 0;
   if (typeof state.rainbowCores !== "number") state.rainbowCores = 0;
-  return state[key];
+  return state[keys[0]];
 }
 
 function getDupeCount(charId) {
-  const map = ensureLbState();
-  if (!map || !charId) return 0;
-  const v1 = Number(map[charId] || 0);
-  const v2 = Number(state?.charDupes?.[charId] || 0);
-  return Math.min(5, Math.max(0, Math.max(v1, v2)));
+  if (typeof state === "undefined" || !state || !charId) return 0;
+  const keys = detectNativeDupeKeys();
+  let best = Number(state.uncapped?.charDupes?.[charId] || 0);
+  keys.forEach(k => {
+    best = Math.max(best, Number(state[k]?.[charId] || 0));
+  });
+  return Math.min(5, Math.max(0, Math.floor(best)));
 }
 
 function setDupeCount(charId, val) {
-  const map = ensureLbState();
-  if (!map || !charId) return;
-  const clamped = Math.min(5, Math.max(0, Number(val || 0)));
-  map[charId] = clamped;
-  if (state.charDupes) state.charDupes[charId] = clamped;
+  if (typeof state === "undefined" || !state || !charId) return;
+  const keys = detectNativeDupeKeys();
+  const clamped = Math.min(5, Math.max(0, Math.floor(Number(val || 0))));
+  keys.forEach(k => {
+    if (!state[k] || typeof state[k] !== "object") state[k] = {};
+    state[k][charId] = clamped;
+  });
+  // 超越限界突破（+6以上）は潰さずに維持しつつ同期
+  if (state.uncapped && typeof state.uncapped === "object") {
+    state.uncapped.charDupes = state.uncapped.charDupes || {};
+    const curUc = Number(state.uncapped.charDupes[charId] || 0);
+    if (clamped > curUc) state.uncapped.charDupes[charId] = clamped;
+  }
+}
+
+// 起動時・ロード時に本体キーと charDupes のズレを一括修復
+function syncAllNativeDupeKeys() {
+  if (typeof state === "undefined" || !state) return;
+  ensureLbState();
+  const keys = detectNativeDupeKeys();
+  const ids = new Set();
+  if (Array.isArray(state.ownedChars)) state.ownedChars.forEach(id => id && ids.add(id));
+  keys.forEach(k => Object.keys(state[k] || {}).forEach(id => ids.add(id)));
+  if (state.uncapped?.charDupes) Object.keys(state.uncapped.charDupes).forEach(id => ids.add(id));
+
+  ids.forEach(id => {
+    const trueVal = getDupeCount(id);
+    if (trueVal > 0) setDupeCount(id, trueVal);
+  });
 }
 
 function getCharMemoryCount(charId) {
@@ -106,92 +134,70 @@ function getCharMemoryCount(charId) {
 function getCrestValueForChar(charId) {
   const ch = window.MF_DATA?.CHARACTERS?.[charId];
   if (!ch) return LB_CREST_RATES.R;
-  if (ch.limited && ch.rarity === "SSR") return LB_CREST_RATES.LIMITED_SSR;
+  if ((ch.limited || ch.isLimited) && (ch.rarity === "SSR" || ch.rarity === "UR")) return LB_CREST_RATES.LIMITED_SSR;
+  if (ch.rarity === "UR") return LB_CREST_RATES.LIMITED_SSR;
   return LB_CREST_RATES[ch.rarity] || LB_CREST_RATES.R;
 }
 
 function syncDupeSnapshot() {
-  const map = ensureLbState();
-  if (!map) return;
+  if (typeof state === "undefined" || !state) return;
+  const keys = detectNativeDupeKeys();
   lbLastDupeSnap = {};
-  Object.keys(map).forEach(id => {
-    lbLastDupeSnap[id] = Number(map[id] || 0);
+  const ids = new Set();
+  keys.forEach(k => Object.keys(state[k] || {}).forEach(id => ids.add(id)));
+  ids.forEach(id => {
+    lbLastDupeSnap[id] = getDupeCount(id);
   });
 }
 
+// 完凸後も記憶を自動でクレスト変換しない（そのまま記憶として貯める）
 function convertOverflowMemories() {
-  ensureLbState();
-  if (!state) return 0;
-  let gainedCrests = 0;
-  Object.keys(state.charMemories || {}).forEach(id => {
-    const cur = getDupeCount(id);
-    const need = Math.max(0, 5 - cur);
-    const mem = Number(state.charMemories[id] || 0);
-    if (mem > need) {
-      const over = mem - need;
-      state.charMemories[id] = need;
-      gainedCrests += over * getCrestValueForChar(id);
-    }
-  });
-  if (gainedCrests > 0) state.arcCrests += gainedCrests;
-  return gainedCrests;
+  return 0;
 }
 
+// ガチャ実行フックの直後だけ実行（拠点切替や通常セーブでは一切動かない）
 function processGachaDupeChanges() {
-  const map = ensureLbState();
-  if (!map || lbManualActionRunning) return;
+  if (typeof state === "undefined" || !state || lbManualActionRunning || !lbStashedDupes) return;
+  ensureLbState();
 
-  const baseSnap = lbStashedDupes || lbLastDupeSnap;
+  const keys = detectNativeDupeKeys();
+  const baseSnap = lbStashedDupes;
   const memSummary = [];
-  let totalCrests = 0;
   let changed = false;
 
-  const allIds = new Set([...Object.keys(baseSnap), ...Object.keys(map)]);
-  allIds.forEach(id => {
-    const prevReal = Number(baseSnap[id] || 0);
-    const curVal = Number(map[id] || 0);
-    const delta = lbStashedDupes ? curVal : (curVal - prevReal);
+  const allIds = new Set(Object.keys(baseSnap));
+  keys.forEach(k => Object.keys(state[k] || {}).forEach(id => allIds.add(id)));
 
-    if (lbStashedDupes) {
-      setDupeCount(id, Math.min(5, prevReal));
-    }
+  allIds.forEach(id => {
+    const prevReal = Math.min(5, Math.max(0, Number(baseSnap[id] || 0)));
+    let delta = 0;
+    keys.forEach(k => {
+      delta = Math.max(delta, Number(state[k]?.[id] || 0));
+    });
+
+    // ガチャ本体が直接増やした凸数を元の値へ戻し、増えた分は完凸後も含めてすべて専用記憶へ貯める
+    setDupeCount(id, prevReal);
 
     if (delta > 0) {
       changed = true;
-      setDupeCount(id, Math.min(5, prevReal));
       const curMem = getCharMemoryCount(id);
-      const needForMax = Math.max(0, 5 - Math.min(5, prevReal) - curMem);
-      const toMem = Math.min(delta, needForMax);
-      const toCrest = delta - toMem;
-
-      if (toMem > 0) {
-        state.charMemories[id] = curMem + toMem;
-        const ch = window.MF_DATA?.CHARACTERS?.[id];
-        memSummary.push(`${ch?.name || id}の記憶+${toMem}`);
-      }
-      if (toCrest > 0) {
-        totalCrests += toCrest * getCrestValueForChar(id);
-      }
+      state.charMemories[id] = curMem + delta;
+      const ch = window.MF_DATA?.CHARACTERS?.[id];
+      memSummary.push(`${ch?.name || id}の記憶+${delta}`);
     }
   });
-
-  if (totalCrests > 0) state.arcCrests += totalCrests;
-  totalCrests += convertOverflowMemories();
 
   lbStashedDupes = null;
   syncDupeSnapshot();
 
-  if (changed && typeof showToast === "function") {
-    const parts = [];
-    if (memSummary.length > 0) {
-      parts.push(`✨ 手動凸用：${memSummary.slice(0, 2).join("・")}${memSummary.length > 2 ? "ほか" : ""}`);
-    }
-    if (totalCrests > 0) {
-      parts.push(`💠 完凸変換：クレスト +${totalCrests}`);
-    }
-    if (parts.length > 0) {
-      setTimeout(() => showToast(parts.join(" ／ ")), 220);
-    }
+  if (changed && typeof saveGame === "function") {
+    try { saveGame(); } catch (_) {}
+  }
+
+  if (changed && typeof showToast === "function" && memSummary.length > 0) {
+    setTimeout(() => {
+      showToast(`✨ 共鳴の記憶を獲得：${memSummary.slice(0, 2).join("・")}${memSummary.length > 2 ? "ほか" : ""}`);
+    }, 220);
   }
   if (changed) {
     setTimeout(() => {
@@ -201,9 +207,33 @@ function processGachaDupeChanges() {
   }
 }
 
+// 完凸後に溜まった専用記憶を、ユーザーが希望した時だけ手動でクレストへ変換
+function convertCharMemoryToCrestManual(charId) {
+  ensureLbState();
+  if (!charId || typeof state === "undefined" || !state) return;
+  const mem = getCharMemoryCount(charId);
+  if (mem < 1) {
+    showToast("変換できる専用記憶がありません");
+    return;
+  }
+  const ch = typeof getCharProfile === "function" ? getCharProfile(charId) : { name: charId };
+  const rate = getCrestValueForChar(charId);
+  const gain = mem * rate;
+  if (!confirm(`${ch.name}の専用記憶 ${mem}個 を 💠スター・クレスト ${gain} に変換しますか？`)) return;
+
+  state.charMemories[charId] = 0;
+  state.arcCrests = Number(state.arcCrests || 0) + gain;
+  if (typeof saveGame === "function") saveGame();
+  if (typeof playSfx === "function") playSfx("gift");
+  if (typeof renderTopBar === "function") renderTopBar();
+  renderManualLimitBreakPanel();
+  renderCrestBanners();
+  showToast(`💠 ${ch.name}の記憶×${mem} を スター・クレスト +${gain} に変換しました！`);
+}
+
 function executeManualLimitBreak(charId, source = "memory") {
-  const map = ensureLbState();
-  if (!map || !charId) return;
+  ensureLbState();
+  if (!charId || typeof state === "undefined" || !state) return;
 
   const cur = getDupeCount(charId);
   if (cur >= 5) {
@@ -213,7 +243,7 @@ function executeManualLimitBreak(charId, source = "memory") {
 
   if (source === "rainbow") {
     if ((state.rainbowCores || 0) < 1) {
-      showToast("🌈 虹の共鳴コアが足りません（クレスト交換所で300クレストと交換できます）");
+      showToast("🌈 虹の共鳴コアが足りません（クレスト交換所で交換できます）");
       return;
     }
     const ch = typeof getCharProfile === "function" ? getCharProfile(charId) : { name: charId };
@@ -231,7 +261,6 @@ function executeManualLimitBreak(charId, source = "memory") {
   lbManualActionRunning = true;
   try {
     setDupeCount(charId, cur + 1);
-    const bonusCrests = convertOverflowMemories();
     syncDupeSnapshot();
     if (typeof saveGame === "function") saveGame();
     if (typeof playSfx === "function") playSfx("win");
@@ -241,10 +270,7 @@ function executeManualLimitBreak(charId, source = "memory") {
     renderManualLimitBreakPanel();
 
     const ch = typeof getCharProfile === "function" ? getCharProfile(charId) : { name: charId };
-    showToast(
-      `⭐ ${ch.name} 限界突破成功！（＋${cur} → ＋${cur + 1}）` +
-      (bonusCrests > 0 ? ` 💠余剰変換+${bonusCrests}` : "")
-    );
+    showToast(`⭐ ${ch.name} 限界突破成功！（＋${cur} → ＋${cur + 1}）`);
   } finally {
     lbManualActionRunning = false;
   }
@@ -262,7 +288,6 @@ function refreshCharDetailScreen(charId) {
   }
 }
 
-// 5連スターHTML生成（どのテーマでも5個すべてくっきり視認可能）
 function buildFiveStarHtml(cur) {
   let out = "";
   for (let i = 1; i <= 5; i++) {
@@ -272,7 +297,6 @@ function buildFiveStarHtml(cur) {
   return out;
 }
 
-// 既存の隊員詳細カード内の「限界突破」星表示が1個しか出ない/古い表記のときも同期補正
 function syncNativeLimitBreakStars(view, cur) {
   if (!view) return;
   const starsPlain = "★".repeat(cur) + "☆".repeat(Math.max(0, 5 - cur));
@@ -281,14 +305,12 @@ function syncNativeLimitBreakStars(view, cur) {
     if (el.children.length > 0) return;
     const txt = (el.textContent || "").trim();
     if (!txt) return;
-    // 「限界突破：★1」「限界突破 ★」「凸：★」など1星だけになっている表示を5連スターへ統一
     if (/^限界突破[:：]?\s*[★☆⭐]+\s*\d*$/.test(txt) || /^限界突破[:：]?\s*[＋+]?\d+(\s*\/\s*5)?$/.test(txt)) {
       el.textContent = `限界突破：${starsPlain}（＋${cur}/5）`;
     }
   });
 }
 
-// 隊員詳細画面で現在開いているキャラIDを確実に特定
 function detectCurrentDetailCharId() {
   const heroBox = document.getElementById("cd-hero-box");
   if (!heroBox) return null;
@@ -298,11 +320,9 @@ function detectCurrentDetailCharId() {
   const chars = Object.values(window.MF_DATA?.CHARACTERS || {});
   const byId = id => (id && (id === "protagonist" || window.MF_DATA?.CHARACTERS?.[id])) ? id : null;
 
-  // 1. data属性・グローバル変数を優先チェック
   const dsId = byId(heroBox.dataset?.charId || view?.dataset?.charId);
   if (dsId) return dsId;
 
-  // 2. 画像alt・フォールバック・見出しテキストからキャラ名一致で特定
   const candidates = [];
   const img = heroBox.querySelector("img");
   if (img && img.getAttribute("alt")) candidates.push(String(img.getAttribute("alt")).trim());
@@ -324,7 +344,6 @@ function detectCurrentDetailCharId() {
   return byId(window.currentCharId) || byId(window.selectedCharId) || byId(window.detailCharId) || lbLastCharId;
 }
 
-// 隊員詳細画面に「⭐ 手動限界突破パネル」を描画（5連スターを常に明確表示）
 function renderManualLimitBreakPanel() {
   const heroBox = document.getElementById("cd-hero-box");
   if (!heroBox) return;
@@ -342,6 +361,7 @@ function renderManualLimitBreakPanel() {
   const rainbow = state?.rainbowCores || 0;
   const crests = state?.arcCrests || 0;
   const isMax = cur >= 5;
+  const rate = getCrestValueForChar(charId);
 
   lbDomUpdating = true;
   try {
@@ -383,8 +403,13 @@ function renderManualLimitBreakPanel() {
       ${isMax ? `
         <div class="lb-max-banner">
           👑 最大限界突破（完凸）達成！<br>
-          <span>今後スカウトで重複獲得した分は自動で <b>💠スター・クレスト（+${getCrestValueForChar(charId)}）</b> に変換されます。</span>
+          <span>完凸後に獲得した専用記憶はそのまま保管されます。</span>
         </div>
+        ${mem > 0 ? `
+          <button class="btn-xs btn-accent2" style="width:100%; margin-top:7px; padding:7px;" onclick="convertCharMemoryToCrestManual('${charId}')">
+            💠 保管中の記憶(${mem}個)を手動でクレスト変換 (+${mem * rate})
+          </button>
+        ` : ""}
       ` : `
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:7px;">
           <button class="${mem > 0 ? "btn-primary" : ""}" style="padding:8px 4px; font-size:11px;" ${mem > 0 ? "" : "disabled"} onclick="executeManualLimitBreak('${charId}', 'memory')">
@@ -455,7 +480,7 @@ function ensureCrestShopModal() {
         </div>
         <div id="crest-shop-wallet" class="lb-wallet-box"></div>
         <div style="font-size:10.5px; color:var(--muted); text-align:left; margin:6px 0 8px; line-height:1.45;">
-          完凸（＋5）済みの隊員や3枚超過カードの重複分が自動でクレストに変換されます（限定SSR:+80 / SSR:+50 / SR:+15 / R:+5 / N:+2）。
+          完凸後に保管した専用記憶の手動変換や、3枚超過カードの重複分で手に入れたスター・クレストを豪華アイテムと交換できます。
         </div>
         <div id="crest-shop-list"></div>
       </div>
@@ -467,7 +492,6 @@ function ensureCrestShopModal() {
 
 function openCrestShopModal() {
   ensureLbState();
-  convertOverflowMemories();
   const modal = ensureCrestShopModal();
   renderCrestShopList();
   modal.classList.add("active");
@@ -539,6 +563,7 @@ function buyCrestShopItem(itemId) {
 }
 
 window.executeManualLimitBreak = executeManualLimitBreak;
+window.convertCharMemoryToCrestManual = convertCharMemoryToCrestManual;
 window.openCrestShopModal = openCrestShopModal;
 window.closeCrestShopModal = closeCrestShopModal;
 window.buyCrestShopItem = buyCrestShopItem;
@@ -547,14 +572,14 @@ window.MF_LIMIT_BREAK = {
   getCharMemoryCount,
   openCrestShopModal,
   renderManualLimitBreakPanel,
-  renderCrestBanners
+  renderCrestBanners,
+  syncAllNativeDupeKeys
 };
 
 (function installLimitBreakHooks() {
-  ensureLbState();
+  syncAllNativeDupeKeys();
   syncDupeSnapshot();
 
-  // 隊員詳細を開く関数をフックして、開いたキャラIDを確実に保持
   ["renderCharDetail", "showCharDetail", "openCharDetail", "renderCharDetailView"].forEach(fnName => {
     const orig = window[fnName];
     if (typeof orig === "function" && !orig._lbIdHooked) {
@@ -568,21 +593,21 @@ window.MF_LIMIT_BREAK = {
     }
   });
 
-  if (typeof window.saveGame === "function" && !window.saveGame._lbHooked) {
-    const origSave = window.saveGame;
-    window.saveGame = function() {
-      if (!lbSaveIntercepting && !lbManualActionRunning) {
-        lbSaveIntercepting = true;
-        try { processGachaDupeChanges(); } finally { lbSaveIntercepting = false; }
-      }
-      return origSave.apply(this, arguments);
+  if (typeof window.loadGame === "function" && !window.loadGame._lbLoadHooked) {
+    const origLoad = window.loadGame;
+    window.loadGame = function() {
+      const r = origLoad.apply(this, arguments);
+      syncAllNativeDupeKeys();
+      syncDupeSnapshot();
+      return r;
     };
-    window.saveGame._lbHooked = true;
+    window.loadGame._lbLoadHooked = true;
   }
 
+  // ガチャ実行関数のみをフック（セーブ・拠点切替では一切走らせない）
   const gachaFnNames = Object.keys(window).filter(k =>
     typeof window[k] === "function" &&
-    /^(pull|do|run|exec|roll|draw|perform|start)?(Char)?(Gacha|Scout|Summon)/i.test(k) &&
+    /^(pull|do|run|exec|roll|draw|perform|start|goRoll)?(Char)?(Gacha|Scout|Summon|OneChar)/i.test(k) &&
     !/card|pack|render|view|close|open|modal|switch|banner|tab/i.test(k)
   );
 
@@ -590,17 +615,23 @@ window.MF_LIMIT_BREAK = {
     const orig = window[fnName];
     if (!orig || orig._lbHooked) return;
     window[fnName] = function() {
-      const map = ensureLbState();
-      if (map && !lbStashedDupes) {
+      const keys = detectNativeDupeKeys();
+      const startedHere = !lbStashedDupes;
+      if (startedHere && typeof state !== "undefined" && state) {
+        ensureLbState();
         lbStashedDupes = {};
-        Object.keys(map).forEach(id => { lbStashedDupes[id] = Number(map[id] || 0); map[id] = 0; });
+        const ids = new Set();
+        keys.forEach(k => Object.keys(state[k] || {}).forEach(id => ids.add(id)));
+        ids.forEach(id => {
+          lbStashedDupes[id] = getDupeCount(id);
+          keys.forEach(k => { if (state[k]) state[k][id] = 0; });
+        });
       }
       try {
         return orig.apply(this, arguments);
       } finally {
-        if (lbStashedDupes) {
-          lbSaveIntercepting = true;
-          try { processGachaDupeChanges(); } finally { lbSaveIntercepting = false; }
+        if (startedHere && lbStashedDupes) {
+          processGachaDupeChanges();
         }
       }
     };
@@ -631,6 +662,8 @@ window.MF_LIMIT_BREAK = {
   });
 
   const attachObs = () => {
+    syncAllNativeDupeKeys();
+    syncDupeSnapshot();
     if (document.body) {
       observer.observe(document.body, { childList: true, subtree: true });
       renderCrestBanners();
