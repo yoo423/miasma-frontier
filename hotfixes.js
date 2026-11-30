@@ -1641,3 +1641,364 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();
+
+// ---------------------------------------------------------
+// [FIX #009] キャラLv・超越凸の完全青天井化（Lv.101以降のパネル消失＆コスト暴騰を解消）
+// ---------------------------------------------------------
+(function fix009_TrueInfiniteCharGrowth() {
+  let _obsTimer = null;
+
+  function getLv(charId) {
+    if (!charId || typeof state === "undefined" || !state) return 1;
+    return Math.max(
+      1,
+      Number(state.charLevels?.[charId] || 1),
+      Number(state.uncapped?.charLevels?.[charId] || 1)
+    );
+  }
+
+  function getDupe(charId) {
+    if (!charId || typeof state === "undefined" || !state) return 0;
+    return Math.max(
+      0,
+      Number(state.charDupes?.[charId] || 0),
+      Number(state.uncapped?.charDupes?.[charId] || 0),
+      Number(window.MF_LIMIT_BREAK?.getDupeCount?.(charId) || 0)
+    );
+  }
+
+  function getMaxDupe(lv) {
+    return lv < 100 ? 5 : 5 + Math.floor((lv - 100) / 10);
+  }
+
+  // 青天井でも破綻せず素材がしっかり溶けるコスト設計
+  function getInfLvCost(curLv) {
+    const over = Math.max(0, Number(curLv || 100) - 100);
+    const nextLv = curLv + 1;
+    const isBreakthrough = nextLv % 10 === 0;
+    return {
+      books:   Math.round(80 + over * 24 + Math.pow(over, 1.45) * 4),
+      cores:   Math.round(15 + over * 4 + Math.pow(over, 1.35) * 0.8),
+      crests:  Math.round(12 + over * 4 + Math.pow(over, 1.35) * 0.7),
+      credits: Math.round(45000 + over * 18000 + Math.pow(over, 1.5) * 2500),
+      rainbow: isBreakthrough ? (1 + Math.floor(over / 50)) : 0,
+      isBreakthrough
+    };
+  }
+
+  function getInfDupeCost(curDupe) {
+    const step = Math.max(0, Number(curDupe || 5) - 5);
+    return {
+      reqLv:   110 + step * 10,
+      rainbow: 1 + Math.floor(step / 3),
+      crests:  Math.round(150 + step * 95 + Math.pow(step, 1.55) * 28),
+      cores:   Math.round(40 + step * 25 + Math.pow(step, 1.45) * 8),
+      credits: Math.round(120000 + step * 90000 + Math.pow(step, 1.6) * 25000)
+    };
+  }
+
+  function detectCharId(scopeEl) {
+    const chars = window.MF_DATA?.CHARACTERS || {};
+    const root = scopeEl || document.body;
+    const text = root.textContent || "";
+
+    const m = text.match(/手動限界突破\s*[（(]([^）)]+)[）)]/);
+    if (m && m[1]) {
+      const nm = m[1].trim();
+      const hit = Object.entries(chars).find(([id, ch]) => ch?.name === nm || nm.includes(ch?.name));
+      if (hit) return hit[0];
+    }
+
+    const btns = root.querySelectorAll("[onclick]");
+    for (const b of btns) {
+      const oc = b.getAttribute("onclick") || "";
+      const hm = oc.match(/(?:levelUpCharacter|levelUpChar|unlockSkillNode|attemptAscensionTrial|executeManualLimitBreak|hfInfUpgradeLv|hfMasterUpgradeLv|ucUpgradeCharLv)\(\s*['"]([^'"]+)['"]/);
+      if (hm && hm[1] && chars[hm[1]]) return hm[1];
+    }
+
+    for (const [id, ch] of Object.entries(chars)) {
+      const sk = (ch?.skills?.active || "").split("：")[0];
+      if (sk && sk.length >= 4 && text.includes(sk)) return id;
+    }
+    return "";
+  }
+
+  function canAffordLv(c) {
+    return (
+      Number(state.expBooks || 0) >= c.books &&
+      Number(state.cores || 0) >= c.cores &&
+      Number(state.arcCrests || 0) >= c.crests &&
+      Number(state.credits || 0) >= c.credits &&
+      Number(state.rainbowCores || 0) >= c.rainbow
+    );
+  }
+
+  function refreshAllCharViews(charId) {
+    if (typeof renderTopBar === "function") try { renderTopBar(); } catch (_) {}
+    ["renderCharDetail", "renderSquadView", "renderGrowthView", "renderPartyEditor"].forEach(fn => {
+      if (typeof window[fn] === "function") {
+        try {
+          if (fn === "renderCharDetail") window[fn](charId);
+          else window[fn]();
+        } catch (_) {}
+      }
+    });
+    setTimeout(patchInfiniteCharCards, 45);
+  }
+
+  // +1回 または +N回 まとめて青天井強化
+  function hfInfUpgradeLv(charId, times = 1) {
+    if (!charId || typeof state === "undefined" || !state) return;
+    let lv = getLv(charId);
+    if (lv < 100) {
+      showToast?.("まずは通常強化で Lv.100 に到達してください");
+      return;
+    }
+
+    let done = 0;
+    let brokeWall = false;
+    const maxTry = Math.max(1, Number(times || 1));
+
+    for (let i = 0; i < maxTry; i++) {
+      const c = getInfLvCost(lv);
+      if (!canAffordLv(c)) {
+        if (done === 0) {
+          if (Number(state.expBooks || 0) < c.books) showToast?.(`📘 作戦記録が不足（必要 ${c.books.toLocaleString()}）`);
+          else if (Number(state.cores || 0) < c.cores) showToast?.(`💠 元素コアが不足（必要 ${c.cores.toLocaleString()}）`);
+          else if (Number(state.arcCrests || 0) < c.crests) showToast?.(`💠 クレストが不足（必要 ${c.crests.toLocaleString()}）`);
+          else if (Number(state.credits || 0) < c.credits) showToast?.(`🪙 クレジットが不足（必要 ${c.credits.toLocaleString()}）`);
+          else showToast?.(`🌈 虹の共鳴コアが不足（必要 ${c.rainbow}）`);
+        }
+        break;
+      }
+      state.expBooks -= c.books;
+      state.cores -= c.cores;
+      state.arcCrests -= c.crests;
+      state.credits -= c.credits;
+      if (c.rainbow > 0) state.rainbowCores -= c.rainbow;
+      lv += 1;
+      done += 1;
+      if (c.isBreakthrough) brokeWall = true;
+    }
+
+    if (done <= 0) return;
+
+    state.charLevels = state.charLevels || {};
+    state.charLevels[charId] = lv;
+    state.uncapped = state.uncapped || { charLevels: {}, charDupes: {}, cardLevels: {} };
+    state.uncapped.charLevels = state.uncapped.charLevels || {};
+    state.uncapped.charLevels[charId] = lv;
+
+    saveGame?.();
+    playSfx?.(brokeWall ? "win" : "gift");
+    refreshAllCharViews(charId);
+
+    const chName = window.MF_DATA?.CHARACTERS?.[charId]?.name || charId;
+    showToast?.(
+      brokeWall
+        ? `🌌 ${chName} が Lv.${lv}（+${done}）へ到達！！（⭐凸上限 +${getMaxDupe(lv)} 解放！）`
+        : `🌌 ${chName} が Lv.${lv}（+${done}）へ青天井強化！`
+    );
+  }
+
+  function hfInfUpgradeDupe(charId) {
+    if (!charId || typeof state === "undefined" || !state) return;
+    const lv = getLv(charId);
+    const dupe = getDupe(charId);
+    const maxDupe = getMaxDupe(lv);
+    if (dupe < 5) { showToast?.("まずは完凸（+5）に到達してください"); return; }
+
+    const c = getInfDupeCost(dupe);
+    if (dupe >= maxDupe || lv < c.reqLv) {
+      showToast?.(`🔒 凸+${dupe + 1} の解放には Lv.${c.reqLv} 以上が必要です`);
+      return;
+    }
+    if (Number(state.rainbowCores || 0) < c.rainbow) { showToast?.(`🌈 虹コア不足（必要 ${c.rainbow}）`); return; }
+    if (Number(state.arcCrests || 0) < c.crests)     { showToast?.(`💠 クレスト不足（必要 ${c.crests.toLocaleString()}）`); return; }
+    if (Number(state.cores || 0) < c.cores)          { showToast?.(`💠 元素コア不足（必要 ${c.cores.toLocaleString()}）`); return; }
+    if (Number(state.credits || 0) < c.credits)      { showToast?.(`🪙 クレジット不足（必要 ${c.credits.toLocaleString()}）`); return; }
+
+    state.rainbowCores -= c.rainbow;
+    state.arcCrests -= c.crests;
+    state.cores -= c.cores;
+    state.credits -= c.credits;
+
+    const nextDupe = dupe + 1;
+    state.uncapped = state.uncapped || { charLevels: {}, charDupes: {}, cardLevels: {} };
+    state.uncapped.charDupes = state.uncapped.charDupes || {};
+    state.uncapped.charDupes[charId] = nextDupe;
+
+    saveGame?.();
+    playSfx?.("win");
+    refreshAllCharViews(charId);
+
+    const chName = window.MF_DATA?.CHARACTERS?.[charId]?.name || charId;
+    showToast?.(`⭐ ${chName} が 超越限界突破 +${nextDupe} に到達！！（全ステ +15.0%！）`);
+  }
+
+  function buildInfPanelHtml(charId) {
+    const lv = getLv(charId);
+    const dupe = getDupe(charId);
+    const maxDupe = getMaxDupe(lv);
+    const mult = Math.pow(1.035, Math.max(0, lv - 100)) * Math.pow(1.15, Math.max(0, dupe - 5));
+
+    const lvCost = getInfLvCost(lv);
+    const dpCost = getInfDupeCost(dupe);
+    const canLv = canAffordLv(lvCost);
+
+    const dupeReadyByLv = dupe >= 5 && dupe < maxDupe && lv >= dpCost.reqLv;
+    const canDupe =
+      dupeReadyByLv &&
+      Number(state.rainbowCores || 0) >= dpCost.rainbow &&
+      Number(state.arcCrests || 0) >= dpCost.crests &&
+      Number(state.cores || 0) >= dpCost.cores &&
+      Number(state.credits || 0) >= dpCost.credits;
+
+    const curPwr = typeof window.calcCharPower === "function" ? Number(window.calcCharPower(charId) || 0) : 0;
+
+    return `
+      <div style="margin-top:9px; padding:10px; border-radius:11px; background:linear-gradient(135deg, rgba(139,70,232,0.16), rgba(0,200,255,0.12)); border:2px solid #9d4edd; text-align:left;">
+        <div class="top-row" style="margin-bottom:5px;">
+          <strong style="font-size:12.5px; color:#6d28d9;">🌌 青天井・限界超越育成（上限なし ∞）</strong>
+          <span class="tag" style="background:#9d4edd; color:#fff; font-weight:900;">超越 ×${mult.toFixed(2)}倍</span>
+        </div>
+        <div style="font-size:11px; margin-bottom:7px; font-weight:800;">
+          現在：<strong>Lv.${lv} / ∞</strong> ｜ 限界突破：<strong>+${dupe} / 上限 +${maxDupe}</strong>
+        </div>
+
+        <div style="background:var(--surface); border:1.5px solid var(--border); border-radius:9px; padding:8px; margin-bottom:7px;">
+          <div class="top-row" style="font-size:11.5px; margin-bottom:2px;">
+            <strong>⬆️ Lv.${lv} ▶ Lv.${lv + 1}${lvCost.isBreakthrough ? "（⭐凸上限+1！）" : ""}</strong>
+            <span style="color:#0d9488; font-weight:900;">全ステ +3.5%</span>
+          </div>
+          ${curPwr > 0 ? `<div style="font-size:10.5px; margin-bottom:4px;">戦力：${curPwr.toLocaleString()} ▶ <strong style="color:#0d9488;">${Math.round(curPwr * 1.035).toLocaleString()}</strong></div>` : ""}
+          <div style="font-size:10px; color:var(--muted); margin-bottom:6px; line-height:1.45;">
+            必要：📘${lvCost.books.toLocaleString()} / 💠元素コア${lvCost.cores.toLocaleString()} / 💠クレスト${lvCost.crests.toLocaleString()} / 🪙${lvCost.credits.toLocaleString()}${lvCost.rainbow ? ` / 🌈虹コア${lvCost.rainbow}` : ""}
+          </div>
+          <div style="display:grid; grid-template-columns:1.5fr 1fr; gap:5px;">
+            <button class="btn-xs ${canLv ? "btn-accent2" : ""}" style="padding:8px; font-size:11.5px;" ${canLv ? "" : "disabled"} onclick="hfInfUpgradeLv('${charId}', 1)">
+              ${canLv ? `🌌 Lv.${lv + 1} へ強化` : "素材不足"}
+            </button>
+            <button class="btn-xs ${canLv ? "btn-primary" : ""}" style="padding:8px; font-size:11px;" ${canLv ? "" : "disabled"} onclick="hfInfUpgradeLv('${charId}', 5)">
+              ⚡ 最大+5強化
+            </button>
+          </div>
+        </div>
+
+        <div style="background:var(--surface); border:1.5px solid var(--border); border-radius:9px; padding:8px;">
+          <div class="top-row" style="font-size:11.5px; margin-bottom:2px;">
+            <strong>⭐ 超越限界突破（+${dupe} ▶ +${dupe + 1}）</strong>
+            <span style="color:#d97706; font-weight:900;">全ステ +15.0%</span>
+          </div>
+          ${dupe < 5 ? `
+            <div style="font-size:10px; color:var(--muted);">※通常の限界突破で完凸（+5）に達すると解放されます。</div>
+          ` : `
+            ${curPwr > 0 ? `<div style="font-size:10.5px; margin-bottom:4px;">戦力：${curPwr.toLocaleString()} ▶ <strong style="color:#d97706;">${Math.round(curPwr * 1.15).toLocaleString()}</strong></div>` : ""}
+            <div style="font-size:10px; color:var(--muted); margin-bottom:6px; line-height:1.45;">
+              解放条件：Lv.${dpCost.reqLv}以上（現在 Lv.${lv}）<br>
+              必要：🌈虹コア${dpCost.rainbow} / 💠クレスト${dpCost.crests.toLocaleString()} / 💠元素コア${dpCost.cores.toLocaleString()} / 🪙${dpCost.credits.toLocaleString()}
+            </div>
+            <button class="btn-xs ${canDupe ? "btn-primary" : ""}" style="width:100%; padding:8px; font-size:12px;" ${canDupe ? "" : "disabled"} onclick="hfInfUpgradeDupe('${charId}')">
+              ${!dupeReadyByLv ? `🔒 Lv.${dpCost.reqLv} 到達で凸+${dupe + 1}解放` : (canDupe ? `⭐ 超越凸 +${dupe + 1} を実行！` : "素材が不足しています")}
+            </button>
+          `}
+        </div>
+      </div>
+    `;
+  }
+
+  // Lv.100だけでなく Lv.101〜∞（Lv.101 / 100 や Lv.101 / ∞ 等）もすべて確実に検出
+  function patchInfiniteCharCards() {
+    if (typeof state === "undefined" || !state) return;
+
+    const lvCardRegex = /(?:マスター領域\s*MAX\s*Lv\.?\s*\d+|限界超越領域\s*Lv\.?\s*\d+|Lv\.?\s*(?:[1-9]\d{2,})\s*\/\s*(?:100|∞))/;
+
+    const candidates = Array.from(document.querySelectorAll(".card, section, div")).filter(el => {
+      if (el.offsetParent === null) return false;
+      if (el.classList.contains("hf-inf-uc-panel") || el.classList.contains("hf-master-uc-panel")) return false;
+      const txt = el.textContent || "";
+      if (!lvCardRegex.test(txt)) return false;
+      return !Array.from(el.children).some(ch =>
+        !ch.classList.contains("hf-inf-uc-panel") &&
+        !ch.classList.contains("hf-master-uc-panel") &&
+        lvCardRegex.test(ch.textContent || "") &&
+        (ch.classList.contains("card") || ch.textContent.includes("昇格ランク"))
+      );
+    });
+
+    candidates.forEach(lvCard => {
+      const pageRoot = lvCard.closest(".view, .modal-box, main") || lvCard.parentElement?.parentElement || document.body;
+      const charId = detectCharId(pageRoot);
+      if (!charId) return;
+
+      const lv = getLv(charId);
+      const dupe = getDupe(charId);
+      const maxDupe = getMaxDupe(lv);
+      if (lv < 100) return;
+
+      // 古いパネルを削除して新パネルへ一本化
+      lvCard.querySelectorAll(".hf-master-uc-panel, .uc-char-panel, .hf-uc-fallback-panel, .hf-uc-v6-panel").forEach(e => e.remove());
+
+      // Lv.100 / 100 や Lv.101 / 100 等を常に Lv.${lv} / ∞ へ同期
+      const walker = document.createTreeWalker(lvCard, NodeFilter.SHOW_TEXT, null);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (node.parentElement?.closest(".hf-inf-uc-panel")) continue;
+        const v = node.nodeValue || "";
+        if (/Lv\.?\s*\d+\s*\/\s*(?:100|∞)/.test(v)) {
+          const nextText = v.replace(/Lv\.?\s*\d+\s*\/\s*(?:100|∞)/g, `Lv.${lv} / ∞`);
+          if (nextText !== v) node.nodeValue = nextText;
+        } else if (lv > 100 && /(?:マスター領域\s*MAX\s*Lv\.?\s*\d+|🌌\s*限界超越領域\s*Lv\.?\s*\d+)\s*(?:達成|到達)！?/.test(v)) {
+          const nextText = v.replace(/(?:マスター領域\s*MAX\s*Lv\.?\s*\d+|🌌\s*限界超越領域\s*Lv\.?\s*\d+)\s*(?:達成|到達)！?/g, `🌌 限界超越領域 Lv.${lv} 到達！`);
+          if (nextText !== v) node.nodeValue = nextText;
+        }
+      }
+
+      if (dupe > 5) {
+        const dpWalker = document.createTreeWalker(pageRoot, NodeFilter.SHOW_TEXT, null);
+        let dNode;
+        while ((dNode = dpWalker.nextNode())) {
+          if (dNode.parentElement?.closest(".hf-inf-uc-panel")) continue;
+          const v = dNode.nodeValue || "";
+          if (/凸\s*\+\d+\s*\/\s*(?:5\s*MAX|\d+)/.test(v)) {
+            const nt = v.replace(/凸\s*\+\d+\s*\/\s*(?:5\s*MAX|\d+)/g, `凸 +${dupe} / ${maxDupe}`);
+            if (nt !== v) dNode.nodeValue = nt;
+          }
+        }
+      }
+
+      let panel = lvCard.querySelector(".hf-inf-uc-panel");
+      if (!panel) {
+        panel = document.createElement("div");
+        panel.className = "hf-inf-uc-panel";
+        lvCard.appendChild(panel);
+      }
+      const sig = `${charId}:${lv}:${dupe}:${state.expBooks}:${state.cores}:${state.arcCrests}:${state.credits}:${state.rainbowCores}`;
+      if (panel.dataset.sig !== sig) {
+        panel.dataset.sig = sig;
+        panel.innerHTML = buildInfPanelHtml(charId);
+      }
+    });
+  }
+
+  // ucUpgradeCharLv / hfMasterUpgradeLv も新システムへ統一
+  window.hfInfUpgradeLv = hfInfUpgradeLv;
+  window.hfInfUpgradeDupe = hfInfUpgradeDupe;
+  window.hfMasterUpgradeLv = (id) => hfInfUpgradeLv(id, 1);
+  window.hfMasterUpgradeDupe = hfInfUpgradeDupe;
+
+  function boot() {
+    if (!document._hf009Obs && typeof MutationObserver !== "undefined") {
+      const obs = new MutationObserver(() => {
+        if (_obsTimer) clearTimeout(_obsTimer);
+        _obsTimer = setTimeout(patchInfiniteCharCards, 50);
+      });
+      obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style"] });
+      document._hf009Obs = obs;
+    }
+    patchInfiniteCharCards();
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => setTimeout(boot, 260));
+  else setTimeout(boot, 260);
+})();
