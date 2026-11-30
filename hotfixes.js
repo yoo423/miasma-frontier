@@ -3305,3 +3305,772 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();
+
+// ---------------------------------------------------------
+// [FIX #019] フレンド画面上書き統合 ＆ 対人戦オンラインフレンド完全同期
+// ---------------------------------------------------------
+(function fix019_UnifiedOnlineFriendsSync() {
+  if (window._hf019Loaded) return;
+  window._hf019Loaded = true;
+
+  const LS_CACHED_URL = "mf_dot_firebase_url_v1";
+  const st = (window._hf019State = {
+    friends: {},
+    requests: {},
+    invites: {},
+    profiles: {},
+    searchQuery: "",
+    searchResults: null,
+    loading: false,
+    loadedOnce: false,
+    updatingDom: false,
+    lastFetchAt: 0
+  });
+
+  function esc(s) {
+    if (typeof escapeHtml === "function") return escapeHtml(s);
+    return String(s || "").replace(/[&<>"']/g, c => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+    }[c]));
+  }
+
+  function escAttr(s) {
+    return String(s || "").replace(/['"\\<>]/g, "");
+  }
+
+  function getBaseUrl() {
+    const raw = window.MF_FIREBASE_DB_URL || localStorage.getItem(LS_CACHED_URL) || "";
+    const clean = String(raw).trim().replace(/\/+$/, "");
+    if (clean.startsWith("https://") && (clean.includes("firebasedatabase.app") || clean.includes("firebaseio.com"))) {
+      return clean;
+    }
+    return "";
+  }
+
+  function getMyUid() {
+    if (typeof state === "undefined" || !state) return "";
+    if (!state.onlineRankingUid) {
+      state.onlineRankingUid = "p_" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+      if (typeof saveGame === "function") try { saveGame(); } catch (_) {}
+    }
+    return String(state.onlineRankingUid);
+  }
+
+  function hashSeed(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0) || 1;
+  }
+
+  function makeOpCode(uid) {
+    if (typeof state !== "undefined" && state && String(uid) === String(state.onlineRankingUid)) {
+      const existing = state.operatorCode || state.commanderCode || state.idCardCode || state.operatorId;
+      if (existing && String(existing).trim()) return String(existing).trim().toUpperCase();
+    }
+    const chars = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+    let h1 = hashSeed(String(uid || "mf") + "_A");
+    let h2 = hashSeed(String(uid || "mf") + "_B");
+    let p1 = "", p2 = "";
+    for (let i = 0; i < 4; i++) {
+      p1 += chars[h1 % chars.length]; h1 = Math.floor(h1 / chars.length) + 7;
+      p2 += chars[h2 % chars.length]; h2 = Math.floor(h2 / chars.length) + 13;
+    }
+    return `MF-${p1}-${p2}`;
+  }
+
+  function getMyName() {
+    if (typeof state !== "undefined" && state) {
+      const n = state.playerName || state.captainName || state.commanderName || state.userName || state.name || state.profile?.name;
+      if (n && String(n).trim()) return String(n).trim().slice(0, 16);
+    }
+    return "第7小隊隊長";
+  }
+
+  function getMyTitle() {
+    return String(state?.equippedTitle || state?.activeTitle || state?.title || "第7小隊・新任隊長").slice(0, 24);
+  }
+
+  function getMyLv() {
+    return Math.max(1, Number(state?.pioneerLevel || state?.level || state?.rank || 1));
+  }
+
+  function getTodayKey() {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  function calcMyPower() {
+    const party = Array.isArray(state?.party) ? state.party.filter(Boolean) : [];
+    if (typeof window.calcCharPower === "function") {
+      return Math.round(party.reduce((s, id) => s + Number(window.calcCharPower(id) || 0), 0));
+    }
+    return party.length * 1000;
+  }
+
+  // ローカル state.friends へもオンラインフレンドを自動同期
+  function syncOnlineFriendsIntoLocalState() {
+    if (typeof state === "undefined" || !state) return;
+    const list = Object.values(st.friends || {});
+    if (!Array.isArray(state.friends)) state.friends = [];
+
+    let changed = false;
+    list.forEach(f => {
+      if (!f || !f.uid) return;
+      const prof = st.profiles[f.uid] || {};
+      const name = prof.name || f.name || "隊長";
+      const lv = Number(prof.pioneerLv || f.pioneerLv || 1);
+      const power = Number(prof.partyPower || f.partyPower || 0);
+      const idx = state.friends.findIndex(x => x && (String(x.uid || x.id) === String(f.uid)));
+      if (idx >= 0) {
+        if (state.friends[idx].name !== name || Number(state.friends[idx].power || 0) !== power) {
+          state.friends[idx] = { ...state.friends[idx], uid: f.uid, id: f.uid, name, lv, power, online: true };
+          changed = true;
+        }
+      } else {
+        state.friends.unshift({ id: f.uid, uid: f.uid, name, lv, power, title: prof.title || f.title || "", online: true, addedAt: f.since || Date.now() });
+        changed = true;
+      }
+    });
+
+    if (changed && typeof saveGame === "function") {
+      try { saveGame(); } catch (_) {}
+    }
+  }
+
+  // =========================================================
+  // Firebase 同期（フレンド・申請・招待・プロフィール一覧）
+  // =========================================================
+  async function refreshUnifiedSocial(force = false) {
+    const baseUrl = getBaseUrl();
+    const myUid = getMyUid();
+    if (!baseUrl || !myUid) return;
+    if (!force && st.loading) return;
+    if (!force && Date.now() - st.lastFetchAt < 4000) return;
+
+    st.loading = true;
+    st.lastFetchAt = Date.now();
+
+    try {
+      const [frRes, reqRes, invRes, profRes] = await Promise.all([
+        fetch(`${baseUrl}/friends/${encodeURIComponent(myUid)}.json?t=${Date.now()}`, { cache: "no-store" }).catch(() => null),
+        fetch(`${baseUrl}/friendRequests/${encodeURIComponent(myUid)}.json?t=${Date.now()}`, { cache: "no-store" }).catch(() => null),
+        fetch(`${baseUrl}/pvpInvites/${encodeURIComponent(myUid)}.json?t=${Date.now()}`, { cache: "no-store" }).catch(() => null),
+        fetch(`${baseUrl}/profiles.json?t=${Date.now()}`, { cache: "no-store" }).catch(() => null)
+      ]);
+
+      const nextFriends = (frRes && frRes.ok) ? ((await frRes.json()) || {}) : st.friends;
+      const nextReqs = (reqRes && reqRes.ok) ? ((await reqRes.json()) || {}) : st.requests;
+      const rawInv = (invRes && invRes.ok) ? ((await invRes.json()) || {}) : {};
+      const nextProfs = (profRes && profRes.ok) ? ((await profRes.json()) || {}) : st.profiles;
+
+      const now = Date.now();
+      const freshInv = {};
+      if (rawInv && typeof rawInv === "object") {
+        Object.entries(rawInv).forEach(([k, v]) => {
+          if (v && v.roomId && (now - Number(v.createdAt || 0)) < 15 * 60 * 1000) {
+            freshInv[k] = { ...v, inviteId: k };
+          }
+        });
+      }
+
+      st.friends = (nextFriends && typeof nextFriends === "object") ? nextFriends : {};
+      st.requests = (nextReqs && typeof nextReqs === "object") ? nextReqs : {};
+      st.invites = freshInv;
+      st.profiles = (nextProfs && typeof nextProfs === "object") ? nextProfs : {};
+      st.loadedOnce = true;
+
+      // 既にローカル(state.friends)に名前が一致する相手がいればオンラインへも相互補完できる候補を確保
+      syncOnlineFriendsIntoLocalState();
+      refreshSocialAlertDots();
+      renderAllFriendSurfaces();
+    } catch (_) {
+    } finally {
+      st.loading = false;
+    }
+  }
+
+  // 従来の Base64 コード(MF-eyJ...) から名前等をデコードする補助
+  function tryDecodeLegacyFriendCode(raw) {
+    const s = String(raw || "").trim();
+    if (!s.startsWith("MF-") || s.length < 20) return null;
+    try {
+      const b64 = s.slice(3).replace(/-/g, "+").replace(/_/g, "/");
+      const bin = atob(b64);
+      const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+      const jsonStr = new TextDecoder().decode(bytes);
+      const obj = JSON.parse(jsonStr);
+      if (obj && typeof obj === "object") {
+        return {
+          uid: obj.uid || obj.u || "",
+          name: obj.n || obj.name || ""
+        };
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  async function searchOnlinePlayers(rawInput) {
+    const q = String(rawInput ?? st.searchQuery ?? "").trim();
+    st.searchQuery = q;
+    if (!q) {
+      st.searchResults = null;
+      renderAllFriendSurfaces();
+      return;
+    }
+
+    if (!st.loadedOnce || Object.keys(st.profiles).length === 0) {
+      await refreshUnifiedSocial(true);
+    }
+
+    const myUid = getMyUid();
+    const legacy = tryDecodeLegacyFriendCode(q);
+    const qLower = (legacy?.name || q).toLowerCase();
+    const qCode = q.toUpperCase().replace(/\s+/g, "");
+
+    const hits = Object.values(st.profiles)
+      .filter(p => p && p.uid && String(p.uid) !== myUid)
+      .filter(p => {
+        const uid = String(p.uid);
+        const code = String(p.operatorCode || makeOpCode(uid)).toUpperCase();
+        const name = String(p.name || "").toLowerCase();
+        if (legacy?.uid && uid === String(legacy.uid)) return true;
+        if (uid.toLowerCase() === q.toLowerCase()) return true;
+        if (code === qCode || code.replace(/-/g, "") === qCode.replace(/-/g, "")) return true;
+        if (qLower.length >= 1 && name.includes(qLower)) return true;
+        return false;
+      })
+      .sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0))
+      .slice(0, 10);
+
+    st.searchResults = hits;
+    if (hits.length === 0 && typeof showToast === "function") {
+      showToast("該当するオンライン隊長が見つかりませんでした（相手が一度最新版でログインする必要があります）");
+    }
+    renderAllFriendSurfaces();
+  }
+
+  async function sendFriendReqUnified(targetUid, targetName) {
+    const baseUrl = getBaseUrl();
+    const myUid = getMyUid();
+    if (!baseUrl || !myUid || !targetUid || String(targetUid) === myUid) return;
+    if (st.friends[targetUid]) { showToast?.("すでにフレンドです"); return; }
+
+    const payload = {
+      fromUid: myUid,
+      fromName: getMyName(),
+      title: getMyTitle(),
+      pioneerLv: getMyLv(),
+      partyPower: calcMyPower(),
+      createdAt: Date.now()
+    };
+
+    try {
+      const res = await fetch(`${baseUrl}/friendRequests/${encodeURIComponent(targetUid)}/${encodeURIComponent(myUid)}.json`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      window.MF_PVP_SOCIAL?.publishMyProfile?.();
+      playSfx?.("gift");
+      showToast?.(`🤝 ${targetName || "隊長"} へフレンド申請を送りました！`);
+      renderAllFriendSurfaces();
+    } catch (_) {
+      showToast?.("⚠️ フレンド申請の送信に失敗しました");
+    }
+  }
+
+  async function acceptFriendReqUnified(fromUid) {
+    const baseUrl = getBaseUrl();
+    const myUid = getMyUid();
+    const req = st.requests[fromUid];
+    const prof = st.profiles[fromUid] || {};
+    if (!baseUrl || !myUid || !fromUid) return;
+
+    const myInfo = { uid: myUid, name: getMyName(), title: getMyTitle(), pioneerLv: getMyLv(), partyPower: calcMyPower(), since: Date.now() };
+    const peerInfo = {
+      uid: fromUid,
+      name: prof.name || req?.fromName || "隊長",
+      title: prof.title || req?.title || "",
+      pioneerLv: Number(prof.pioneerLv || req?.pioneerLv || 1),
+      partyPower: Number(prof.partyPower || req?.partyPower || 0),
+      since: Date.now()
+    };
+
+    try {
+      await Promise.all([
+        fetch(`${baseUrl}/friends/${encodeURIComponent(myUid)}/${encodeURIComponent(fromUid)}.json`, {
+          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(peerInfo)
+        }),
+        fetch(`${baseUrl}/friends/${encodeURIComponent(fromUid)}/${encodeURIComponent(myUid)}.json`, {
+          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(myInfo)
+        }),
+        fetch(`${baseUrl}/friendRequests/${encodeURIComponent(myUid)}/${encodeURIComponent(fromUid)}.json`, { method: "DELETE" })
+      ]);
+
+      st.friends[fromUid] = peerInfo;
+      delete st.requests[fromUid];
+      syncOnlineFriendsIntoLocalState();
+      refreshSocialAlertDots();
+      playSfx?.("win");
+      showToast?.(`🎉 ${peerInfo.name} とフレンドになりました！`);
+      renderAllFriendSurfaces();
+    } catch (_) {
+      showToast?.("⚠️ 申請の承認に失敗しました");
+    }
+  }
+
+  async function declineFriendReqUnified(fromUid) {
+    const baseUrl = getBaseUrl();
+    const myUid = getMyUid();
+    if (!baseUrl || !myUid || !fromUid) return;
+    try {
+      await fetch(`${baseUrl}/friendRequests/${encodeURIComponent(myUid)}/${encodeURIComponent(fromUid)}.json`, { method: "DELETE" });
+      delete st.requests[fromUid];
+      refreshSocialAlertDots();
+      showToast?.("フレンド申請を辞退しました");
+      renderAllFriendSurfaces();
+    } catch (_) {}
+  }
+
+  async function removeFriendUnified(friendUid) {
+    const baseUrl = getBaseUrl();
+    const myUid = getMyUid();
+    if (!baseUrl || !myUid || !friendUid) return;
+    if (!confirm("この隊長をフレンドから解除しますか？")) return;
+    try {
+      await Promise.all([
+        fetch(`${baseUrl}/friends/${encodeURIComponent(myUid)}/${encodeURIComponent(friendUid)}.json`, { method: "DELETE" }),
+        fetch(`${baseUrl}/friends/${encodeURIComponent(friendUid)}/${encodeURIComponent(myUid)}.json`, { method: "DELETE" })
+      ]);
+      delete st.friends[friendUid];
+      if (Array.isArray(state?.friends)) {
+        state.friends = state.friends.filter(x => x && String(x.uid || x.id) !== String(friendUid));
+        if (typeof saveGame === "function") saveGame();
+      }
+      showToast?.("フレンドを解除しました");
+      renderAllFriendSurfaces();
+    } catch (_) {}
+  }
+
+  async function inviteFriendToPvpUnified(uid, name) {
+    if (typeof window.pvpInviteFriendDirect === "function") {
+      await window.pvpInviteFriendDirect(uid, name);
+      return;
+    }
+    if (typeof window.openOnlinePvpPage === "function") {
+      window.openOnlinePvpPage("match");
+    }
+  }
+
+  async function acceptPvpInviteUnified(inviteId) {
+    const inv = st.invites[inviteId];
+    if (!inv) return;
+    const baseUrl = getBaseUrl();
+    const myUid = getMyUid();
+    delete st.invites[inviteId];
+    if (baseUrl && myUid) {
+      fetch(`${baseUrl}/pvpInvites/${encodeURIComponent(myUid)}/${encodeURIComponent(inviteId)}.json`, { method: "DELETE" }).catch(() => {});
+    }
+    refreshSocialAlertDots();
+
+    if (typeof window.openOnlinePvpPage === "function") window.openOnlinePvpPage("match");
+    setTimeout(() => {
+      if (typeof window.pvpOnCodeInput === "function") window.pvpOnCodeInput(inv.roomCode || inv.roomId);
+      if (typeof window.pvpJoinRoomFromInput === "function") window.pvpJoinRoomFromInput();
+    }, 90);
+  }
+
+  async function dismissPvpInviteUnified(inviteId) {
+    const baseUrl = getBaseUrl();
+    const myUid = getMyUid();
+    delete st.invites[inviteId];
+    if (baseUrl && myUid) {
+      fetch(`${baseUrl}/pvpInvites/${encodeURIComponent(myUid)}/${encodeURIComponent(inviteId)}.json`, { method: "DELETE" }).catch(() => {});
+    }
+    refreshSocialAlertDots();
+    renderAllFriendSurfaces();
+  }
+
+  function claimDailyFriendCheerGift() {
+    if (typeof state === "undefined" || !state) return;
+    const friendCnt = Object.keys(st.friends).length;
+    if (friendCnt <= 0) {
+      showToast?.("まずは1人以上フレンドを登録しよう！");
+      return;
+    }
+    const today = getTodayKey();
+    if (state.lastOnlineFriendGiftDate === today) {
+      showToast?.("本日のフレンド応援ギフトは受取済みです（毎日0時リセット）");
+      return;
+    }
+    state.lastOnlineFriendGiftDate = today;
+    state.cardTickets = Number(state.cardTickets || 0) + 1;
+    state.credits = Number(state.credits || 0) + Math.min(20000, friendCnt * 2000);
+    if (typeof saveGame === "function") saveGame();
+    if (typeof renderTopBar === "function") renderTopBar();
+    playSfx?.("gift");
+    showToast?.(`🎁 フレンド${friendCnt}名へ応援！ 🎟️パック券+1 ＆ 🪙+${Math.min(20000, friendCnt * 2000).toLocaleString()} を獲得！`);
+    renderAllFriendSurfaces();
+  }
+
+  function openFriendIdCardUnified(uid) {
+    const prof = st.profiles[uid] || st.friends[uid] || { uid };
+    if (typeof window.openPlayerIdCard === "function") {
+      window.openPlayerIdCard(uid, prof);
+    }
+  }
+
+  // =========================================================
+  // 共通UIビルダー（フレンド画面＆アリーナ・フレンドタブ共通）
+  // =========================================================
+  function buildUnifiedFriendsHtml(mode = "page") {
+    const myUid = getMyUid();
+    const myCode = makeOpCode(myUid);
+    const invList = Object.values(st.invites);
+    const reqList = Object.values(st.requests);
+    const frList = Object.values(st.friends).sort((a, b) => Number(b.since || 0) - Number(a.since || 0));
+    const claimedToday = state?.lastOnlineFriendGiftDate === getTodayKey();
+    const isPage = mode === "page";
+
+    const searchResHtml = Array.isArray(st.searchResults)
+      ? (st.searchResults.length > 0 ? `
+          <div style="margin-top:7px; display:flex; flex-direction:column; gap:5px;">
+            ${st.searchResults.map(p => {
+              const code = p.operatorCode || makeOpCode(p.uid);
+              const isFr = !!st.friends[p.uid];
+              return `
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; padding:7px 8px; border-radius:9px; border:1.5px solid #38bdf8; background:rgba(56,189,248,0.10);">
+                  <div style="min-width:0; cursor:pointer;" onclick="hf019OpenIdCard('${escAttr(p.uid)}')">
+                    <div style="font-size:12px; font-weight:900; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                      🪪 ${esc(p.name || "隊長")} <span style="font-size:9.5px; color:var(--muted);">Lv.${Number(p.pioneerLv || 1)}</span>
+                    </div>
+                    <div style="font-size:9.5px; color:var(--muted);">${esc(code)} ／ 戦力 ${Number(p.partyPower || 0).toLocaleString()}</div>
+                  </div>
+                  ${isFr
+                    ? `<span class="tag" style="background:#10b981; color:#fff; font-weight:900; flex-shrink:0;">フレンド済</span>`
+                    : `<button class="btn-xs btn-accent2" style="flex-shrink:0; padding:6px 9px;" onclick="hf019SendReq('${escAttr(p.uid)}', '${escAttr(p.name)}')">🤝 申請</button>`}
+                </div>
+              `;
+            }).join("")}
+          </div>
+        ` : `<div style="margin-top:6px; font-size:10.5px; color:var(--muted);">該当する隊長が見つかりませんでした。</div>`)
+      : "";
+
+    return `
+      <div style="text-align:left;">
+        ${isPage ? `
+          <div class="card" style="padding:11px; margin-bottom:9px;">
+            <div class="top-row" style="margin-bottom:8px;">
+              <strong style="font-size:15px;">🤝 オンラインフレンド・招待</strong>
+              <div style="display:flex; gap:5px;">
+                <button class="btn-xs" onclick="hf019RefreshNow()">🔄 更新</button>
+                <button class="btn-xs" onclick="switchView('home')">← 拠点へ</button>
+              </div>
+            </div>
+
+            <div style="padding:9px 10px; border-radius:10px; background:var(--surface-sub); border:1.5px solid var(--border); margin-bottom:8px;">
+              <div style="font-size:10.5px; font-weight:900; color:var(--muted); margin-bottom:3px;">あなたのオンラインフレンドコード（IDカード共通）</div>
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:6px;">
+                <strong style="font-family:monospace; font-size:17px; letter-spacing:1.2px; color:#0284c7;">${esc(myCode)}</strong>
+                <button class="btn-xs" onclick="pvpOpenMyIdCard()">🪪 自分のIDカード</button>
+              </div>
+              <button class="btn-xs btn-primary" style="width:100%; padding:8px; font-size:12px;" onclick="hf019CopyMyCode('${escAttr(myCode)}')">
+                📋 自分のコードをコピー
+              </button>
+            </div>
+
+            <div style="font-size:11px; font-weight:900; margin-bottom:4px;">友達を追加（コード・プレイヤー名でオンライン検索）</div>
+            <div style="display:grid; grid-template-columns:1.8fr 1fr; gap:5px; margin-bottom:7px;">
+              <input id="hf019-friend-search-input" type="text" value="${esc(st.searchQuery)}" placeholder="MF-XXXX-XXXX または 名前" oninput="hf019OnSearchInput(this.value)" style="padding:7px 9px; border-radius:8px; border:1.5px solid var(--border); background:var(--surface-sub); color:var(--ink); font-size:12px;" />
+              <button class="btn-xs btn-accent2" style="padding:7px; font-size:11.5px;" onclick="hf019RunSearch()">🔍 検索・追加</button>
+            </div>
+            ${searchResHtml}
+
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-top:8px;">
+              <button class="btn-xs btn-primary" style="padding:8px 4px; font-size:11px;" ${claimedToday ? "disabled" : ""} onclick="hf019ClaimCheer()">
+                ${claimedToday ? "✅ 本日の応援ギフト受取済" : "🎁 全員に応援＆ギフト (🎟️+1)"}
+              </button>
+              <button class="btn-xs btn-accent2" style="padding:8px 4px; font-size:11px;" onclick="openOnlinePvpPage('match')">
+                ⚔️ アリーナ（対戦）へ
+              </button>
+            </div>
+          </div>
+        ` : `
+          <div style="padding:8px 9px; border-radius:9px; background:var(--surface-sub); border:1px solid var(--border); margin-bottom:8px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:5px;">
+              <span style="font-size:10.5px; font-weight:900;">自分のID：<strong style="font-family:monospace; color:#0284c7;">${esc(myCode)}</strong></span>
+              <div style="display:flex; gap:4px;">
+                <button class="btn-xs" style="padding:3px 7px; font-size:10px;" onclick="hf019CopyMyCode('${escAttr(myCode)}')">📋コピー</button>
+                <button class="btn-xs" style="padding:3px 7px; font-size:10px;" onclick="hf019RefreshNow()">🔄同期</button>
+              </div>
+            </div>
+            <div style="display:grid; grid-template-columns:1.8fr 1fr; gap:5px;">
+              <input id="hf019-arena-search-input" type="text" value="${esc(st.searchQuery)}" placeholder="コードまたは名前で友達を検索" oninput="hf019OnSearchInput(this.value)" style="padding:6px 8px; border-radius:7px; border:1.5px solid var(--border); background:var(--surface); color:var(--ink); font-size:11.5px;" />
+              <button class="btn-xs btn-accent2" style="padding:6px; font-size:11px;" onclick="hf019RunSearch()">🔍 検索</button>
+            </div>
+            ${searchResHtml}
+          </div>
+        `}
+
+        ${invList.length > 0 ? `
+          <div class="card" style="padding:9px 10px; margin-bottom:8px; border:2px solid #f43f5e; background:rgba(244,63,94,0.10);">
+            <strong style="font-size:12px; color:#f43f5e; display:block; margin-bottom:5px;">📨 届いている対戦招待（${invList.length}）</strong>
+            ${invList.map(inv => `
+              <div style="padding:7px 8px; margin-bottom:5px; border-radius:8px; background:var(--surface); border:1px solid #f43f5e;">
+                <div style="font-size:11.5px; font-weight:900; margin-bottom:3px;">⚔️ ${esc(inv.fromName || "フレンド")} からルーム戦の招待！</div>
+                <div style="font-size:10px; color:var(--muted); margin-bottom:6px;">
+                  ルームID：${esc(inv.roomCode)} ／ ${inv.ruleMode === "flat" ? "完全フラット" : "標準（戦力差50〜150%）"}
+                </div>
+                <div style="display:grid; grid-template-columns:1.4fr 1fr; gap:5px;">
+                  <button class="btn-xs btn-accent2" style="padding:6px;" onclick="hf019AcceptInvite('${escAttr(inv.inviteId)}')">✅ 今すぐ参戦</button>
+                  <button class="btn-xs" style="padding:6px;" onclick="hf019DismissInvite('${escAttr(inv.inviteId)}')">辞退</button>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        ` : ""}
+
+        ${reqList.length > 0 ? `
+          <div class="card" style="padding:9px 10px; margin-bottom:8px; border:2px solid #f59e0b; background:rgba(245,158,11,0.10);">
+            <strong style="font-size:12px; color:#d97706; display:block; margin-bottom:5px;">🔔 届いているフレンド申請（${reqList.length}）</strong>
+            ${reqList.map(r => `
+              <div style="padding:7px 8px; margin-bottom:5px; border-radius:8px; background:var(--surface); border:1px solid #f59e0b;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:5px;">
+                  <strong style="font-size:12px; cursor:pointer; text-decoration:underline;" onclick="hf019OpenIdCard('${escAttr(r.fromUid)}')">
+                    🪪 ${esc(r.fromName || "隊長")}（Lv.${Number(r.pioneerLv || 1)}）
+                  </strong>
+                  <span style="font-size:10px; color:var(--muted);">戦力 ${Number(r.partyPower || 0).toLocaleString()}</span>
+                </div>
+                <div style="display:grid; grid-template-columns:1.3fr 1fr; gap:5px;">
+                  <button class="btn-xs btn-primary" style="padding:6px;" onclick="hf019AcceptReq('${escAttr(r.fromUid)}')">✅ 承認する</button>
+                  <button class="btn-xs" style="padding:6px;" onclick="hf019DeclineReq('${escAttr(r.fromUid)}')">辞退</button>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        ` : ""}
+
+        <div class="${isPage ? "card" : ""}" style="${isPage ? "padding:10px;" : ""}">
+          <div class="top-row" style="margin-bottom:7px;">
+            <strong style="font-size:13px;">🤝 フレンド一覧（${frList.length} / 30人）</strong>
+            ${!isPage ? `<button class="btn-xs" onclick="pvpOpenMyIdCard()">🪪 自分のIDカード</button>` : `<span style="font-size:10px; color:#10b981; font-weight:900;">● 対人戦とリアルタイム同期</span>`}
+          </div>
+
+          ${frList.length > 0 ? frList.map(f => {
+            const prof = st.profiles[f.uid] || {};
+            const name = prof.name || f.name || "フレンド";
+            const lv = Number(prof.pioneerLv || f.pioneerLv || 1);
+            const pwr = Number(prof.partyPower || f.partyPower || 0);
+            const rp = Number(prof.pvpRp || 1000);
+            return `
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; padding:8px 9px; margin-bottom:6px; border-radius:10px; border:1.5px solid var(--border); background:var(--surface-sub);">
+                <div style="min-width:0; flex:1; cursor:pointer;" onclick="hf019OpenIdCard('${escAttr(f.uid)}')">
+                  <div style="font-size:12px; font-weight:900; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                    🪪 ${esc(name)} <span style="font-size:9.5px; color:var(--muted);">Lv.${lv}</span>
+                  </div>
+                  <div style="font-size:9.5px; color:var(--muted);">
+                    戦力 ${pwr.toLocaleString()} ／ RP ${rp}（タップでIDカード）
+                  </div>
+                </div>
+                <div style="display:flex; gap:4px; flex-shrink:0;">
+                  <button class="btn-xs btn-accent2" style="padding:6px 9px; font-size:10.5px;" onclick="hf019InvitePvp('${escAttr(f.uid)}', '${escAttr(name)}')">⚔️ 招待</button>
+                  <button class="btn-xs" style="padding:6px 7px; font-size:10px;" onclick="hf019RemoveFriend('${escAttr(f.uid)}')">解除</button>
+                </div>
+              </div>
+            `;
+          }).join("") : `
+            <div style="padding:16px 10px; text-align:center; font-size:11px; color:var(--muted); background:var(--surface-sub); border-radius:9px; line-height:1.55;">
+              まだオンラインフレンドがいません。<br>上の検索欄で友達の名前・コード（<code>MF-XXXX-XXXX</code>）を入れるか、<br>ランキングで他の隊長の名前をタップして申請しよう！
+            </div>
+          `}
+        </div>
+      </div>
+    `;
+  }
+
+  // =========================================================
+  // 既存「フレンド・招待コード」画面 ＆ アリーナ・フレンドタブへ同期反映
+  // =========================================================
+  function findNativeFriendsView() {
+    const byId = document.getElementById("view-friends") || document.getElementById("view-friend");
+    if (byId) return byId;
+    return Array.from(document.querySelectorAll("[id^='view-']")).find(el => {
+      if (el.id === "view-arena" || el.id === "view-online-pvp" || el.id === "view-ranking-hub") return false;
+      const t = el.textContent || "";
+      return t.includes("フレンド・招待コード") || t.includes("あなたのフレンドコード");
+    }) || null;
+  }
+
+  function renderNativeFriendsPageOverride() {
+    const fv = findNativeFriendsView();
+    if (!fv || fv.offsetParent === null) return;
+
+    const activeId = document.activeElement?.id || "";
+    if (activeId === "hf019-friend-search-input") return;
+
+    st.updatingDom = true;
+    try {
+      // 上部の「指揮官IDカード共有」バーは残し、それ以外の旧ローカルフレンドUIを隠す
+      Array.from(fv.children).forEach(ch => {
+        if (ch.id === "hf019-unified-friends-page") return;
+        const txt = ch.textContent || "";
+        if (txt.includes("指揮官IDカード共有") && !txt.includes("フレンド・招待コード")) {
+          ch.style.display = "";
+        } else {
+          ch.style.display = "none";
+        }
+      });
+
+      let box = document.getElementById("hf019-unified-friends-page");
+      if (!box) {
+        box = document.createElement("div");
+        box.id = "hf019-unified-friends-page";
+        fv.appendChild(box);
+      }
+      box.innerHTML = buildUnifiedFriendsHtml("page");
+    } finally {
+      st.updatingDom = false;
+    }
+  }
+
+  function renderArenaFriendsTabSync() {
+    const arenaBox = document.getElementById("mf-online-pvp-container") || document.getElementById("view-online-pvp");
+    if (!arenaBox || arenaBox.offsetParent === null) return;
+
+    const activeId = document.activeElement?.id || "";
+    if (activeId === "hf019-arena-search-input") return;
+
+    // アリーナ内の「フレンド」タブが選択中か判定
+    const friendTabBtn = Array.from(arenaBox.querySelectorAll("button")).find(b =>
+      (b.textContent || "").includes("フレンド") && b.classList.contains("btn-primary")
+    );
+    if (!friendTabBtn) return;
+
+    const tabGrid = friendTabBtn.parentElement;
+    const bodyWrap = tabGrid?.nextElementSibling;
+    if (!bodyWrap) return;
+
+    st.updatingDom = true;
+    try {
+      bodyWrap.innerHTML = buildUnifiedFriendsHtml("arena");
+    } finally {
+      st.updatingDom = false;
+    }
+  }
+
+  function renderAllFriendSurfaces() {
+    renderNativeFriendsPageOverride();
+    renderArenaFriendsTabSync();
+  }
+
+  function refreshSocialAlertDots() {
+    const hasAlert = Object.keys(st.requests).length > 0 || Object.keys(st.invites).length > 0;
+    const btns = Array.from(document.querySelectorAll("button")).filter(btn => {
+      if (btn.closest("#view-arena, #view-online-pvp, #view-friends, #view-friend, #view-ranking-hub")) return false;
+      const oc = btn.getAttribute("onclick") || "";
+      const txt = (btn.textContent || "").trim();
+      return /switchView\(\s*['"](?:arena|friends?)['"]\s*\)/i.test(oc) || txt.includes("フレンド");
+    });
+
+    btns.forEach(btn => {
+      const old = btn.querySelector(":scope > .hf019-social-dot");
+      if (!hasAlert) { if (old) old.remove(); return; }
+      if (window.getComputedStyle(btn).position === "static") btn.style.position = "relative";
+      if (!old) {
+        const dot = document.createElement("span");
+        dot.className = "hf019-social-dot";
+        dot.style.cssText = "position:absolute; top:2px; right:2px; width:9px; height:9px; border-radius:50%; background:#ff2e4c; border:1.5px solid #fff; box-shadow:0 0 6px rgba(255,46,76,0.85); pointer-events:none; z-index:35;";
+        btn.appendChild(dot);
+      }
+    });
+  }
+
+  // =========================================================
+  // フック＆グローバル公開
+  // =========================================================
+  function installFix019() {
+    if (typeof window.switchView === "function" && !window.switchView._hf019Hooked) {
+      const origSw = window.switchView;
+      window.switchView = function(viewName) {
+        const r = origSw.apply(this, arguments);
+        const vn = String(viewName || "").toLowerCase();
+        if (vn.includes("friend") || vn.includes("arena") || vn.includes("pvp")) {
+          setTimeout(() => {
+            renderAllFriendSurfaces();
+            refreshUnifiedSocial(true);
+          }, 30);
+        }
+        return r;
+      };
+      window.switchView._hf019Hooked = true;
+    }
+
+    ["pvpSwitchLobbyTab", "pvpAcceptFriend", "pvpDeclineFriend", "pvpRemoveFriend", "pvpSendFriendReq"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._hf019Hooked) {
+        const origFn = window[fnName];
+        window[fnName] = function() {
+          const r = origFn.apply(this, arguments);
+          setTimeout(() => {
+            renderArenaFriendsTabSync();
+            if (fnName !== "pvpSwitchLobbyTab") refreshUnifiedSocial(true);
+          }, 40);
+          return r;
+        };
+        window[fnName]._hf019Hooked = true;
+      }
+    });
+
+    if (!document._hf019Obs && typeof MutationObserver !== "undefined") {
+      let t = null;
+      const obs = new MutationObserver(() => {
+        if (st.updatingDom) return;
+        if (t) clearTimeout(t);
+        t = setTimeout(renderAllFriendSurfaces, 50);
+      });
+      if (document.body) {
+        obs.observe(document.body, { childList: true, subtree: true });
+        document._hf019Obs = obs;
+      }
+    }
+
+    if (!window._hf019PollStarted) {
+      window._hf019PollStarted = true;
+      setTimeout(() => refreshUnifiedSocial(true), 1800);
+      setInterval(() => { if (!document.hidden) refreshUnifiedSocial(false); }, 25000);
+    }
+
+    renderAllFriendSurfaces();
+  }
+
+  window.hf019RefreshNow = () => {
+    playSfx?.("tap");
+    refreshUnifiedSocial(true).then(() => showToast?.("🔄 オンラインフレンドを最新同期しました"));
+  };
+  window.hf019CopyMyCode = (code) => {
+    try { navigator.clipboard?.writeText(code); } catch (_) {}
+    playSfx?.("tap");
+    showToast?.(`📋 フレンドコード「${code}」をコピーしました！`);
+  };
+  window.hf019OnSearchInput = (v) => { st.searchQuery = v; };
+  window.hf019RunSearch = () => { playSfx?.("tap"); searchOnlinePlayers(st.searchQuery); };
+  window.hf019SendReq = sendFriendReqUnified;
+  window.hf019AcceptReq = acceptFriendReqUnified;
+  window.hf019DeclineReq = declineFriendReqUnified;
+  window.hf019RemoveFriend = removeFriendUnified;
+  window.hf019InvitePvp = inviteFriendToPvpUnified;
+  window.hf019AcceptInvite = acceptPvpInviteUnified;
+  window.hf019DismissInvite = dismissPvpInviteUnified;
+  window.hf019ClaimCheer = claimDailyFriendCheerGift;
+  window.hf019OpenIdCard = openFriendIdCardUnified;
+
+  const boot = () => {
+    installFix019();
+    setTimeout(installFix019, 500);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
