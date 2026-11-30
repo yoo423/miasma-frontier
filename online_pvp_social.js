@@ -798,6 +798,7 @@
     return null;
   }
 
+    let _lastSocialSig = "";
   async function pollSocialData() {
     const baseUrl = getFirebaseBaseUrl();
     const myUid = getOrCreateUid();
@@ -810,8 +811,12 @@
         fetch(`${baseUrl}/pvpInvites/${encodeURIComponent(myUid)}.json?t=${Date.now()}`, { cache: "no-store" }).catch(() => null)
       ]);
 
-      if (frRes && frRes.ok) { const d = await frRes.json(); friendsMap = (d && typeof d === "object") ? d : {}; }
-      if (reqRes && reqRes.ok) { const d = await reqRes.json(); incomingReqs = (d && typeof d === "object") ? d : {}; }
+      let nextFriends = friendsMap;
+      let nextReqs = incomingReqs;
+      let nextInvites = incomingInvites;
+
+      if (frRes && frRes.ok) { const d = await frRes.json(); nextFriends = (d && typeof d === "object") ? d : {}; }
+      if (reqRes && reqRes.ok) { const d = await reqRes.json(); nextReqs = (d && typeof d === "object") ? d : {}; }
       if (invRes && invRes.ok) {
         const d = await invRes.json();
         const now = Date.now();
@@ -821,12 +826,25 @@
             if (v && v.roomId && (now - Number(v.createdAt || 0)) < 10 * 60 * 1000) fresh[k] = { ...v, inviteId: k };
           });
         }
-        incomingInvites = fresh;
+        nextInvites = fresh;
       }
+
+      const nextSig = JSON.stringify({ f: nextFriends, r: nextReqs, i: nextInvites });
+      const changed = nextSig !== _lastSocialSig;
+      friendsMap = nextFriends;
+      incomingReqs = nextReqs;
+      incomingInvites = nextInvites;
+      _lastSocialSig = nextSig;
+
       refreshSocialDots();
-      renderPvpPageIfVisible();
+      if (changed && !activeRoomData) {
+        // ルームID入力中にフォーカスを奪わないよう入力中だけスキップ
+        const focused = document.activeElement?.id === "pvp-join-code-input";
+        if (!focused) renderPvpPageIfVisible();
+      }
     } catch (_) {}
   }
+
 
   async function sendFriendRequest(targetUid, targetName) {
     const baseUrl = getFirebaseBaseUrl();
