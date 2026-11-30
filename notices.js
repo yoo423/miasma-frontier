@@ -220,6 +220,7 @@ const OFFICIAL_RELEASE_AT = new Date("2026-11-29T00:00:00+09:00").getTime();
 const ADMIN_NOTICES = [
     {
     id: "upd_20261130_infinite_ranking",
+    cat: "update",
     date: "2026/11/30",
     tag: "アップデート",
     title: "🏆 オンライン総合ランキング＆青天井・限界超越／無限エンドコンテンツ実装！",
