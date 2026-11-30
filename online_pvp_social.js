@@ -1,15 +1,15 @@
 // =========================================================
-// ⚔️ オンライン対戦（全員24枚固定ルール・専用BGM・戦力差50〜150%補正）
+// ⚔️ オンライン対戦（24枚固定・元素共鳴＆相性・ランク連動VS演出・専用BGM・戦力差50〜150%）
 // 🪪 指揮官IDカード（OPERATOR PASS形式・自動同期）＆ フレンド申請
-// 🃏 アリーナ画面内 対戦専用24枚デッキ＆小隊編成エディタ
+// 🃏 アリーナ画面内 対戦専用24枚デッキ＆詳細確認モーダル
 // =========================================================
 (function installOnlinePvpAndSocial() {
   const LS_CACHED_URL = "mf_dot_firebase_url_v1";
   const LS_PVP_SEEN_PREFIX = "mf_dot_seen_pvp_rank_";
   const LS_PVP_BGM_MUTE = "mf_pvp_bgm_muted_v1";
 
-  const PVP_REQ_PARTY = 4;       // 隊員4名（固定カード12枚）
-  const PVP_REQ_TACTICS = 12;    // 戦術カード12枚固定（合計24枚）
+  const PVP_REQ_PARTY = 4;
+  const PVP_REQ_TACTICS = 12;
   const BASE_HP = 10000;
   const BASE_ATK = 1000;
   const BASE_DEF = 500;
@@ -17,13 +17,13 @@
   const AUTO_SYNC_COOLDOWN_MS = 45000;
 
   const RANK_TIERS = [
-    { min: 2000, name: "グランドマスター", icon: "👑", color: "#f43f5e" },
-    { min: 1750, name: "マスター",         icon: "🌌", color: "#a855f7" },
-    { min: 1500, name: "ダイヤ",           icon: "💎", color: "#38bdf8" },
-    { min: 1300, name: "プラチナ",         icon: "💠", color: "#14b8a6" },
-    { min: 1150, name: "ゴールド",         icon: "🥇", color: "#f59e0b" },
-    { min: 1000, name: "シルバー",         icon: "🥈", color: "#94a3b8" },
-    { min: 0,    name: "ブロンズ",         icon: "🥉", color: "#b45309" }
+    { min: 2000, level: 6, name: "グランドマスター", icon: "👑", color: "#f43f5e", bg: "linear-gradient(135deg,#ec4899,#8b5cf6,#06b6d4,#f59e0b)" },
+    { min: 1750, level: 5, name: "マスター",         icon: "🌌", color: "#a855f7", bg: "linear-gradient(135deg,#4c1d95,#9333ea,#ec4899)" },
+    { min: 1500, level: 4, name: "ダイヤ",           icon: "💎", color: "#38bdf8", bg: "linear-gradient(135deg,#0c4a6e,#0284c7,#38bdf8)" },
+    { min: 1300, level: 3, name: "プラチナ",         icon: "💠", color: "#14b8a6", bg: "linear-gradient(135deg,#115e59,#0d9488,#2dd4bf)" },
+    { min: 1150, level: 2, name: "ゴールド",         icon: "🥇", color: "#f59e0b", bg: "linear-gradient(135deg,#78350f,#d97706,#fbbf24)" },
+    { min: 1000, level: 1, name: "シルバー",         icon: "🥈", color: "#94a3b8", bg: "linear-gradient(135deg,#334155,#64748b,#cbd5e1)" },
+    { min: 0,    level: 0, name: "ブロンズ",         icon: "🥉", color: "#b45309", bg: "linear-gradient(135deg,#451a03,#92400e,#d97706)" }
   ];
 
   const ELEM_META = {
@@ -33,6 +33,18 @@
     bolt:  { icon: "⚡", name: "雷", resName: "迅雷の共鳴" },
     wind:  { icon: "🌪️", name: "風", resName: "烈風の共鳴" },
     earth: { icon: "🪨", name: "岩", resName: "磐石の共鳴" }
+  };
+
+  // 6元素共鳴の固有効果＆相性サイクル（🔥＞❄️＞🌪️＞🪨＞⚡＞💧＞🔥 ／ ✨四元素は等倍）
+  const RESONANCE_DEFS = {
+    fire:    { key: "fire",    icon: "🔥", name: "紅蓮の共鳴",     color: "#ef4444", beats: "ice",   weakTo: "water", desc: "攻撃力 +10%",                   stats: { atk: 0.10 } },
+    ice:     { key: "ice",     icon: "❄️", name: "極氷の共鳴",     color: "#38bdf8", beats: "wind",  weakTo: "fire",  desc: "防御力 +8% ／ 防壁効果 +12%",   stats: { def: 0.08, shield: 0.12 } },
+    wind:    { key: "wind",    icon: "🌪️", name: "烈風の共鳴",     color: "#34d399", beats: "earth", weakTo: "ice",   desc: "崩し威力 +18% ／ 開幕AP +1",    stats: { breakBonus: 0.18, startAp: 1 } },
+    earth:   { key: "earth",   icon: "🪨", name: "磐石の共鳴",     color: "#d97706", beats: "bolt",  weakTo: "wind",  desc: "防御力 +16% ／ 開幕防壁 +1000", stats: { def: 0.16, startShield: 1000 } },
+    bolt:    { key: "bolt",    icon: "⚡", name: "迅雷の共鳴",     color: "#eab308", beats: "water", weakTo: "earth", desc: "開幕EX +20% ／ EX獲得 +15%",    stats: { startEx: 20, exGain: 0.15 } },
+    water:   { key: "water",   icon: "💧", name: "蒼海の共鳴",     color: "#3b82f6", beats: "fire",  weakTo: "bolt",  desc: "最大HP +10% ／ 回復効果 +15%",  stats: { hp: 0.10, heal: 0.15 } },
+    rainbow: { key: "rainbow", icon: "✨", name: "四元素の共鳴",   color: "#a855f7", beats: "",      weakTo: "",      desc: "全ステ +6% ／ 元素反応 +10%",   stats: { hp: 0.06, atk: 0.06, def: 0.06, reactBonus: 0.10 } },
+    neutral: { key: "neutral", icon: "⚔️", name: "第7小隊の共鳴",  color: "#64748b", beats: "",      weakTo: "",      desc: "全ステ +3%",                    stats: { hp: 0.03, atk: 0.03, def: 0.03 } }
   };
 
   let pvpLobbyTab = "match"; // "match" | "deck" | "friends"
@@ -67,9 +79,11 @@
   let localAiMatch = null;
   let isResolvingTurn = false;
   let matchResultRecordedRoomId = null;
+  let shownIntroRoomId = null;
+  let vsIntroTimer = null;
 
   // =========================================================
-  // 🎵 オンライン対戦専用BGMエンジン
+  // 🎵 オンライン対戦専用BGM ＆ ランク連動ファンファーレエンジン
   // =========================================================
   const PvpBgmEngine = (() => {
     let ctx = null;
@@ -103,21 +117,20 @@
       return ctx;
     }
 
-    function playNote(ac, freq, type, dur, vol, detune = 0) {
+    function playNoteAt(ac, when, freq, type, dur, vol, detune = 0) {
       if (!freq || freq <= 0) return;
-      const now = ac.currentTime;
       const osc = ac.createOscillator();
       const gain = ac.createGain();
       osc.type = type;
-      osc.frequency.setValueAtTime(freq, now);
-      if (detune) osc.detune.setValueAtTime(detune, now);
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(vol, now + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      osc.frequency.setValueAtTime(freq, when);
+      if (detune) osc.detune.setValueAtTime(detune, when);
+      gain.gain.setValueAtTime(0.0001, when);
+      gain.gain.exponentialRampToValueAtTime(vol, when + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, when + dur);
       osc.connect(gain);
       gain.connect(ac.destination);
-      osc.start(now);
-      osc.stop(now + dur + 0.02);
+      osc.start(when);
+      osc.stop(when + dur + 0.03);
     }
 
     function playKick(ac) {
@@ -160,16 +173,58 @@
       const ac = getCtx();
       if (!ac || ac.state !== "running") return;
       const idx = step % 32;
+      const now = ac.currentTime;
       if (idx % 4 === 0) playKick(ac);
       if (idx % 4 === 2) playHat(ac, true);
       else if (idx % 2 === 1) playHat(ac, false);
-      playNote(ac, BASS_SEQ[idx], "sawtooth", 0.17, 0.055);
-      playNote(ac, ARP_SEQ[step % 16], "triangle", 0.12, 0.028);
+      playNoteAt(ac, now, BASS_SEQ[idx], "sawtooth", 0.17, 0.055);
+      playNoteAt(ac, now, ARP_SEQ[step % 16], "triangle", 0.12, 0.028);
       if (LEAD_SEQ[idx] > 0) {
-        playNote(ac, LEAD_SEQ[idx], "square", 0.20, 0.034, -5);
-        playNote(ac, LEAD_SEQ[idx], "sawtooth", 0.20, 0.022, 6);
+        playNoteAt(ac, now, LEAD_SEQ[idx], "square", 0.20, 0.034, -5);
+        playNoteAt(ac, now, LEAD_SEQ[idx], "sawtooth", 0.20, 0.022, 6);
       }
       step += 1;
+    }
+
+    // ランク帯に応じて豪華になるVS開幕ファンファーレ
+    function playVsFanfare(rankLevel = 1) {
+      if (muted) return;
+      const ac = getCtx();
+      if (!ac) return;
+      const t0 = ac.currentTime + 0.03;
+
+      // 重低音スラム
+      playNoteAt(ac, t0, 110, "sine", 0.35, 0.22);
+      playNoteAt(ac, t0 + 0.18, 73.42, "sawtooth", 0.45, 0.12);
+
+      if (rankLevel <= 1) {
+        // ブロンズ・シルバー：シャープな2音インパクト
+        playNoteAt(ac, t0 + 0.16, 440, "triangle", 0.25, 0.10);
+        playNoteAt(ac, t0 + 0.30, 587.33, "triangle", 0.45, 0.12);
+      } else if (rankLevel <= 3) {
+        // ゴールド・プラチナ：上昇アルペジオ＋和音
+        [440, 554.37, 659.25, 880].forEach((f, i) => {
+          playNoteAt(ac, t0 + 0.12 + i * 0.09, f, "sawtooth", 0.38, 0.075);
+        });
+      } else if (rankLevel === 4) {
+        // ダイヤ：クリスタル輝音＋ハーモニー
+        [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => {
+          playNoteAt(ac, t0 + 0.08 + i * 0.075, f, "triangle", 0.55, 0.085);
+          playNoteAt(ac, t0 + 0.08 + i * 0.075, f * 0.5, "sawtooth", 0.42, 0.045);
+        });
+      } else {
+        // マスター・グランドマスター：重厚シンセブラス＆キラキラ高音ファンファーレ
+        const chord = rankLevel >= 6
+          ? [293.66, 440, 587.33, 739.99, 880, 1174.66, 1479.98]
+          : [293.66, 440, 587.33, 698.46, 880, 1174.66];
+        chord.forEach((f, i) => {
+          playNoteAt(ac, t0 + 0.06 + i * 0.065, f, "sawtooth", 0.72, 0.068, -6);
+          playNoteAt(ac, t0 + 0.06 + i * 0.065, f, "square", 0.65, 0.042, 6);
+        });
+        playNoteAt(ac, t0 + 0.52, 587.33, "sawtooth", 0.95, 0.09);
+        playNoteAt(ac, t0 + 0.52, 880.00, "triangle", 0.95, 0.09);
+        playNoteAt(ac, t0 + 0.52, 1174.66, "triangle", 1.05, 0.085);
+      }
     }
 
     function pauseNativeBgm() {
@@ -200,6 +255,7 @@
         timer = null;
         if (restoreHome) resumeNativeBgm();
       },
+      playVsFanfare,
       toggleMute() {
         muted = !muted;
         localStorage.setItem(LS_PVP_BGM_MUTE, muted ? "1" : "0");
@@ -212,7 +268,7 @@
   })();
 
   // =========================================================
-  // 基本ユーティリティ
+  // 基本ユーティリティ ＆ 元素共鳴判定
   // =========================================================
   function esc(s) {
     if (typeof escapeHtml === "function") return escapeHtml(s);
@@ -351,6 +407,46 @@
     return state.onlinePvp.seasons[sid];
   }
 
+  function normalizeCardElement(c, fallbackElem) {
+    const raw = String(c?.element || c?.elem || c?.attr || fallbackElem || "fire").toLowerCase();
+    if (raw.includes("ice") || raw.includes("氷")) return "ice";
+    if (raw.includes("water") || raw.includes("水")) return "water";
+    if (raw.includes("bolt") || raw.includes("thunder") || raw.includes("elec") || raw.includes("雷")) return "bolt";
+    if (raw.includes("wind") || raw.includes("風")) return "wind";
+    if (raw.includes("earth") || raw.includes("rock") || raw.includes("岩")) return "earth";
+    if (raw.includes("fire") || raw.includes("flame") || raw.includes("炎")) return "fire";
+    return "fire";
+  }
+
+  function detectResonanceKeyForParty(partyIdsOrObjs) {
+    const charDb = window.MF_DATA?.CHARACTERS || {};
+    const counts = {};
+    (partyIdsOrObjs || []).forEach(item => {
+      const obj = typeof item === "string" ? (charDb[item] || {}) : (item || {});
+      const el = normalizeCardElement(obj, "fire");
+      counts[el] = (counts[el] || 0) + 1;
+    });
+    const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+    if (sorted[0] && sorted[0][1] >= 2 && RESONANCE_DEFS[sorted[0][0]]) {
+      return sorted[0][0];
+    }
+    if (Object.keys(counts).length >= 4) return "rainbow";
+    return "neutral";
+  }
+
+  function getResonanceDef(resKey) {
+    return RESONANCE_DEFS[resKey] || RESONANCE_DEFS.neutral;
+  }
+
+  // 共鳴相性判定："adv"(有利: 与ダメ+12%/被ダメ-8%) | "dis"(不利) | "even"(互角)
+  function getResonanceMatchup(myResKey, oppResKey) {
+    const mine = getResonanceDef(myResKey);
+    const foe = getResonanceDef(oppResKey);
+    if (mine.beats && mine.beats === foe.key) return "adv";
+    if (foe.beats && foe.beats === mine.key) return "dis";
+    return "even";
+  }
+
   function getMyPvpRecord() {
     const sc = ensurePvpSave() || { rp: 1000, wins: 0, losses: 0, streak: 0, maxRp: 1000 };
     const pvpParty = getPvpPartyIds();
@@ -364,33 +460,10 @@
       losses: Math.max(0, Math.floor(Number(sc.losses || 0))),
       maxRp: Math.max(1000, Math.floor(Number(sc.maxRp || sc.rp || 1000))),
       partyPower: calcPowerForParty(pvpParty),
+      resKey: detectResonanceKeyForParty(pvpParty),
+      leadCharId: pvpParty[0] || state?.homeCharId || "lunaria",
       updatedAt: Date.now()
     };
-  }
-
-  function normalizeCardElement(c, fallbackElem) {
-    const raw = String(c?.element || c?.elem || c?.attr || fallbackElem || "fire").toLowerCase();
-    if (raw.includes("ice") || raw.includes("氷")) return "ice";
-    if (raw.includes("water") || raw.includes("水")) return "water";
-    if (raw.includes("bolt") || raw.includes("thunder") || raw.includes("elec") || raw.includes("雷")) return "bolt";
-    if (raw.includes("wind") || raw.includes("風")) return "wind";
-    if (raw.includes("earth") || raw.includes("rock") || raw.includes("岩")) return "earth";
-    if (raw.includes("fire") || raw.includes("flame") || raw.includes("炎")) return "fire";
-    return "fire";
-  }
-
-  function detectPartyResonanceLabel(partyList) {
-    const counts = {};
-    (partyList || []).forEach(m => {
-      const el = normalizeCardElement(m, "fire");
-      counts[el] = (counts[el] || 0) + 1;
-    });
-    const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
-    if (top && top[1] >= 2 && ELEM_META[top[0]]) {
-      return `${ELEM_META[top[0]].icon} ${ELEM_META[top[0]].resName}`;
-    }
-    if (Object.keys(counts).length >= 4) return "✨ 四元素の共鳴";
-    return "⚔️ 第7小隊の共鳴";
   }
 
   function getCharBondLvSafe(charId) {
@@ -405,8 +478,215 @@
     return 1;
   }
 
+  function resolveCharImgUrl(charId) {
+    if (!charId) return "";
+    const ch = window.MF_DATA?.CHARACTERS?.[charId];
+    if (ch?.image) return ch.image;
+    const base = charId === "protagonist" ? "assets/protagonist_m_cool" : `assets/${charId}`;
+    if (window.MF_RESOLVED_IMG_SRC?.[base]) return window.MF_RESOLVED_IMG_SRC[base];
+    const v = window.MF_IMG_VER || "536";
+    return `${base}.jpg?v=${v}`;
+  }
+
   // =========================================================
-  // PART 1: 🪪 指揮官IDカード（OPERATOR PASS形式・自動更新対応）＆ フレンド
+  // PART 1: 🎬 ランク連動VS開幕演出オーバーレイ
+  // =========================================================
+  function ensureVsIntroStyle() {
+    if (document.getElementById("pvp-vs-intro-style")) return;
+    const st = document.createElement("style");
+    st.id = "pvp-vs-intro-style";
+    st.textContent = `
+      @keyframes pvpSlideFromLeft {
+        0% { transform: translateX(-110%) skewX(-6deg); opacity: 0; }
+        65% { transform: translateX(4%) skewX(-2deg); opacity: 1; }
+        100% { transform: translateX(0) skewX(0); opacity: 1; }
+      }
+      @keyframes pvpSlideFromRight {
+        0% { transform: translateX(110%) skewX(6deg); opacity: 0; }
+        65% { transform: translateX(-4%) skewX(2deg); opacity: 1; }
+        100% { transform: translateX(0) skewX(0); opacity: 1; }
+      }
+      @keyframes pvpVsSlam {
+        0% { transform: scale(3.2) rotate(-14deg); opacity: 0; }
+        55% { transform: scale(0.92) rotate(3deg); opacity: 1; }
+        75% { transform: scale(1.08) rotate(-1deg); opacity: 1; }
+        100% { transform: scale(1) rotate(0); opacity: 1; }
+      }
+      @keyframes pvpIntroShake {
+        0%, 100% { transform: translate(0, 0); }
+        20% { transform: translate(-6px, 4px); }
+        40% { transform: translate(6px, -4px); }
+        60% { transform: translate(-4px, -3px); }
+        80% { transform: translate(4px, 3px); }
+      }
+      @keyframes pvpRingPulse {
+        0% { transform: translate(-50%,-50%) scale(0.4); opacity: 0.9; }
+        100% { transform: translate(-50%,-50%) scale(2.4); opacity: 0; }
+      }
+      @keyframes pvpSpinSlow {
+        from { transform: translate(-50%,-50%) rotate(0deg); }
+        to { transform: translate(-50%,-50%) rotate(360deg); }
+      }
+      @keyframes pvpSparkFloat {
+        0% { transform: translateY(30px) scale(0.4); opacity: 0; }
+        25% { opacity: 1; }
+        100% { transform: translateY(-140px) scale(1.2); opacity: 0; }
+      }
+      @keyframes pvpRainbowShift {
+        0% { filter: hue-rotate(0deg); }
+        100% { filter: hue-rotate(360deg); }
+      }
+      #pvp-vs-intro-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 2400;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        color: #fff;
+        padding: 16px;
+        user-select: none;
+      }
+      .pvp-vs-shake { animation: pvpIntroShake 0.36s ease-out 0.25s; }
+    `;
+    document.head.appendChild(st);
+  }
+
+  function closePvpVsIntro() {
+    if (vsIntroTimer) { clearTimeout(vsIntroTimer); vsIntroTimer = null; }
+    document.getElementById("pvp-vs-intro-overlay")?.remove();
+  }
+
+  function triggerPvpVsIntro(room) {
+    if (!room || !room.hostState || !room.guestState) return;
+    if (shownIntroRoomId === room.roomId) return;
+    shownIntroRoomId = room.roomId;
+
+    ensureVsIntroStyle();
+    closePvpVsIntro();
+
+    const isHost = activeRole === "host" || activeRole === "ai_local";
+    const me = isHost ? room.hostState : room.guestState;
+    const foe = isHost ? room.guestState : room.hostState;
+
+    const myRp = Number(me.rp ?? (isHost ? room.hostRp : room.guestRp) ?? 1000);
+    const foeRp = Number(foe.rp ?? (isHost ? room.guestRp : room.hostRp) ?? 1000);
+    const myTier = getPvpRankTier(myRp);
+    const foeTier = getPvpRankTier(foeRp);
+    const peakTier = myTier.level >= foeTier.level ? myTier : foeTier;
+    const lv = peakTier.level; // 0(ブロンズ) 〜 6(グランドマスター)
+
+    const myRes = getResonanceDef(me.resKey);
+    const foeRes = getResonanceDef(foe.resKey);
+    const matchup = getResonanceMatchup(me.resKey, foe.resKey);
+
+    const matchupBanner = matchup === "adv"
+      ? `<span style="background:#10b981; color:#fff; padding:2px 9px; border-radius:999px; font-weight:900;">⚡ 共鳴相性 有利！（与ダメ+12% / 被ダメ-8%）</span>`
+      : (matchup === "dis"
+          ? `<span style="background:#f43f5e; color:#fff; padding:2px 9px; border-radius:999px; font-weight:900;">⚠️ 共鳴相性 不利（PSで覆せ！）</span>`
+          : `<span style="background:rgba(255,255,255,0.18); color:#fff; padding:2px 9px; border-radius:999px; font-weight:900;">⚖️ 共鳴相性 互角</span>`);
+
+    // ランクに応じたパーティクル＆装飾生成
+    const sparkCount = [4, 8, 14, 20, 26, 34, 46][lv] || 10;
+    const sparkColors = lv >= 6
+      ? ["#facc15", "#f472b6", "#38bdf8", "#a855f7", "#34d399"]
+      : (lv >= 5 ? ["#c084fc", "#f472b6", "#facc15"] : [peakTier.color, "#ffffff"]);
+
+    let sparksHtml = "";
+    for (let i = 0; i < sparkCount; i++) {
+      const left = Math.round((i * 37 + 13) % 100);
+      const top = Math.round((i * 53 + 20) % 90);
+      const size = lv >= 5 ? (5 + (i % 6)) : (3 + (i % 4));
+      const delay = ((i % 10) * 0.14).toFixed(2);
+      const col = sparkColors[i % sparkColors.length];
+      sparksHtml += `<span style="position:absolute; left:${left}%; top:${top}%; width:${size}px; height:${size}px; border-radius:50%; background:${col}; box-shadow:0 0 ${size * 2}px ${col}; animation:pvpSparkFloat 1.9s ease-out ${delay}s infinite; pointer-events:none;"></span>`;
+    }
+
+    const bgGrad = lv >= 6
+      ? "radial-gradient(circle at center, rgba(147,51,234,0.88), rgba(15,23,42,0.97) 75%)"
+      : (lv >= 4
+          ? `radial-gradient(circle at center, ${peakTier.color}55, #090d1a 78%)`
+          : `radial-gradient(circle at center, ${peakTier.color}38, #0f172a 80%)`);
+
+    const ringHtml = lv >= 2
+      ? `<div style="position:absolute; left:50%; top:50%; width:220px; height:220px; border-radius:50%; border:3px solid ${peakTier.color}; animation:pvpRingPulse 1.3s ease-out infinite; pointer-events:none;"></div>`
+      : "";
+    const magicCircleHtml = lv >= 5
+      ? `<div style="position:absolute; left:50%; top:50%; width:330px; height:330px; border-radius:50%; border:2px dashed ${lv >= 6 ? "#facc15" : "#c084fc"}; box-shadow:0 0 36px ${peakTier.color}; animation:pvpSpinSlow 7s linear infinite${lv >= 6 ? ", pvpRainbowShift 4s linear infinite" : ""}; pointer-events:none; opacity:0.65;"></div>`
+      : "";
+
+    const renderFighterBanner = (fighter, tier, res, isLeft) => {
+      const imgUrl = resolveCharImgUrl(fighter.leadCharId || "lunaria");
+      const anim = isLeft ? "pvpSlideFromLeft" : "pvpSlideFromRight";
+      const borderCol = lv >= 6 ? "#facc15" : tier.color;
+      return `
+        <div style="width:100%; max-width:350px; display:flex; align-items:center; gap:10px; flex-direction:${isLeft ? "row" : "row-reverse"}; padding:10px 12px; border-radius:12px; border:2px solid ${borderCol}; background:rgba(15,23,42,0.88); box-shadow:0 0 ${lv >= 4 ? "24px" : "12px"} ${tier.color}77; animation:${anim} 0.55s cubic-bezier(0.22,1,0.36,1) both; text-align:${isLeft ? "left" : "right"};">
+          <div style="width:66px; height:66px; border-radius:10px; overflow:hidden; border:2px solid ${tier.color}; background:#1e293b; flex-shrink:0; display:flex; align-items:center; justify-content:center;">
+            <img src="${escAttr(imgUrl)}" alt="" style="width:100%; height:100%; object-fit:cover; object-position:top center;" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline';" />
+            <span style="display:none; font-size:28px;">⚔️</span>
+          </div>
+          <div style="flex:1; min-width:0;">
+            <div style="display:inline-flex; align-items:center; gap:4px; padding:1px 8px; border-radius:999px; background:${tier.bg}; color:#fff; font-size:9.5px; font-weight:900; margin-bottom:3px;">
+              ${tier.icon} ${tier.name} (RP ${Number(fighter.rp || 1000)})
+            </div>
+            <div style="font-size:16px; font-weight:900; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(fighter.name)}</div>
+            <div style="font-size:10.5px; color:#cbd5e1; margin-top:2px;">
+              <span style="color:${res.color}; font-weight:900;">${res.icon} ${res.name}</span>
+              <span style="margin-left:5px;">補正 ${Number(fighter.scalePct || 100)}%</span>
+            </div>
+          </div>
+        </div>
+      `;
+    };
+
+    const ov = document.createElement("div");
+    ov.id = "pvp-vs-intro-overlay";
+    ov.style.background = bgGrad;
+    if (lv >= 4) ov.classList.add("pvp-vs-shake");
+
+    const modeBadge = room.mode === "rank"
+      ? `${peakTier.icon} ${peakTier.name}帯 ランクマッチ`
+      : (room.mode === "practice" ? "🤖 戦術シミュレーター模擬戦" : "🏠 カスタムルームマッチ");
+
+    ov.innerHTML = `
+      ${magicCircleHtml}
+      ${ringHtml}
+      ${sparksHtml}
+
+      <div style="position:relative; z-index:5; width:100%; max-width:360px; display:flex; flex-direction:column; align-items:center; gap:10px;">
+        <div style="padding:4px 14px; border-radius:999px; background:${peakTier.bg}; font-size:11px; font-weight:900; letter-spacing:1px; box-shadow:0 0 18px ${peakTier.color}; ${lv >= 6 ? "animation:pvpRainbowShift 3s linear infinite;" : ""}">
+          ${lv >= 6 ? "✨ SUPREME CLASH ✨ " : ""}${modeBadge}
+        </div>
+
+        ${renderFighterBanner(foe, foeTier, foeRes, false)}
+
+        <div style="position:relative; padding:2px 0; text-align:center; animation:pvpVsSlam 0.55s cubic-bezier(0.16,1,0.3,1) 0.16s both;">
+          <div style="font-size:${lv >= 5 ? "54px" : "44px"}; font-weight:900; font-style:italic; letter-spacing:3px; line-height:1; background:${lv >= 6 ? "linear-gradient(90deg,#fde047,#f472b6,#38bdf8,#fde047)" : `linear-gradient(180deg,#ffffff,${peakTier.color})`}; -webkit-background-clip:text; color:transparent; filter:drop-shadow(0 0 16px ${peakTier.color});">
+            VS
+          </div>
+          <div style="margin-top:6px; font-size:10.5px;">${matchupBanner}</div>
+        </div>
+
+        ${renderFighterBanner(me, myTier, myRes, true)}
+
+        <div style="font-size:10px; color:rgba(255,255,255,0.65); margin-top:4px;">タップでスキップ</div>
+      </div>
+    `;
+
+    const openedAt = Date.now();
+    ov.onclick = () => {
+      if (Date.now() - openedAt >= 550) closePvpVsIntro();
+    };
+    document.body.appendChild(ov);
+
+    PvpBgmEngine.playVsFanfare(lv);
+    vsIntroTimer = setTimeout(closePvpVsIntro, lv >= 5 ? 2900 : 2400);
+  }
+
+  // =========================================================
+  // PART 2: 🪪 指揮官IDカード（OPERATOR PASS形式・自動更新）＆ フレンド
   // =========================================================
   function buildMyProfilePayload() {
     const partyIds = Array.isArray(state?.party) ? state.party.filter(Boolean).slice(0, 4) : [];
@@ -450,6 +730,7 @@
 
     const pvpRec = getMyPvpRecord();
     const totalPvpWins = Number(pvpRec.wins || 0) + Number(achStats.arenaWins || state?.arenaWins || 0);
+    const resObj = getResonanceDef(detectResonanceKeyForParty(partySummary));
 
     return {
       uid: getOrCreateUid(),
@@ -461,7 +742,7 @@
       leadCharId,
       leadChar: leadInfo,
       party: partySummary,
-      resonance: detectPartyResonanceLabel(partySummary),
+      resonance: `${resObj.icon} ${resObj.name}`,
       partyPower: calcPartyPowerSafe(),
       maxCharLv,
       endClears,
@@ -497,9 +778,7 @@
 
     try {
       await fetch(`${baseUrl}/profiles/${encodeURIComponent(uid)}.json`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
       });
     } catch (_) {}
   }
@@ -531,23 +810,15 @@
         fetch(`${baseUrl}/pvpInvites/${encodeURIComponent(myUid)}.json?t=${Date.now()}`, { cache: "no-store" }).catch(() => null)
       ]);
 
-      if (frRes && frRes.ok) {
-        const d = await frRes.json();
-        friendsMap = (d && typeof d === "object") ? d : {};
-      }
-      if (reqRes && reqRes.ok) {
-        const d = await reqRes.json();
-        incomingReqs = (d && typeof d === "object") ? d : {};
-      }
+      if (frRes && frRes.ok) { const d = await frRes.json(); friendsMap = (d && typeof d === "object") ? d : {}; }
+      if (reqRes && reqRes.ok) { const d = await reqRes.json(); incomingReqs = (d && typeof d === "object") ? d : {}; }
       if (invRes && invRes.ok) {
         const d = await invRes.json();
         const now = Date.now();
         const fresh = {};
         if (d && typeof d === "object") {
           Object.entries(d).forEach(([k, v]) => {
-            if (v && v.roomId && (now - Number(v.createdAt || 0)) < 10 * 60 * 1000) {
-              fresh[k] = { ...v, inviteId: k };
-            }
+            if (v && v.roomId && (now - Number(v.createdAt || 0)) < 10 * 60 * 1000) fresh[k] = { ...v, inviteId: k };
           });
         }
         incomingInvites = fresh;
@@ -564,14 +835,9 @@
     if (friendsMap[targetUid]) { showToast?.("すでにフレンドです"); return; }
 
     const reqPayload = {
-      fromUid: myUid,
-      fromName: getPlayerName(),
-      title: getPlayerTitle(),
-      pioneerLv: getPlayerLevel(),
-      partyPower: calcPartyPowerSafe(),
-      createdAt: Date.now()
+      fromUid: myUid, fromName: getPlayerName(), title: getPlayerTitle(),
+      pioneerLv: getPlayerLevel(), partyPower: calcPartyPowerSafe(), createdAt: Date.now()
     };
-
     try {
       const res = await fetch(`${baseUrl}/friendRequests/${encodeURIComponent(targetUid)}/${encodeURIComponent(myUid)}.json`, {
         method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(reqPayload)
@@ -583,7 +849,7 @@
       showToast?.(`🤝 ${targetName || "隊長"} へフレンド申請を送りました！`);
       renderIdCardModal(targetUid, profileCache[targetUid]);
     } catch (_) {
-      showToast?.("⚠️ フレンド申請に失敗しました（Firebaseのルール更新をご確認ください）");
+      showToast?.("⚠️ フレンド申請に失敗しました");
     }
   }
 
@@ -604,15 +870,10 @@
 
     try {
       await Promise.all([
-        fetch(`${baseUrl}/friends/${encodeURIComponent(myUid)}/${encodeURIComponent(fromUid)}.json`, {
-          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(peerInfo)
-        }),
-        fetch(`${baseUrl}/friends/${encodeURIComponent(fromUid)}/${encodeURIComponent(myUid)}.json`, {
-          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(myInfo)
-        }),
+        fetch(`${baseUrl}/friends/${encodeURIComponent(myUid)}/${encodeURIComponent(fromUid)}.json`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(peerInfo) }),
+        fetch(`${baseUrl}/friends/${encodeURIComponent(fromUid)}/${encodeURIComponent(myUid)}.json`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(myInfo) }),
         fetch(`${baseUrl}/friendRequests/${encodeURIComponent(myUid)}/${encodeURIComponent(fromUid)}.json`, { method: "DELETE" })
       ]);
-
       friendsMap[fromUid] = peerInfo;
       delete incomingReqs[fromUid];
       playSfx?.("win");
@@ -673,16 +934,6 @@
     return modal;
   }
 
-  function resolveCharImgUrl(charId) {
-    if (!charId) return "";
-    const ch = window.MF_DATA?.CHARACTERS?.[charId];
-    if (ch?.image) return ch.image;
-    const base = charId === "protagonist" ? "assets/protagonist_m_cool" : `assets/${charId}`;
-    if (window.MF_RESOLVED_IMG_SRC?.[base]) return window.MF_RESOLVED_IMG_SRC[base];
-    const v = window.MF_IMG_VER || "536";
-    return `${base}.jpg?v=${v}`;
-  }
-
   function renderOperatorCardPortrait(leadInfo) {
     const cid = leadInfo?.id || "lunaria";
     const ch = window.MF_DATA?.CHARACTERS?.[cid];
@@ -738,7 +989,8 @@
       bondLv: 1
     };
     const partyList = Array.isArray(prof.party) && prof.party.length > 0 ? prof.party.slice(0, 4) : [leadInfo];
-    const resonance = prof.resonance || detectPartyResonanceLabel(partyList);
+    const resObj = getResonanceDef(detectResonanceKeyForParty(partyList));
+    const resonance = prof.resonance || `${resObj.icon} ${resObj.name}`;
     const maxLv = Number(prof.maxCharLv || leadInfo.lv || 1);
     const endClr = Number(prof.endClears || 0);
     const calClr = Number(prof.calamityClears || 0);
@@ -883,7 +1135,197 @@
   }
 
   // =========================================================
-  // PART 2: 🃏 対戦専用・全員24枚固定デッキ管理（PvEデッキとは独立）
+  // PART 3: 🔍 アリーナ編成用 カード詳細＆隊員詳細モーダル
+  // =========================================================
+  function ensureInspectModal() {
+    let modal = document.getElementById("modal-pvp-inspect");
+    if (!modal) {
+      modal = document.createElement("div");
+      modal.id = "modal-pvp-inspect";
+      modal.className = "modal-overlay";
+      modal.style.zIndex = "1380";
+      modal.onclick = () => modal.classList.remove("active");
+      modal.innerHTML = `<div id="modal-pvp-inspect-box" class="modal-box" onclick="event.stopPropagation()" style="max-height:86dvh; overflow-y:auto; text-align:left;"></div>`;
+      document.body.appendChild(modal);
+    }
+    return modal;
+  }
+
+  function buildNormalizedCardStatsPreview(cardId, ruleMode = "standard") {
+    const base = window.MF_CARDS?.TACTIC_CARDS?.[cardId];
+    if (!base) return null;
+    const lv = ruleMode === "flat"
+      ? 1
+      : Math.max(1, Number(window.MF_CARDS?.getCardLevel?.(cardId) || state?.cardLevels?.[cardId] || 1));
+    const lvBonus = lv <= 5 ? (lv - 1) * 0.04 : (0.16 + Math.min(0.10, Math.log2(lv - 4) * 0.03));
+    const isUr = String(base.rarity || "").toUpperCase() === "UR" || String(base.name || "").includes("【極】");
+    const rarBonus = isUr ? 0.12 : (String(base.rarity || "").toUpperCase() === "SSR" ? 0.07 : 0.02);
+
+    const type = detectCardType(base);
+    const cost = Math.max(0, Math.min(3, Math.round(Number(base.cost ?? base.ap ?? 1))));
+    const elem = normalizeCardElement(base, "fire");
+    const multScale = 1 + lvBonus + rarBonus;
+    const costPowerBase = [0.68, 1.08, 1.52, 1.98][cost] || 1.1;
+
+    return {
+      id: cardId,
+      name: base.name || cardId,
+      rarity: isUr ? "UR" : String(base.rarity || "R").toUpperCase(),
+      lv,
+      type,
+      cost,
+      elem,
+      power: type === "attack"
+        ? Number((costPowerBase * multScale).toFixed(2))
+        : (type === "break" ? Number((costPowerBase * 0.78 * multScale).toFixed(2)) : 0),
+      breakMult: type === "break" ? 2.4 : 1.0,
+      shield: type === "defense" ? Math.round((1050 + cost * 580) * multScale) : 0,
+      heal: type === "support" ? Math.round((900 + cost * 480) * multScale) : (type === "defense" ? Math.round(350 * multScale) : 0),
+      buff: type === "support" ? Number((0.20 + cost * 0.08).toFixed(2)) : 0,
+      apGain: (type === "support" && cost === 0) ? 1 : 0,
+      icon: base.icon || (type === "break" ? "💥" : type === "defense" ? "🛡️" : type === "support" ? "💚" : (ELEM_META[elem]?.icon || "⚔️")),
+      desc: base.desc || base.summary || base.text || ""
+    };
+  }
+
+  function openPvpCardDetail(cardId) {
+    const pv = buildNormalizedCardStatsPreview(cardId, "standard");
+    if (!pv) return;
+    const modal = ensureInspectModal();
+    const box = document.getElementById("modal-pvp-inspect-box");
+    const map = getPvpTacticMap();
+    const cnt = map[cardId] || 0;
+    const total = Object.values(map).reduce((s, n) => s + n, 0);
+    const maxC = Math.min(3, Math.max(1, getOwnedCardCopies(cardId)));
+    const em = ELEM_META[pv.elem] || ELEM_META.fire;
+
+    const typeLabel = pv.type === "break" ? "💥 崩し" : pv.type === "defense" ? "🛡️ 防御" : pv.type === "support" ? "💚 支援" : "⚔️ 攻撃";
+    const pvpEffects = [];
+    if (pv.power > 0) pvpEffects.push(`威力倍率：<strong>×${pv.power}</strong>`);
+    if (pv.type === "break") pvpEffects.push(`防壁特効：<strong>×${pv.breakMult}（破壊時に相手攻撃-35%）</strong>`);
+    if (pv.shield > 0) pvpEffects.push(`防壁付与：<strong>+${pv.shield.toLocaleString()}</strong>`);
+    if (pv.heal > 0) pvpEffects.push(`HP回復：<strong>+${pv.heal.toLocaleString()}</strong>`);
+    if (pv.buff > 0) pvpEffects.push(`次撃攻撃バフ：<strong>+${Math.round(pv.buff * 100)}%</strong>`);
+    if (pv.apGain > 0) pvpEffects.push(`追加効果：<strong>AP +${pv.apGain}</strong>`);
+
+    const rarCol = pv.rarity === "UR" ? "linear-gradient(135deg,#9333ea,#ec4899)"
+      : (pv.rarity === "SSR" ? "linear-gradient(135deg,#f59e0b,#ef4444)"
+      : (pv.rarity === "SR" ? "#3b82f6" : "#10b981"));
+
+    box.innerHTML = `
+      <div class="top-row" style="margin-bottom:8px;">
+        <strong style="font-size:14.5px;">🃏 戦術カード詳細</strong>
+        <button class="btn-xs" onclick="document.getElementById('modal-pvp-inspect').classList.remove('active')">閉じる ✕</button>
+      </div>
+
+      <div class="card" style="padding:10px; margin-bottom:9px; border:1.5px solid #38bdf8; background:var(--surface-sub);">
+        <div class="top-row" style="gap:6px; margin-bottom:5px;">
+          <strong style="font-size:14px;">${pv.icon} ${esc(pv.name)}</strong>
+          <span class="tag" style="background:${rarCol}; color:#fff; font-weight:900; flex-shrink:0;">${pv.rarity}</span>
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; font-size:10.5px; margin-bottom:7px;">
+          <span class="tag">${typeLabel}</span>
+          <span class="tag">${em.icon} ${em.name}属性</span>
+          <span class="tag">⚡ AP ${pv.cost}</span>
+          <span class="tag">Lv.${pv.lv}</span>
+        </div>
+        ${pv.desc ? `<div style="font-size:11px; color:var(--muted); line-height:1.5; margin-bottom:8px;">${esc(pv.desc)}</div>` : ""}
+
+        <div style="padding:8px 9px; border-radius:8px; background:var(--surface); border:1px solid var(--border); font-size:11px; line-height:1.55;">
+          <div style="font-size:10.5px; font-weight:900; color:#0284c7; margin-bottom:3px;">⚔️ オンライン対戦時の性能（100%基準）</div>
+          ${pvpEffects.map(e => `<div>・${e}</div>`).join("")}
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:11.5px; margin-bottom:8px;">
+        <span>対戦デッキ採用：<strong>${cnt} / ${maxC}枚</strong></span>
+        <span style="color:var(--muted);">全体：${total} / ${PVP_REQ_TACTICS}枚</span>
+      </div>
+
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:7px;">
+        <button class="btn-xs" style="padding:9px; font-size:12px;" ${cnt <= 0 ? "disabled" : ""} onclick="pvpAdjustCardInDeck('${escAttr(cardId)}', -1); pvpOpenCardDetail('${escAttr(cardId)}')">
+          － 1枚外す
+        </button>
+        <button class="btn-xs btn-primary" style="padding:9px; font-size:12px;" ${cnt >= maxC || total >= PVP_REQ_TACTICS ? "disabled" : ""} onclick="pvpAdjustCardInDeck('${escAttr(cardId)}', 1); pvpOpenCardDetail('${escAttr(cardId)}')">
+          ＋ 1枚採用する
+        </button>
+      </div>
+    `;
+    modal.classList.add("active");
+    playSfx?.("tap");
+  }
+
+  function openPvpCharDetail(charId) {
+    const ch = window.MF_DATA?.CHARACTERS?.[charId];
+    if (!ch) return;
+    const modal = ensureInspectModal();
+    const box = document.getElementById("modal-pvp-inspect-box");
+
+    const party = getPvpPartyIds();
+    const inParty = party.includes(charId);
+    const lv = Math.max(1, Number(state?.charLevels?.[charId] || 1), Number(state?.uncapped?.charLevels?.[charId] || 1));
+    const dupe = Math.max(0, Number(state?.charDupes?.[charId] || 0), Number(state?.uncapped?.charDupes?.[charId] || 0));
+    const bondLv = getCharBondLvSafe(charId);
+    const pwr = typeof window.calcCharPower === "function" ? Math.round(Number(window.calcCharPower(charId) || 0)) : 0;
+    const elem = normalizeCardElement(ch, "fire");
+    const em = ELEM_META[elem] || ELEM_META.fire;
+    const res = getResonanceDef(elem);
+    const beatRes = res.beats ? getResonanceDef(res.beats) : null;
+    const weakRes = res.weakTo ? getResonanceDef(res.weakTo) : null;
+
+    const leadInfo = { id: charId, name: ch.name || charId, emoji: ch.emoji || "⭐", element: elem, lv, dupe, bondLv };
+
+    box.innerHTML = `
+      <div class="top-row" style="margin-bottom:8px;">
+        <strong style="font-size:14.5px;">👤 隊員詳細（オンライン対戦）</strong>
+        <button class="btn-xs" onclick="document.getElementById('modal-pvp-inspect').classList.remove('active')">閉じる ✕</button>
+      </div>
+
+      <div style="display:flex; gap:10px; align-items:stretch; margin-bottom:10px;">
+        ${renderOperatorCardPortrait(leadInfo)}
+        <div style="flex:1; min-width:0;">
+          <div style="font-size:15px; font-weight:900; margin-bottom:3px;">${esc(ch.name || charId)}</div>
+          <div style="display:flex; gap:4px; flex-wrap:wrap; margin-bottom:6px;">
+            <span class="tag" style="background:${res.color}; color:#fff; font-weight:900;">${em.icon} ${em.name}属性</span>
+            <span class="tag">戦力 ${pwr.toLocaleString()}</span>
+          </div>
+          <div style="font-size:10.5px; color:var(--muted); line-height:1.45; margin-bottom:6px;">
+            ${esc(ch.role || ch.title || ch.desc || "第7クリアラー小隊の精鋭隊員")}
+          </div>
+          <div style="font-size:10px; padding:6px 7px; border-radius:7px; background:var(--surface-sub); border:1px solid var(--border); line-height:1.45;">
+            <strong>同属性2名で発動：${res.icon} ${res.name}</strong><br>
+            効果：${res.desc}<br>
+            ${beatRes ? `有利：${beatRes.icon}${beatRes.name}` : ""}${weakRes ? ` ／ 不利：${weakRes.icon}${weakRes.name}` : ""}
+          </div>
+        </div>
+      </div>
+
+      <div style="font-size:11px; font-weight:900; margin-bottom:5px;">🃏 この隊員が対戦デッキへ加える固定カード（3枚）</div>
+      <div style="display:flex; flex-direction:column; gap:5px; margin-bottom:10px;">
+        <div style="padding:6px 8px; border-radius:8px; background:var(--surface-sub); border:1px solid var(--border); font-size:10.5px;">
+          <strong>${em.icon} ${esc(ch.name)}・連撃</strong>（⚔️攻撃 / AP 1）<br>
+          <span style="color:var(--muted);">${em.name}属性攻撃 ×1.05（元素反応の起点・追撃に最適）</span>
+        </div>
+        <div style="padding:6px 8px; border-radius:8px; background:var(--surface-sub); border:1px solid var(--border); font-size:10.5px;">
+          <strong>💥 ${esc(ch.name)}・強襲崩し</strong>（💥崩し / AP 2）<br>
+          <span style="color:var(--muted);">${em.name}属性崩し ×0.95 ／ 防壁へ2.4倍ダメージ＆割ると相手攻撃-35%</span>
+        </div>
+        <div style="padding:6px 8px; border-radius:8px; background:var(--surface-sub); border:1px solid var(--border); font-size:10.5px;">
+          <strong>🛡️ ${esc(ch.name)}・結界展開</strong>（🛡️防御 / AP 1）<br>
+          <span style="color:var(--muted);">防壁 +1,350 ／ HP回復 +450 ／ 次撃攻撃 +15%</span>
+        </div>
+      </div>
+
+      <button class="btn-xs ${inParty ? "" : "btn-accent2"}" style="width:100%; padding:10px; font-size:12px;" onclick="pvpTogglePartyChar('${escAttr(charId)}'); pvpOpenCharDetail('${escAttr(charId)}')">
+        ${inParty ? "対戦小隊から外す" : "✅ 対戦小隊に編成する"}
+      </button>
+    `;
+    modal.classList.add("active");
+    playSfx?.("tap");
+  }
+
+  // =========================================================
+  // PART 4: 🃏 対戦専用・全員24枚固定デッキ管理
   // =========================================================
   function getOwnedCardCopies(cardId) {
     if (typeof state === "undefined" || !state) return 0;
@@ -920,7 +1362,7 @@
     if (!c) return 0;
     const r = String(c.rarity || "R").toUpperCase();
     const lv = Math.max(1, Number(window.MF_CARDS?.getCardLevel?.(cardId) || state?.cardLevels?.[cardId] || 1));
-    let s = r === "UR" || String(c.name || "").includes("【極】") ? 400 : (r === "SSR" ? 300 : (r === "SR" ? 200 : 100));
+    const s = r === "UR" || String(c.name || "").includes("【極】") ? 400 : (r === "SSR" ? 300 : (r === "SR" ? 200 : 100));
     return s + lv * 10;
   }
 
@@ -929,7 +1371,6 @@
     const out = {};
     let total = 0;
 
-    // 1. 優先マップ（マイデッキなど）から上限12枚まで取り込む
     if (preferMap && typeof preferMap === "object") {
       const ids = Object.keys(preferMap)
         .filter(id => tacticDb[id] && getOwnedCardCopies(id) > 0)
@@ -943,7 +1384,6 @@
       }
     }
 
-    // 2. 12枚に足りない分は所持カードの上位からバランス良く補充
     if (total < PVP_REQ_TACTICS) {
       const ownedIds = Object.keys(tacticDb)
         .filter(id => getOwnedCardCopies(id) > 0)
@@ -968,7 +1408,6 @@
       ? state.ownedChars
       : Object.keys(window.MF_DATA?.CHARACTERS || {});
 
-    // 1. 対戦専用小隊（4名固定・所持4未満なら全員）
     if (!Array.isArray(state.onlinePvp.pvpParty) || state.onlinePvp.pvpParty.length === 0) {
       const base = Array.isArray(state.party) ? state.party.filter(id => ownedChars.includes(id)) : [];
       const set = new Set(base);
@@ -984,7 +1423,6 @@
       state.onlinePvp.pvpParty = Array.from(set).slice(0, PVP_REQ_PARTY);
     }
 
-    // 2. 対戦専用戦術カード（ちょうど12枚）
     if (!state.onlinePvp.pvpTactics || typeof state.onlinePvp.pvpTactics !== "object") {
       state.onlinePvp.pvpTactics = buildBalanced12CardMap(readPveActiveDeckMap());
     }
@@ -992,13 +1430,8 @@
     return { party: state.onlinePvp.pvpParty, tactics: state.onlinePvp.pvpTactics };
   }
 
-  function getPvpPartyIds() {
-    return ensurePvpLoadout().party;
-  }
-
-  function getPvpTacticMap() {
-    return ensurePvpLoadout().tactics;
-  }
+  function getPvpPartyIds() { return ensurePvpLoadout().party; }
+  function getPvpTacticMap() { return ensurePvpLoadout().tactics; }
 
   function getPvpLoadoutValidation() {
     const ownedChars = Array.isArray(state?.ownedChars) && state.ownedChars.length > 0
@@ -1006,19 +1439,12 @@
       : Object.keys(window.MF_DATA?.CHARACTERS || {});
     const reqParty = Math.min(PVP_REQ_PARTY, ownedChars.length);
     const reqTactics = Math.min(PVP_REQ_TACTICS, getTotalAvailableOwnedTacticSlots());
-
     const party = getPvpPartyIds();
     const map = getPvpTacticMap();
     const tacticCnt = Object.values(map).reduce((s, n) => s + Math.max(0, Number(n || 0)), 0);
-
-    const partyOk = party.length === reqParty;
-    const tacticOk = tacticCnt === reqTactics;
     return {
-      ok: partyOk && tacticOk,
-      partyCnt: party.length,
-      reqParty,
-      tacticCnt,
-      reqTactics
+      ok: party.length === reqParty && tacticCnt === reqTactics,
+      partyCnt: party.length, reqParty, tacticCnt, reqTactics
     };
   }
 
@@ -1041,10 +1467,7 @@
     const owned = Math.max(1, getOwnedCardCopies(cardId));
 
     if (delta > 0) {
-      if (curTotal >= PVP_REQ_TACTICS) {
-        showToast?.(`オンライン対戦の戦術カードは全員${PVP_REQ_TACTICS}枚固定です`);
-        return;
-      }
+      if (curTotal >= PVP_REQ_TACTICS) { showToast?.(`オンライン対戦の戦術カードは全員${PVP_REQ_TACTICS}枚固定です`); return; }
       if (curCnt >= Math.min(3, owned)) { showToast?.("これ以上採用できません"); return; }
       map[cardId] = curCnt + 1;
     } else {
@@ -1092,7 +1515,7 @@
   }
 
   // =========================================================
-  // PART 3: ⚖️ 戦力差50%〜150%補正 ＆ 全員24枚固定デッキコンパイラ
+  // PART 5: ⚖️ 戦力差50%〜150%補正・共鳴適用・24枚固定コンパイラ
   // =========================================================
   function calcRelativePowerScale(myPower, oppPower, ruleMode) {
     if (ruleMode === "flat") return 1.0;
@@ -1103,13 +1526,19 @@
     return Math.max(0.50, Math.min(1.50, Number((1.0 + delta).toFixed(2))));
   }
 
-  function applyScaleToFighterStats(fighter, scale) {
+  function applyScaleAndResonanceToFighter(fighter, scale) {
     const sc = Math.max(0.50, Math.min(1.50, Number(scale || 1.0)));
+    const res = getResonanceDef(fighter.resKey);
+    const st = res.stats || {};
+
     fighter.scalePct = Math.round(sc * 100);
-    fighter.maxHp = Math.round(BASE_HP * sc);
+    fighter.maxHp = Math.round(BASE_HP * sc * (1 + (st.hp || 0)));
     fighter.hp = fighter.maxHp;
-    fighter.atk = Math.round(BASE_ATK * sc);
-    fighter.def = Math.round(BASE_DEF * sc);
+    fighter.atk = Math.round(BASE_ATK * sc * (1 + (st.atk || 0)));
+    fighter.def = Math.round(BASE_DEF * sc * (1 + (st.def || 0)));
+    fighter.shield = Math.round((st.startShield || 0) * sc);
+    fighter.ap = Math.min(6, 4 + (st.startAp || 0));
+    fighter.ex = Math.min(100, st.startEx || 0);
     return fighter;
   }
 
@@ -1122,7 +1551,6 @@
     return "attack";
   }
 
-  // 誰が戦っても必ず「固定12枚 ＋ 戦術12枚 ＝ 合計24枚」になるデッキを構築
   function compileNormalizedPvpDeck(ruleMode) {
     const fixedCards = [];
     const tacticCards = [];
@@ -1130,7 +1558,6 @@
     const charDb = window.MF_DATA?.CHARACTERS || {};
     const tacticDb = window.MF_CARDS?.TACTIC_CARDS || {};
 
-    // 1. 編成隊員の固定カード（4名×3＝12枚）
     party.slice(0, PVP_REQ_PARTY).forEach((cid, pIdx) => {
       const ch = charDb[cid] || { name: cid, element: "fire" };
       const elem = normalizeCardElement(ch, "fire");
@@ -1142,7 +1569,6 @@
       );
     });
 
-    // 序盤で所持隊員が4名未満のプレイヤーは不足分を標準固定カードで補完して必ず12枚に統一
     let fillIdx = 0;
     const fillTemplates = [
       { name: "標準・連撃", type: "attack", element: "fire", cost: 1, power: 1.05, shield: 0, heal: 0, buff: 0, icon: "🔥", owner: "第7小隊" },
@@ -1155,53 +1581,32 @@
       fillIdx += 1;
     }
 
-    // 2. 対戦専用戦術カード（ちょうど12枚）
     const tacticMap = getPvpTacticMap();
     const leadElem = normalizeCardElement(charDb[party[0]] || {}, "fire");
 
     Object.entries(tacticMap).forEach(([cardId, count]) => {
-      const base = tacticDb[cardId];
-      if (!base) return;
-      const lv = ruleMode === "flat"
-        ? 1
-        : Math.max(1, Number(window.MF_CARDS?.getCardLevel?.(cardId) || state?.cardLevels?.[cardId] || 1));
-      const lvBonus = lv <= 5 ? (lv - 1) * 0.04 : (0.16 + Math.min(0.10, Math.log2(lv - 4) * 0.03));
-      const rarBonus = (String(base.rarity || "").toUpperCase() === "UR" || String(base.name || "").includes("【極】"))
-        ? 0.12
-        : (String(base.rarity || "").toUpperCase() === "SSR" ? 0.07 : 0.02);
-
-      const type = detectCardType(base);
-      const cost = Math.max(0, Math.min(3, Math.round(Number(base.cost ?? base.ap ?? 1))));
-      const elem = normalizeCardElement(base, leadElem);
-      const multScale = 1 + lvBonus + rarBonus;
-      const costPowerBase = [0.68, 1.08, 1.52, 1.98][cost] || 1.1;
-
+      const pv = buildNormalizedCardStatsPreview(cardId, ruleMode);
+      if (!pv) return;
       const cardDef = {
         id: cardId,
-        name: String(base.name || cardId).slice(0, 14),
-        type,
-        element: elem,
-        cost,
-        power: type === "attack"
-          ? Number((costPowerBase * multScale).toFixed(2))
-          : (type === "break" ? Number((costPowerBase * 0.78 * multScale).toFixed(2)) : 0),
-        breakMult: type === "break" ? 2.4 : 1.0,
-        shield: type === "defense" ? Math.round((1050 + cost * 580) * multScale) : 0,
-        heal: type === "support" ? Math.round((900 + cost * 480) * multScale) : (type === "defense" ? Math.round(350 * multScale) : 0),
-        buff: type === "support" ? Number((0.20 + cost * 0.08).toFixed(2)) : 0,
-        apGain: (type === "support" && cost === 0) ? 1 : 0,
-        icon: base.icon || (type === "break" ? "💥" : type === "defense" ? "🛡️" : type === "support" ? "💚" : (ELEM_META[elem]?.icon || "⚔️")),
+        name: String(pv.name).slice(0, 14),
+        type: pv.type,
+        element: pv.elem || leadElem,
+        cost: pv.cost,
+        power: pv.power,
+        breakMult: pv.breakMult,
+        shield: pv.shield,
+        heal: pv.heal,
+        buff: pv.buff,
+        apGain: pv.apGain,
+        icon: pv.icon,
         owner: "戦術札"
       };
-
       for (let i = 0; i < Math.min(3, count); i++) {
-        if (tacticCards.length < PVP_REQ_TACTICS) {
-          tacticCards.push({ ...cardDef, uid: `${cardId}_${i}` });
-        }
+        if (tacticCards.length < PVP_REQ_TACTICS) tacticCards.push({ ...cardDef, uid: `${cardId}_${i}` });
       }
     });
 
-    // 所持戦術カード総数が12枚未満の初心者も標準戦術札で補完して全員24枚に統一
     let tFillIdx = 0;
     const stdTactics = [
       { name: "標準戦術・一閃", type: "attack", element: "fire", cost: 1, power: 1.08, shield: 0, heal: 0, buff: 0, icon: "⚔️", owner: "戦術札" },
@@ -1215,19 +1620,22 @@
       tFillIdx += 1;
     }
 
-    return [...fixedCards, ...tacticCards]; // 常に24枚ちょうど
+    return [...fixedCards, ...tacticCards];
   }
 
-  function createInitialFighterState(uid, name, title, partyPower, oppPower, ruleMode, deckCards, seedStr) {
-    const scale = calcRelativePowerScale(partyPower, oppPower, ruleMode);
+  function createInitialFighterState(meta, oppPower, ruleMode, deckCards, seedStr) {
+    const scale = calcRelativePowerScale(meta.partyPower, oppPower, ruleMode);
     const rng = makeRng(seedStr);
     const shuffled = shuffleWithRng(deckCards, rng);
     const hand = shuffled.splice(0, 5);
-    return applyScaleToFighterStats({
-      uid,
-      name,
-      title,
-      partyPower: Math.max(100, Number(partyPower || 1000)),
+    return applyScaleAndResonanceToFighter({
+      uid: meta.uid,
+      name: meta.name,
+      title: meta.title || "",
+      rp: Number(meta.rp ?? 1000),
+      leadCharId: meta.leadCharId || "lunaria",
+      resKey: meta.resKey || "neutral",
+      partyPower: Math.max(100, Number(meta.partyPower || 1000)),
       scalePct: 100,
       maxHp: BASE_HP,
       hp: BASE_HP,
@@ -1264,27 +1672,28 @@
     }
     const pair = [existingAura, incomingElem].sort().join("+");
     targetFighter.aura = "";
+    const bonusReact = getResonanceDef(actorFighter.resKey).stats?.reactBonus || 0;
 
-    if (pair === "fire+ice")   return { mult: 1.75, log: "🔥❄️【融解 ×1.75】", bonusDmg: 0 };
-    if (pair === "fire+water") return { mult: 1.60, log: "🔥💧【蒸発 ×1.60】", bonusDmg: 0 };
+    if (pair === "fire+ice")   return { mult: 1.75 + bonusReact, log: "🔥❄️【融解】", bonusDmg: 0 };
+    if (pair === "fire+water") return { mult: 1.60 + bonusReact, log: "🔥💧【蒸発】", bonusDmg: 0 };
     if (pair === "ice+water") {
       targetFighter.frozen = true;
-      return { mult: 1.25, log: "💧❄️【凍結(次T AP-1)】", bonusDmg: 0 };
+      return { mult: 1.25 + bonusReact, log: "💧❄️【凍結(次T AP-1)】", bonusDmg: 0 };
     }
     if (pair === "bolt+fire") {
       const shred = Math.min(targetFighter.shield, 1800);
       targetFighter.shield = Math.max(0, targetFighter.shield - shred);
-      return { mult: 1.35, log: "⚡🔥【過負荷(防壁粉砕)】", bonusDmg: 480 };
+      return { mult: 1.35 + bonusReact, log: "⚡🔥【過負荷(防壁粉砕)】", bonusDmg: 480 };
     }
     if (pair.includes("wind")) {
       actorFighter.ex = Math.min(100, actorFighter.ex + 12);
-      return { mult: 1.30, log: "🌪️【拡散(EX+12%)】", bonusDmg: 320 };
+      return { mult: 1.30 + bonusReact, log: "🌪️【拡散(EX+12%)】", bonusDmg: 320 };
     }
     if (pair.includes("earth")) {
       actorFighter.shield += 950;
-      return { mult: 1.20, log: "🪨【結晶(防壁+950)】", bonusDmg: 0 };
+      return { mult: 1.20 + bonusReact, log: "🪨【結晶(防壁+950)】", bonusDmg: 0 };
     }
-    return { mult: 1.25, log: "⚡【元素共鳴 ×1.25】", bonusDmg: 0 };
+    return { mult: 1.25 + bonusReact, log: "⚡【元素反応】", bonusDmg: 0 };
   }
 
   function resolveSimultaneousTurn(room, hostMove, guestMove) {
@@ -1321,18 +1730,24 @@
     let hStaggered = false;
     let gStaggered = false;
 
+    const addExWithRes = (actor, baseAmt) => {
+      const mult = 1 + (getResonanceDef(actor.resKey).stats?.exGain || 0);
+      actor.ex = Math.min(100, actor.ex + Math.round(baseAmt * mult));
+    };
+
     const applyDefSup = (actor, cards, isChain3) => {
       const sc = Number(actor.scalePct || 100) / 100;
+      const resSt = getResonanceDef(actor.resKey).stats || {};
       cards.forEach((c, idx) => {
         if (c.type !== "defense" && c.type !== "support") return;
         const chainMult = (isChain3 && idx === 2) ? 1.25 : 1.0;
         if (c.shield > 0) {
-          const sh = Math.round(c.shield * sc * chainMult);
+          const sh = Math.round(c.shield * sc * (1 + (resSt.shield || 0)) * chainMult);
           actor.shield += sh;
           logs.push(`${c.icon} ${actor.name}『${c.name}』防壁 +${sh.toLocaleString()}`);
         }
         if (c.heal > 0) {
-          const hl = Math.round(c.heal * sc * chainMult);
+          const hl = Math.round(c.heal * sc * (1 + (resSt.heal || 0)) * chainMult);
           actor.hp = Math.min(actor.maxHp, actor.hp + hl);
           logs.push(`💚 ${actor.name}『${c.name}』HP +${hl.toLocaleString()}`);
         }
@@ -1341,22 +1756,27 @@
           logs.push(`✨ ${actor.name}『${c.name}』次撃強化 +${Math.round(c.buff * chainMult * 100)}%`);
         }
         if (c.apGain > 0) actor.ap = Math.min(6, actor.ap + c.apGain);
-        actor.ex = Math.min(100, actor.ex + 14);
+        addExWithRes(actor, 14);
       });
     };
 
     const applyOffensive = (actor, target, cards, isChain3, phaseType, isStaggered) => {
       let brokeShield = false;
+      const actorResSt = getResonanceDef(actor.resKey).stats || {};
+      const matchup = getResonanceMatchup(actor.resKey, target.resKey);
+      const matchupMult = matchup === "adv" ? 1.12 : (matchup === "dis" ? 0.92 : 1.0);
+
       cards.forEach((c, idx) => {
         if (c.type !== phaseType) return;
         const chainMult = (isChain3 && idx === 2) ? 1.25 : 1.0;
         const buffMult = 1 + Number(actor.nextAtkBuff || 0);
         actor.nextAtkBuff = 0;
         const staggerMult = isStaggered ? 0.65 : 1.0;
+        const breakBonusMult = phaseType === "break" ? (1 + (actorResSt.breakBonus || 0)) : 1.0;
 
         const react = checkElementReaction(target.aura, c.element, target, actor);
         const defRed = 500 / (500 + target.def);
-        let rawDmg = actor.atk * c.power * chainMult * buffMult * staggerMult * react.mult * defRed + react.bonusDmg;
+        let rawDmg = actor.atk * c.power * chainMult * buffMult * staggerMult * breakBonusMult * matchupMult * react.mult * defRed + react.bonusDmg;
 
         const softCap = target.maxHp * 0.34;
         if (rawDmg > softCap) rawDmg = softCap + (rawDmg - softCap) * 0.25;
@@ -1386,15 +1806,18 @@
         }
 
         target.hp = Math.max(0, target.hp - finalDmg);
-        actor.ex = Math.min(100, actor.ex + (phaseType === "break" ? 18 : 16));
-        logs.push(`${c.icon} ${actor.name}『${c.name}』${isChain3 && idx === 2 ? "[3連!]" : ""}${react.log} → ${finalDmg.toLocaleString()} DMG${shieldMsg}`);
+        addExWithRes(actor, phaseType === "break" ? 18 : 16);
+        const advTag = matchup === "adv" ? "[有利]" : "";
+        logs.push(`${c.icon} ${actor.name}『${c.name}』${isChain3 && idx === 2 ? "[3連!]" : ""}${advTag}${react.log} → ${finalDmg.toLocaleString()} DMG${shieldMsg}`);
       });
       return brokeShield;
     };
 
     const applyExUlt = (actor, target) => {
+      const matchup = getResonanceMatchup(actor.resKey, target.resKey);
+      const matchupMult = matchup === "adv" ? 1.12 : (matchup === "dis" ? 0.92 : 1.0);
       const defRed = 500 / (500 + target.def * 0.7);
-      let dmg = Math.round(actor.atk * 2.45 * defRed);
+      let dmg = Math.round(actor.atk * 2.45 * matchupMult * defRed);
       const cap = Math.round(target.maxHp * 0.40);
       if (dmg > cap) dmg = cap;
       const toShield = Math.min(target.shield, Math.round(dmg * 0.5));
@@ -1413,8 +1836,8 @@
     if (hUseEx) applyExUlt(H, G);
     if (gUseEx) applyExUlt(G, H);
 
-    if (hChain3) H.ex = Math.min(100, H.ex + 15);
-    if (gChain3) G.ex = Math.min(100, G.ex + 15);
+    if (hChain3) addExWithRes(H, 15);
+    if (gChain3) addExWithRes(G, 15);
 
     let phase = "select";
     let winnerUid = "";
@@ -1446,7 +1869,7 @@
   }
 
   // =========================================================
-  // PART 4: 🌐 ランク戦 / ルーム / フレンド招待 / AI模擬戦
+  // PART 6: 🌐 ランク戦 / ルーム戦 / フレンド招待 / AI模擬戦
   // =========================================================
   async function startRankMatchmaking() {
     if (!ensureLoadoutReadyOrWarn()) return;
@@ -1476,9 +1899,14 @@
         const roomId = `rank_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
         const peerPower = Math.max(100, Number(peer.partyPower || 1000));
 
-        const hostState = createInitialFighterState(myUid, myRec.name, myRec.title, myRec.partyPower, peerPower, "standard", myDeck, `${roomId}_H`);
-        const guestState = createInitialFighterState(peer.uid, peer.name, peer.title || "", peerPower, myRec.partyPower, "standard", Array.isArray(peer.deck) && peer.deck.length === 24 ? peer.deck : myDeck, `${roomId}_G`);
+        const hostState = createInitialFighterState(myRec, peerPower, "standard", myDeck, `${roomId}_H`);
+        const guestState = createInitialFighterState({
+          uid: peer.uid, name: peer.name, title: peer.title || "", rp: Number(peer.rp || 1000),
+          leadCharId: peer.leadCharId || "lunaria", resKey: peer.resKey || "neutral", partyPower: peerPower
+        }, myRec.partyPower, "standard", Array.isArray(peer.deck) && peer.deck.length === 24 ? peer.deck : myDeck, `${roomId}_G`);
 
+        const hRes = getResonanceDef(hostState.resKey);
+        const gRes = getResonanceDef(guestState.resKey);
         const roomObj = {
           roomId,
           mode: "rank",
@@ -1492,16 +1920,12 @@
           turnStartedAt: Date.now(),
           hostState,
           guestState,
-          lastTurnLogs: [`⚔️ ランク戦マッチング成立！（24枚固定 ／ 戦力補正 ${hostState.scalePct}% vs ${guestState.scalePct}%）`],
+          lastTurnLogs: [`⚔️ マッチング成立！ ${hRes.icon}${hRes.name} vs ${gRes.icon}${gRes.name}（補正 ${hostState.scalePct}% vs ${guestState.scalePct}%）`],
           createdAt: Date.now()
         };
 
-        await fetch(`${baseUrl}/pvpRooms/${encodeURIComponent(roomId)}.json`, {
-          method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(roomObj)
-        });
-        await fetch(`${baseUrl}/pvpQueue/${encodeURIComponent(peer.uid)}.json`, {
-          method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ matchedRoomId: roomId })
-        });
+        await fetch(`${baseUrl}/pvpRooms/${encodeURIComponent(roomId)}.json`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(roomObj) });
+        await fetch(`${baseUrl}/pvpQueue/${encodeURIComponent(peer.uid)}.json`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ matchedRoomId: roomId }) });
 
         isMatching = false;
         enterOnlineRoom(roomId, "host", roomObj);
@@ -1509,18 +1933,11 @@
       }
 
       const myQueueEntry = {
-        uid: myUid,
-        name: myRec.name,
-        title: myRec.title,
-        rp: myRec.rp,
-        partyPower: myRec.partyPower,
-        deck: myDeck,
-        heartbeat: Date.now(),
-        matchedRoomId: ""
+        uid: myUid, name: myRec.name, title: myRec.title, rp: myRec.rp,
+        partyPower: myRec.partyPower, resKey: myRec.resKey, leadCharId: myRec.leadCharId,
+        deck: myDeck, heartbeat: Date.now(), matchedRoomId: ""
       };
-      await fetch(`${baseUrl}/pvpQueue/${encodeURIComponent(myUid)}.json`, {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(myQueueEntry)
-      });
+      await fetch(`${baseUrl}/pvpQueue/${encodeURIComponent(myUid)}.json`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(myQueueEntry) });
 
       matchmakingTimer = setInterval(async () => {
         if (!isMatching) return;
@@ -1535,15 +1952,13 @@
             if (rData && rData.roomId) enterOnlineRoom(matchedId, "guest", rData);
             return;
           }
-          await fetch(`${baseUrl}/pvpQueue/${encodeURIComponent(myUid)}.json`, {
-            method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ heartbeat: Date.now() })
-          });
+          await fetch(`${baseUrl}/pvpQueue/${encodeURIComponent(myUid)}.json`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ heartbeat: Date.now() }) });
           renderPvpPageIfVisible();
         } catch (_) {}
       }, 2200);
     } catch (_) {
       stopMatchmaking(true);
-      showToast?.("⚠️ マッチング通信に失敗しました（Firebaseルールを確認してください）");
+      showToast?.("⚠️ マッチング通信に失敗しました");
     }
   }
 
@@ -1553,9 +1968,7 @@
     if (deleteQueue) {
       const baseUrl = getFirebaseBaseUrl();
       const myUid = getOrCreateUid();
-      if (baseUrl && myUid) {
-        fetch(`${baseUrl}/pvpQueue/${encodeURIComponent(myUid)}.json`, { method: "DELETE" }).catch(() => {});
-      }
+      if (baseUrl && myUid) fetch(`${baseUrl}/pvpQueue/${encodeURIComponent(myUid)}.json`, { method: "DELETE" }).catch(() => {});
     }
     renderPvpPageIfVisible();
   }
@@ -1570,36 +1983,25 @@
     const roomId = `room_${code}`;
     const myRec = getMyPvpRecord();
     const myDeck = compileNormalizedPvpDeck(ruleMode);
-    const hostState = createInitialFighterState(myUid, myRec.name, myRec.title, myRec.partyPower, myRec.partyPower, ruleMode, myDeck, `${roomId}_H`);
+    const hostState = createInitialFighterState(myRec, myRec.partyPower, ruleMode, myDeck, `${roomId}_H`);
 
     const roomObj = {
-      roomId,
-      roomCode: code,
-      mode: "room",
-      ruleMode,
-      hostUid: myUid,
-      guestUid: "",
-      hostRp: myRec.rp,
-      guestRp: 1000,
-      phase: "waiting",
-      turn: 1,
-      turnStartedAt: Date.now(),
-      hostState,
-      guestState: null,
+      roomId, roomCode: code, mode: "room", ruleMode,
+      hostUid: myUid, guestUid: "", hostRp: myRec.rp, guestRp: 1000,
+      phase: "waiting", turn: 1, turnStartedAt: Date.now(),
+      hostState, guestState: null,
       lastTurnLogs: [`🏠 ルーム【${code}】を作成しました（全員24枚固定）。相手の入室を待っています…`],
       createdAt: Date.now()
     };
 
     try {
-      const res = await fetch(`${baseUrl}/pvpRooms/${encodeURIComponent(roomId)}.json`, {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(roomObj)
-      });
+      const res = await fetch(`${baseUrl}/pvpRooms/${encodeURIComponent(roomId)}.json`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(roomObj) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       if (autoInviteUid) await sendPvpInviteToFriend(autoInviteUid, autoInviteName, roomId, code, ruleMode);
       enterOnlineRoom(roomId, "host", roomObj);
       return roomId;
     } catch (_) {
-      showToast?.("⚠️ ルーム作成に失敗しました（Firebaseルールを確認してください）");
+      showToast?.("⚠️ ルーム作成に失敗しました");
       return null;
     }
   }
@@ -1616,10 +2018,7 @@
       const res = await fetch(`${baseUrl}/pvpRooms/${encodeURIComponent(roomId)}.json?t=${Date.now()}`, { cache: "no-store" });
       const room = res.ok ? await res.json() : null;
       if (!room || !room.roomId) { showToast?.("そのルームIDは見つかりませんでした"); return; }
-      if (room.phase !== "waiting" || (room.guestUid && room.guestUid !== myUid)) {
-        showToast?.("このルームはすでに対戦中または満員です");
-        return;
-      }
+      if (room.phase !== "waiting" || (room.guestUid && room.guestUid !== myUid)) { showToast?.("このルームはすでに対戦中または満員です"); return; }
       if (room.hostUid === myUid) { enterOnlineRoom(roomId, "host", room); return; }
 
       const rule = room.ruleMode || "standard";
@@ -1627,13 +2026,13 @@
       const myDeck = compileNormalizedPvpDeck(rule);
       const hostPower = Math.max(100, Number(room.hostState?.partyPower || 1000));
 
-      const updatedHostState = applyScaleToFighterStats(
+      const updatedHostState = applyScaleAndResonanceToFighter(
         JSON.parse(JSON.stringify(room.hostState)),
         calcRelativePowerScale(hostPower, myRec.partyPower, rule)
       );
-      const guestState = createInitialFighterState(
-        myUid, myRec.name, myRec.title, myRec.partyPower, hostPower, rule, myDeck, `${roomId}_G`
-      );
+      const guestState = createInitialFighterState(myRec, hostPower, rule, myDeck, `${roomId}_G`);
+      const hRes = getResonanceDef(updatedHostState.resKey);
+      const gRes = getResonanceDef(guestState.resKey);
 
       const patchData = {
         guestUid: myUid,
@@ -1643,13 +2042,10 @@
         phase: "select",
         turn: 1,
         turnStartedAt: Date.now(),
-        lastTurnLogs: [`⚔️ ${myRec.name} が入室！（24枚固定 ／ 戦力補正 ${updatedHostState.scalePct}% vs ${guestState.scalePct}%）`]
+        lastTurnLogs: [`⚔️ ${myRec.name} 入室！ ${hRes.icon}${hRes.name} vs ${gRes.icon}${gRes.name}（補正 ${updatedHostState.scalePct}% vs ${guestState.scalePct}%）`]
       };
 
-      await fetch(`${baseUrl}/pvpRooms/${encodeURIComponent(roomId)}.json`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patchData)
-      });
-
+      await fetch(`${baseUrl}/pvpRooms/${encodeURIComponent(roomId)}.json`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patchData) });
       enterOnlineRoom(roomId, "guest", { ...room, ...patchData });
     } catch (_) {
       showToast?.("⚠️ ルーム参加に失敗しました");
@@ -1661,19 +2057,9 @@
     const myUid = getOrCreateUid();
     if (!baseUrl || !myUid || !targetUid || !roomId) return;
     const inviteId = `inv_${myUid}_${Date.now().toString(36)}`;
-    const payload = {
-      inviteId,
-      fromUid: myUid,
-      fromName: getPlayerName(),
-      roomId,
-      roomCode: roomCode || roomId.replace(/^room_/, ""),
-      ruleMode: ruleMode || "standard",
-      createdAt: Date.now()
-    };
+    const payload = { inviteId, fromUid: myUid, fromName: getPlayerName(), roomId, roomCode: roomCode || roomId.replace(/^room_/, ""), ruleMode: ruleMode || "standard", createdAt: Date.now() };
     try {
-      await fetch(`${baseUrl}/pvpInvites/${encodeURIComponent(targetUid)}/${encodeURIComponent(inviteId)}.json`, {
-        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
-      });
+      await fetch(`${baseUrl}/pvpInvites/${encodeURIComponent(targetUid)}/${encodeURIComponent(inviteId)}.json`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       playSfx?.("gift");
       showToast?.(`📨 ${targetName || "フレンド"} へ対戦招待を送りました！`);
     } catch (_) {
@@ -1683,14 +2069,11 @@
 
   async function acceptPvpInvite(inviteId) {
     const inv = incomingInvites[inviteId];
-    if (!inv) return;
-    if (!ensureLoadoutReadyOrWarn()) return;
+    if (!inv || !ensureLoadoutReadyOrWarn()) return;
     const baseUrl = getFirebaseBaseUrl();
     const myUid = getOrCreateUid();
     delete incomingInvites[inviteId];
-    if (baseUrl && myUid) {
-      fetch(`${baseUrl}/pvpInvites/${encodeURIComponent(myUid)}/${encodeURIComponent(inviteId)}.json`, { method: "DELETE" }).catch(() => {});
-    }
+    if (baseUrl && myUid) fetch(`${baseUrl}/pvpInvites/${encodeURIComponent(myUid)}/${encodeURIComponent(inviteId)}.json`, { method: "DELETE" }).catch(() => {});
     refreshSocialDots();
     await joinCustomRoomByCode(inv.roomId);
   }
@@ -1699,34 +2082,39 @@
     const baseUrl = getFirebaseBaseUrl();
     const myUid = getOrCreateUid();
     delete incomingInvites[inviteId];
-    if (baseUrl && myUid) {
-      fetch(`${baseUrl}/pvpInvites/${encodeURIComponent(myUid)}/${encodeURIComponent(inviteId)}.json`, { method: "DELETE" }).catch(() => {});
-    }
+    if (baseUrl && myUid) fetch(`${baseUrl}/pvpInvites/${encodeURIComponent(myUid)}/${encodeURIComponent(inviteId)}.json`, { method: "DELETE" }).catch(() => {});
     refreshSocialDots();
     renderPvpPageIfVisible();
   }
 
   function startAiPracticeMatch() {
     if (!ensureLoadoutReadyOrWarn()) return;
-    const myUid = getOrCreateUid();
     const myRec = getMyPvpRecord();
     const myDeck = compileNormalizedPvpDeck(roomRuleChoice);
     const roomId = `ai_${Date.now().toString(36)}`;
-    const hostState = createInitialFighterState(myUid, myRec.name, myRec.title, myRec.partyPower, myRec.partyPower, roomRuleChoice, myDeck, `${roomId}_H`);
-    const guestState = createInitialFighterState("ai_rival", "仮想教官・アークAI", "戦術シミュレーター", myRec.partyPower, myRec.partyPower, roomRuleChoice, myDeck, `${roomId}_G`);
+
+    // 模擬戦AIはランダムな共鳴を使用して相性バトルをテスト可能に
+    const aiResPool = ["fire", "ice", "wind", "earth", "bolt", "water", "rainbow"];
+    const aiResKey = aiResPool[Math.floor(Math.random() * aiResPool.length)];
+    const charIds = Object.keys(window.MF_DATA?.CHARACTERS || {});
+    const aiLeadId = charIds[Math.floor(Math.random() * Math.max(1, charIds.length))] || "lunaria";
+
+    const hostState = createInitialFighterState(myRec, myRec.partyPower, roomRuleChoice, myDeck, `${roomId}_H`);
+    const guestState = createInitialFighterState({
+      uid: "ai_rival", name: "仮想教官・アークAI", title: "戦術シミュレーター",
+      rp: myRec.rp, leadCharId: aiLeadId, resKey: aiResKey, partyPower: myRec.partyPower
+    }, myRec.partyPower, roomRuleChoice, myDeck, `${roomId}_G`);
+
+    const hRes = getResonanceDef(hostState.resKey);
+    const gRes = getResonanceDef(guestState.resKey);
 
     localAiMatch = {
-      roomId,
-      mode: "practice",
-      ruleMode: roomRuleChoice,
-      hostUid: myUid,
-      guestUid: "ai_rival",
-      phase: "select",
-      turn: 1,
-      turnStartedAt: Date.now(),
-      hostState,
-      guestState,
-      lastTurnLogs: ["🤖 模擬戦開始！（全員24枚固定 ／ 戦力補正 100% vs 100%）"]
+      roomId, mode: "practice", ruleMode: roomRuleChoice,
+      hostUid: myRec.uid, guestUid: "ai_rival",
+      hostRp: myRec.rp, guestRp: myRec.rp,
+      phase: "select", turn: 1, turnStartedAt: Date.now(),
+      hostState, guestState,
+      lastTurnLogs: [`🤖 模擬戦開始！ ${hRes.icon}${hRes.name} vs ${gRes.icon}${gRes.name}`]
     };
     activeRoomId = roomId;
     activeRole = "ai_local";
@@ -1736,6 +2124,7 @@
     hasSubmittedTurn = -1;
     PvpBgmEngine.start();
     renderPvpPageIfVisible();
+    triggerPvpVsIntro(localAiMatch);
   }
 
   function enterOnlineRoom(roomId, role, initialRoomData) {
@@ -1748,9 +2137,13 @@
     hasSubmittedTurn = -1;
     matchResultRecordedRoomId = null;
 
-    if (initialRoomData.phase === "select") PvpBgmEngine.start();
-    else playSfx?.("switch");
     renderPvpPageIfVisible();
+    if (initialRoomData.phase === "select") {
+      PvpBgmEngine.start();
+      triggerPvpVsIntro(initialRoomData);
+    } else {
+      playSfx?.("switch");
+    }
 
     const baseUrl = getFirebaseBaseUrl();
     roomPollTimer = setInterval(async () => {
@@ -1765,7 +2158,10 @@
         const prevPhase = activeRoomData?.phase || "";
         activeRoomData = room;
 
-        if (prevPhase === "waiting" && room.phase === "select") PvpBgmEngine.start();
+        if (prevPhase === "waiting" && room.phase === "select") {
+          PvpBgmEngine.start();
+          triggerPvpVsIntro(room);
+        }
         if (room.turn !== prevTurn || room.phase !== prevPhase) {
           selectedQueueIndices = [];
           useExThisTurn = false;
@@ -1787,9 +2183,7 @@
             isResolvingTurn = true;
             try {
               const resolved = resolveSimultaneousTurn(room, m?.host || { indices: [] }, m?.guest || { indices: [] });
-              await fetch(`${baseUrl}/pvpRooms/${encodeURIComponent(activeRoomId)}.json`, {
-                method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(resolved)
-              });
+              await fetch(`${baseUrl}/pvpRooms/${encodeURIComponent(activeRoomId)}.json`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(resolved) });
               activeRoomData = { ...room, ...resolved };
               selectedQueueIndices = [];
               useExThisTurn = false;
@@ -1804,12 +2198,13 @@
           }
         }
 
-      renderPvpPageIfVisible();
+        renderPvpPageIfVisible();
       } catch (_) {}
     }, 1200);
   }
 
   function leaveActiveRoom(goLobby = true) {
+    closePvpVsIntro();
     PvpBgmEngine.stop(true);
     if (roomPollTimer) { clearInterval(roomPollTimer); roomPollTimer = null; }
     activeRoomId = null;
@@ -1819,6 +2214,7 @@
     selectedQueueIndices = [];
     useExThisTurn = false;
     hasSubmittedTurn = -1;
+    shownIntroRoomId = null;
     if (goLobby) renderPvpPageIfVisible();
   }
 
@@ -1887,9 +2283,7 @@
     const winnerUid = activeRole === "host" ? activeRoomData.guestUid : activeRoomData.hostUid;
     if (baseUrl && activeRoomId && winnerUid) {
       const patch = { phase: "finished", winnerUid, lastTurnLogs: [`🏳️ ${getPlayerName()} が降参しました。`] };
-      await fetch(`${baseUrl}/pvpRooms/${encodeURIComponent(activeRoomId)}.json`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch)
-      }).catch(() => {});
+      await fetch(`${baseUrl}/pvpRooms/${encodeURIComponent(activeRoomId)}.json`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) }).catch(() => {});
       activeRoomData = { ...activeRoomData, ...patch };
       handleFinishedOnlineMatch(activeRoomData);
       renderPvpPageIfVisible();
@@ -1938,7 +2332,7 @@
   }
 
   // =========================================================
-  // PART 5: 🏆 オンライン対戦ランキング通信
+  // PART 7: 🏆 オンライン対戦ランキング通信
   // =========================================================
   async function fetchPvpRankingList(seasonId = getCurrentSeasonId(), silent = false) {
     const baseUrl = getFirebaseBaseUrl();
@@ -2008,7 +2402,7 @@
       window.MF_RANKING_HUB?.renderIfVisible?.();
       return true;
     } catch (_) {
-      if (!silent) showToast?.("⚠️ 登録に失敗しました（Firebaseルールを確認してください）");
+      if (!silent) showToast?.("⚠️ 登録に失敗しました");
       return false;
     }
   }
@@ -2020,7 +2414,7 @@
   }
 
   // =========================================================
-  // PART 6: 🖥️ 既存アリーナタブ内へのUI描画
+  // PART 8: 🖥️ 既存アリーナタブ内へのUI描画
   // =========================================================
   function findNativeArenaView() {
     return (
@@ -2094,6 +2488,14 @@
 
     const myHpPct = Math.max(0, Math.min(100, Math.round((me.hp / Math.max(1, me.maxHp)) * 100)));
     const foeHpPct = Math.max(0, Math.min(100, Math.round((foe.hp / Math.max(1, foe.maxHp)) * 100)));
+    const myRes = getResonanceDef(me.resKey);
+    const foeRes = getResonanceDef(foe.resKey);
+    const matchup = getResonanceMatchup(me.resKey, foe.resKey);
+    const matchupChip = matchup === "adv"
+      ? `<span class="tag" style="background:#10b981; color:#fff; font-weight:900; font-size:9.5px;">⚡共鳴有利 +12%</span>`
+      : (matchup === "dis"
+          ? `<span class="tag" style="background:#f43f5e; color:#fff; font-weight:900; font-size:9.5px;">⚠️共鳴不利</span>`
+          : `<span class="tag" style="font-size:9.5px;">⚖️共鳴互角</span>`);
 
     let usedAp = 0;
     selectedQueueIndices.forEach(i => { if (me.hand[i]) usedAp += me.hand[i].cost; });
@@ -2118,6 +2520,11 @@
             ${room.phase === "select" && activeRole !== "ai_local" ? `<span class="tag" style="font-size:9.5px;">残${secLeft}s</span>` : ""}
             <button class="btn-xs" style="padding:3px 7px; font-size:10px;" onclick="pvpSurrenderMatch()">${room.phase === "finished" ? "ロビーへ" : "降参"}</button>
           </div>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:5px; padding:5px 8px; border-radius:8px; background:var(--surface-sub); border:1px solid var(--border); font-size:10px; margin-bottom:7px;">
+          <span>${myRes.icon}<strong>${myRes.name}</strong> vs ${foeRes.icon}<strong>${foeRes.name}</strong></span>
+          ${matchupChip}
         </div>
 
         <div style="padding:8px 10px; border-radius:10px; border:1.5px solid #f43f5e; background:rgba(244,63,94,0.10); margin-bottom:7px;">
@@ -2213,29 +2620,41 @@
     const party = getPvpPartyIds();
     const deckMap = getPvpTacticMap();
     const pvpPower = calcPowerForParty(party);
+    const res = getResonanceDef(detectResonanceKeyForParty(party));
+    const beatRes = res.beats ? getResonanceDef(res.beats) : null;
+    const weakRes = res.weakTo ? getResonanceDef(res.weakTo) : null;
 
     let editorBody = "";
     if (deckEditorMode === "party") {
       const owned = Array.isArray(state?.ownedChars) ? state.ownedChars : Object.keys(window.MF_DATA?.CHARACTERS || {});
       const chars = window.MF_DATA?.CHARACTERS || {};
       editorBody = `
-        <div style="font-size:10.5px; color:var(--muted); margin-bottom:6px;">
-          対戦専用小隊（現在 <strong>${v.partyCnt} / ${v.reqParty}名</strong>・小隊戦力 ${pvpPower.toLocaleString()}）※PvE編成には影響しません
+        <div style="font-size:10px; color:var(--muted); margin-bottom:6px;">
+          隊員名をタップで詳細表示 ／ 右ボタンで編成切替（戦力 ${pvpPower.toLocaleString()}）
         </div>
-        <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:5px; max-height:290px; overflow-y:auto;">
+        <div style="display:flex; flex-direction:column; gap:5px; max-height:290px; overflow-y:auto;">
           ${owned.map(cid => {
             const ch = chars[cid];
             if (!ch) return "";
             const inParty = party.includes(cid);
             const lv = Math.max(1, Number(state?.charLevels?.[cid] || 1), Number(state?.uncapped?.charLevels?.[cid] || 1));
+            const el = normalizeCardElement(ch, "fire");
+            const em = ELEM_META[el] || ELEM_META.fire;
             return `
-              <button style="text-align:left; padding:7px 8px; border-radius:9px; border:1.5px solid ${inParty ? "#10b981" : "var(--border)"}; background:${inParty ? "rgba(16,185,129,0.14)" : "var(--surface-sub)"}; color:var(--ink); cursor:pointer;" onclick="pvpTogglePartyChar('${escAttr(cid)}')">
-                <div style="display:flex; justify-content:space-between; font-size:11px; font-weight:900;">
-                  <span>${ch.emoji || "⭐"} ${esc(ch.name)}</span>
-                  <span style="color:${inParty ? "#10b981" : "var(--muted)"};">${inParty ? "編成中" : "待機"}</span>
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 9px; border-radius:9px; border:1.5px solid ${inParty ? "#10b981" : "var(--border)"}; background:${inParty ? "rgba(16,185,129,0.12)" : "var(--surface-sub)"};">
+                <div onclick="pvpOpenCharDetail('${escAttr(cid)}')" style="display:flex; align-items:center; gap:8px; flex:1; min-width:0; cursor:pointer;">
+                  ${renderPartyCircleHtml({ id: cid, emoji: ch.emoji })}
+                  <div style="min-width:0;">
+                    <div style="font-size:11.5px; font-weight:900; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                      ${em.icon} ${esc(ch.name)} <span style="font-size:9.5px; opacity:0.65;">ⓘ</span>
+                    </div>
+                    <div style="font-size:9.5px; color:var(--muted);">Lv.${lv} ｜ ${em.name}属性</div>
+                  </div>
                 </div>
-                <div style="font-size:9.5px; color:var(--muted);">Lv.${lv}</div>
-              </button>
+                <button class="btn-xs ${inParty ? "btn-primary" : ""}" style="flex-shrink:0; padding:6px 10px; font-size:10.5px;" onclick="event.stopPropagation(); pvpTogglePartyChar('${escAttr(cid)}')">
+                  ${inParty ? "編成中" : "＋編成"}
+                </button>
+              </div>
             `;
           }).join("")}
         </div>
@@ -2250,9 +2669,12 @@
       });
 
       editorBody = `
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-bottom:7px;">
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-bottom:6px;">
           <button class="btn-xs btn-accent2" style="padding:7px 4px; font-size:10.5px;" onclick="pvpAutoBuild12Deck()">✨ おまかせ12枚編成</button>
           <button class="btn-xs btn-primary" style="padding:7px 4px; font-size:10.5px;" onclick="pvpImportFromPveDeck()">📥 マイデッキから読込</button>
+        </div>
+        <div style="font-size:10px; color:var(--muted); margin-bottom:5px;">
+          ※カード名をタップすると対戦時の詳細性能を確認できます
         </div>
         <div style="max-height:280px; overflow-y:auto; display:flex; flex-direction:column; gap:5px;">
           ${ownedIds.map(id => {
@@ -2262,17 +2684,17 @@
             const type = detectCardType(c);
             return `
               <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; padding:6px 8px; border-radius:8px; border:1.5px solid ${cnt > 0 ? "#38bdf8" : "var(--border)"}; background:${cnt > 0 ? "rgba(56,189,248,0.10)" : "var(--surface-sub)"};">
-                <div style="min-width:0; flex:1;">
+                <div onclick="pvpOpenCardDetail('${escAttr(id)}')" style="min-width:0; flex:1; cursor:pointer;">
                   <div style="font-size:11px; font-weight:900; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-                    ${c.icon || "🃏"} ${esc(c.name)}
+                    ${c.icon || "🃏"} ${esc(c.name)} <span style="font-size:9.5px; opacity:0.65;">ⓘ</span>
                   </div>
                   <div style="font-size:9.5px; color:var(--muted);">
                     AP:${c.cost ?? c.ap ?? 1} ｜ ${type === "break" ? "崩し" : type === "defense" ? "防御" : type === "support" ? "支援" : "攻撃"} ｜ 採用 ${cnt}/${maxC}
                   </div>
                 </div>
                 <div style="display:flex; gap:4px; flex-shrink:0;">
-                  <button class="btn-xs" style="padding:4px 8px;" ${cnt <= 0 ? "disabled" : ""} onclick="pvpAdjustCardInDeck('${escAttr(id)}', -1)">－</button>
-                  <button class="btn-xs btn-primary" style="padding:4px 8px;" ${cnt >= maxC || v.tacticCnt >= PVP_REQ_TACTICS ? "disabled" : ""} onclick="pvpAdjustCardInDeck('${escAttr(id)}', 1)">＋</button>
+                  <button class="btn-xs" style="padding:4px 8px;" ${cnt <= 0 ? "disabled" : ""} onclick="event.stopPropagation(); pvpAdjustCardInDeck('${escAttr(id)}', -1)">－</button>
+                  <button class="btn-xs btn-primary" style="padding:4px 8px;" ${cnt >= maxC || v.tacticCnt >= PVP_REQ_TACTICS ? "disabled" : ""} onclick="event.stopPropagation(); pvpAdjustCardInDeck('${escAttr(id)}', 1)">＋</button>
                 </div>
               </div>
             `;
@@ -2283,8 +2705,22 @@
 
     return `
       <div style="text-align:left;">
-        <div class="card" style="padding:8px 10px; margin-bottom:8px; border:1.5px solid ${v.ok ? "#10b981" : "#f59e0b"}; background:${v.ok ? "rgba(16,185,129,0.10)" : "rgba(245,158,11,0.12)"};">
+        <!-- 発動中の元素共鳴＆相性パネル -->
+        <div class="card" style="padding:8px 10px; margin-bottom:7px; border:1.5px solid ${res.color}; background:linear-gradient(135deg, ${res.color}22, rgba(15,23,42,0.06));">
           <div class="top-row" style="margin-bottom:3px;">
+            <strong style="font-size:12px;">${res.icon} 発動中：${res.name}</strong>
+            <span class="tag" style="background:${res.color}; color:#fff; font-weight:900; font-size:9.5px;">${res.desc}</span>
+          </div>
+          <div style="font-size:10px; color:var(--muted); line-height:1.4;">
+            ${beatRes
+              ? `有利（与ダメ+12%/被ダメ-8%）：<strong>${beatRes.icon}${beatRes.name}</strong> ／ 不利：<strong>${weakRes.icon}${weakRes.name}</strong>`
+              : `全共鳴と相性互角（有利・不利なし）`}
+            <div style="font-size:9px; margin-top:2px; opacity:0.85;">相性：🔥紅蓮 ＞ ❄️極氷 ＞ 🌪️烈風 ＞ 🪨磐石 ＞ ⚡迅雷 ＞ 💧蒼海 ＞ 🔥紅蓮</div>
+          </div>
+        </div>
+
+        <div class="card" style="padding:8px 10px; margin-bottom:8px; border:1.5px solid ${v.ok ? "#10b981" : "#f59e0b"}; background:${v.ok ? "rgba(16,185,129,0.10)" : "rgba(245,158,11,0.12)"};">
+          <div class="top-row" style="margin-bottom:2px;">
             <strong style="font-size:11.5px;">⚖️ 対戦専用デッキ（全員24枚固定）</strong>
             <span class="tag" style="background:${v.ok ? "#10b981" : "#f59e0b"}; color:#fff; font-weight:900;">${v.ok ? "出撃OK" : "枚数調整中"}</span>
           </div>
@@ -2294,7 +2730,7 @@
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-bottom:8px;">
-         <button class="btn-xs ${deckEditorMode === "tactic" ? "btn-accent2" : ""}" style="padding:7px 4px; font-size:11px;" onclick="pvpSetDeckEditorMode('tactic')">🃏 戦術カード (${v.tacticCnt}/${v.reqTactics})</button>
+          <button class="btn-xs ${deckEditorMode === "tactic" ? "btn-accent2" : ""}" style="padding:7px 4px; font-size:11px;" onclick="pvpSetDeckEditorMode('tactic')">🃏 戦術カード (${v.tacticCnt}/${v.reqTactics})</button>
           <button class="btn-xs ${deckEditorMode === "party" ? "btn-accent2" : ""}" style="padding:7px 4px; font-size:11px;" onclick="pvpSetDeckEditorMode('party')">👥 対戦小隊 (${v.partyCnt}/${v.reqParty})</button>
         </div>
         ${editorBody}
@@ -2374,6 +2810,7 @@
 
     const myRec = getMyPvpRecord();
     const tier = getPvpRankTier(myRec.rp);
+    const myRes = getResonanceDef(myRec.resKey);
     const v = getPvpLoadoutValidation();
     const totalMatches = myRec.wins + myRec.losses;
     const winRate = totalMatches > 0 ? Math.round((myRec.wins / totalMatches) * 100) : 0;
@@ -2401,17 +2838,20 @@
         <div style="padding:10px; border-radius:11px; border:2px solid ${tier.color}; background:linear-gradient(135deg, rgba(139,92,246,0.14), rgba(56,189,248,0.12)); text-align:left; margin-bottom:9px;">
           <div class="top-row" style="margin-bottom:4px;">
             <strong style="font-size:13.5px;">${tier.icon} ${tier.name}</strong>
-            <span class="tag" style="background:${tier.color}; color:#fff; font-weight:900;">RP ${myRec.rp}</span>
+            <span class="tag" style="background:${tier.bg}; color:#fff; font-weight:900;">RP ${myRec.rp}</span>
           </div>
-          <div style="font-size:10.5px; color:var(--muted); margin-bottom:7px;">
+          <div style="font-size:10.5px; color:var(--muted); margin-bottom:4px;">
             今季戦績：<strong>${myRec.wins}勝 ${myRec.losses}敗</strong>${totalMatches > 0 ? `（勝率 ${winRate}%）` : ""} ／ 対戦戦力：<strong>${myRec.partyPower.toLocaleString()}</strong>
+          </div>
+          <div style="font-size:10.5px; margin-bottom:7px;">
+            発動共鳴：<strong style="color:${myRes.color};">${myRes.icon} ${myRes.name}</strong>（${myRes.desc}）
           </div>
           <button class="btn-xs btn-primary" style="width:100%; padding:7px; font-size:11.5px;" onclick="openRankingHubPage('pvp')">🏆 オンライン対戦ランキングを見る</button>
         </div>
 
         ${!v.ok ? `
           <div style="padding:8px 10px; margin-bottom:8px; border-radius:9px; border:1.5px solid #f59e0b; background:rgba(245,158,11,0.14); text-align:left; font-size:10.5px;">
-            ⚠️ 対戦デッキが未完成です（現在 隊員${v.partyCnt}/${v.reqParty}名・戦術${v.tacticCnt}/${v.reqTactics}枚）。「🃏 デッキ編成」で24枚に整えてください。
+            ⚠️ 対戦デッキが未完成です（現在 隊員${v.partyCnt}/${v.reqParty}名・戦術${v.tacticCnt}/${v.reqTactics}枚）。「🃏 24枚デッキ」で整えてください。
           </div>
         ` : ""}
 
@@ -2421,7 +2861,7 @@
             <span class="tag" style="background:#f59e0b; color:#111; font-weight:900;">24枚固定・RP変動</span>
           </div>
           <div style="font-size:10.5px; color:var(--muted); margin-bottom:7px; line-height:1.45;">
-            全員24枚固定・お互いの戦力差で <strong>50%〜150%</strong> の補正がかかるPS重視の同時読み合いバトル！
+            全員24枚固定・元素共鳴＆相性あり・戦力差 <strong>50%〜150%</strong> のPS重視バトル！
           </div>
           ${isMatching ? `
             <div style="text-align:center; padding:8px; border-radius:8px; background:var(--surface-sub); margin-bottom:6px; font-size:11.5px; font-weight:900;">
@@ -2449,7 +2889,7 @@
           </div>
         </div>
 
-        <button class="btn-xs" style="width:100%; padding:9px; font-size:11.5px; font-weight:900;" onclick="pvpStartAiPractice()">🤖 戦術シミュレーターで模擬戦（1人で24枚デッキ＆BGMテスト）</button>
+        <button class="btn-xs" style="width:100%; padding:9px; font-size:11.5px; font-weight:900;" onclick="pvpStartAiPractice()">🤖 戦術シミュレーターで模擬戦（VS演出・共鳴相性テスト）</button>
       `;
     }
 
@@ -2535,7 +2975,6 @@
   }
 
   function installHooks() {
-    // セーブのたびに変更があれば自動でIDカードを最新同期（45秒クールダウン付き）
     if (typeof window.saveGame === "function" && !window.saveGame._pvpAutoSyncHooked) {
       const origSave = window.saveGame;
       const wrappedSave = function() {
@@ -2608,6 +3047,8 @@
   // グローバルハンドラ公開
   window.openPlayerIdCard = openPlayerIdCard;
   window.openOnlinePvpPage = openOnlinePvpPage;
+  window.pvpOpenCardDetail = openPvpCardDetail;
+  window.pvpOpenCharDetail = openPvpCharDetail;
   window.pvpSwitchLobbyTab = (t) => { pvpLobbyTab = t; playSfx?.("tap"); if (t === "friends") pollSocialData(); renderPvpPage(); };
   window.pvpSetRoomRule = (m) => { roomRuleChoice = m; playSfx?.("tap"); renderPvpPage(); };
   window.pvpOnCodeInput = (v) => { joinRoomInput = v; };
