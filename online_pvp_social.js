@@ -1743,7 +1743,35 @@
   // =========================================================
   // PART 6: 🖥️ オンライン対戦ページ（#view-online-pvp）の描画
   // =========================================================
+    function findNativeArenaView() {
+    return (
+      document.getElementById("view-arena") ||
+      Array.from(document.querySelectorAll("[id^='view-']")).find(
+        el => el.id !== "view-online-pvp" && /arena/i.test(el.id)
+      ) ||
+      null
+    );
+  }
+
   function ensurePvpPageView() {
+    const arenaView = findNativeArenaView();
+    if (arenaView) {
+      // 既存アリーナ画面の元の要素を隠し、その中にオンライン対戦UIをそのまま展開
+      Array.from(arenaView.children).forEach(ch => {
+        if (ch.id !== "mf-online-pvp-container") {
+          ch.style.display = "none";
+        }
+      });
+      let box = document.getElementById("mf-online-pvp-container");
+      if (!box) {
+        box = document.createElement("div");
+        box.id = "mf-online-pvp-container";
+        arenaView.appendChild(box);
+      }
+      return box;
+    }
+
+    // 万一 #view-arena が見つからない環境用のフォールバック
     let view = document.getElementById("view-online-pvp");
     if (!view) {
       view = document.createElement("section");
@@ -1755,6 +1783,7 @@
     }
     return view;
   }
+
 
   function renderActiveBattleScreen(view) {
     const room = activeRoomData;
