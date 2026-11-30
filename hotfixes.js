@@ -1493,3 +1493,125 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();
+
+// ---------------------------------------------------------
+// [FIX #010] ホーム画面の紫パネル完全消去 ＆ 時間帯ボイス矛盾バグ修正
+// ---------------------------------------------------------
+(function fix010_HomePanelCleanAndVoiceSync() {
+  let _timer = null;
+
+  const TIME_FALLBACK_LINES = {
+    morning: [
+      "「おはようございます、隊長殿。今日も良い一日にいたしましょうね。」",
+      "「朝の澄んだ空気は心地よいですね。出撃の準備は万全ですわ。」"
+    ],
+    noon: [
+      "「午後の陽気が穏やかですね。少しだけお茶でも淹れましょうか、隊長殿？」",
+      "「お疲れではありませんか？昼下がりのひととき、私と少し息抜きいたしましょう。」",
+      "「太陽が高いうちに作戦の確認を済ませておきましょうね、隊長殿。」"
+    ],
+    evening: [
+      "「夕焼けが空を染めてきましたわね。今日も一日、本当にお疲れ様でした。」",
+      "「そろそろ陽が落ちる頃合いですわ。拠点へ戻ってゆっくり休みましょう。」"
+    ],
+    night: [
+      "「今宵は月が綺麗ですわね。よろしければ、私と二人きりで夜風にあたりませんか？」",
+      "「夜は冷え込みますから、どうか無理はなさらずお休みくださいね、隊長殿。」"
+    ]
+  };
+
+  function getCurrentTimeSlot() {
+    const h = new Date().getHours();
+    if (h >= 5 && h < 11) return { key: "morning", label: "🌅 朝ボイス" };
+    if (h >= 11 && h < 17) return { key: "noon",    label: "☀️ 昼ボイス" };
+    if (h >= 17 && h < 21) return { key: "evening", label: "🌇 夕ボイス" };
+    return { key: "night", label: "🌙 夜ボイス" };
+  }
+
+  function isHomeScreenVisible() {
+    const btns = Array.from(document.querySelectorAll("button"));
+    return btns.some(b => b.offsetParent !== null && (b.textContent || "").includes("物語・開拓へ"));
+  }
+
+  // 1. ホーム画面に出ている「限界超越育成」パネルをクラス名不問で完全消去
+  function purgeUncappedPanelOnHome() {
+    if (!isHomeScreenVisible()) return;
+
+    const allDivs = Array.from(document.querySelectorAll("div, section"));
+    allDivs.forEach(el => {
+      if (!el.isConnected || el.offsetParent === null) return;
+      const txt = el.textContent || "";
+      if (!txt.includes("限界超越育成")) return;
+      // ページ全体を誤削除しないよう「物語・開拓へ」を含まない＆一定サイズ以下のパネルのみ対象
+      if (txt.includes("物語・開拓へ") || txt.includes("奪還率") || txt.length > 700) return;
+      // 最も外側の「限界超越育成」コンテナだけを消す
+      const parentTxt = el.parentElement?.textContent || "";
+      if (parentTxt.includes("限界超越育成") && !parentTxt.includes("物語・開拓へ") && parentTxt.length <= 700) {
+        return;
+      }
+      el.remove();
+    });
+  }
+
+  // 2. 昼ボイスに夜セリフが出る等の時間帯矛盾を自動補正
+  function fixHomeVoiceMismatch() {
+    if (!isHomeScreenVisible()) return;
+    const slot = getCurrentTimeSlot();
+
+    const labels = Array.from(document.querySelectorAll("div, span, p, strong")).filter(el => {
+      if (el.offsetParent === null || el.children.length > 2) return false;
+      const t = (el.textContent || "").trim();
+      return /^(?:🌅|☀️|🌇|🌙)?\s*(?:朝|昼|夕|夜)ボイス$/.test(t);
+    });
+
+    labels.forEach(lblEl => {
+      if (lblEl.textContent.trim() !== slot.label) {
+        lblEl.textContent = slot.label;
+      }
+      const box = lblEl.parentElement;
+      if (!box) return;
+
+      // ラベルの次にあるセリフ要素を取得
+      const quoteEl = Array.from(box.children).find(ch => ch !== lblEl && (ch.textContent || "").includes("「"));
+      if (!quoteEl) return;
+
+      const txt = (quoteEl.textContent || "").trim();
+      const hasNightWord   = /今宵|夜風|月が綺麗|夜更かし|おやすみ|深夜|星空|星が綺麗/.test(txt);
+      const hasMorningWord = /おはよう|朝焼け|目覚め|朝の空気/.test(txt);
+      const hasEveningWord = /夕焼け|夕暮れ|黄昏/.test(txt);
+
+      let mismatch = false;
+      if (slot.key === "morning" && (hasNightWord || hasEveningWord)) mismatch = true;
+      if (slot.key === "noon"    && (hasNightWord || hasMorningWord || hasEveningWord)) mismatch = true;
+      if (slot.key === "evening" && (hasMorningWord || /おやすみ|深夜/.test(txt))) mismatch = true;
+      if (slot.key === "night"   && (hasMorningWord || /昼下がり|太陽が高い/.test(txt))) mismatch = true;
+
+      if (mismatch) {
+        const pool = TIME_FALLBACK_LINES[slot.key] || TIME_FALLBACK_LINES.noon;
+        const pick = pool[Math.floor(Date.now() / 60000) % pool.length];
+        quoteEl.textContent = pick;
+      }
+    });
+  }
+
+  function runFix010() {
+    purgeUncappedPanelOnHome();
+    fixHomeVoiceMismatch();
+  }
+
+  function boot() {
+    if (!document._hf010Obs && typeof MutationObserver !== "undefined") {
+      const obs = new MutationObserver(() => {
+        if (_timer) clearTimeout(_timer);
+        _timer = setTimeout(runFix010, 50);
+      });
+      obs.observe(document.body, { childList: true, subtree: true });
+      document._hf010Obs = obs;
+    }
+    runFix010();
+    setTimeout(runFix010, 400);
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
