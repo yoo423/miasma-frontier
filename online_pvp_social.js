@@ -1118,7 +1118,7 @@
           </div>
         </div>
       </div>
-
+      ${window.MF_PVP_CAREER?.buildIdCardCareerStripHtml?.(uid, prof) || ""}
       ${actionsHtml}
     `;
   }
