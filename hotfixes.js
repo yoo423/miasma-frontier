@@ -1643,10 +1643,11 @@
 })();
 
 // ---------------------------------------------------------
-// [FIX #009] キャラLv・超越凸の完全青天井化（Lv.101以降のパネル消失＆コスト暴騰を解消）
+// [FIX #009] キャラLv・超越凸の完全青天井化（入れ子増殖バグ完全修正版）
 // ---------------------------------------------------------
 (function fix009_TrueInfiniteCharGrowth() {
   let _obsTimer = null;
+  let _isPatching = false;
 
   function getLv(charId) {
     if (!charId || typeof state === "undefined" || !state) return 1;
@@ -1671,7 +1672,6 @@
     return lv < 100 ? 5 : 5 + Math.floor((lv - 100) / 10);
   }
 
-  // 青天井でも破綻せず素材がしっかり溶けるコスト設計
   function getInfLvCost(curLv) {
     const over = Math.max(0, Number(curLv || 100) - 100);
     const nextLv = curLv + 1;
@@ -1697,10 +1697,25 @@
     };
   }
 
+  // 自作パネル以外の純粋なテキストだけを取得（無限入れ子防止の要）
+  function getPureTextWithoutPanel(el) {
+    if (!el) return "";
+    let out = "";
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+    let n;
+    while ((n = walker.nextNode())) {
+      if (n.parentElement?.closest(".hf-inf-uc-panel, .hf-master-uc-panel, .uc-char-panel, .hf-uc-fallback-panel, .hf-uc-v6-panel")) {
+        continue;
+      }
+      out += n.nodeValue || "";
+    }
+    return out;
+  }
+
   function detectCharId(scopeEl) {
     const chars = window.MF_DATA?.CHARACTERS || {};
     const root = scopeEl || document.body;
-    const text = root.textContent || "";
+    const text = getPureTextWithoutPanel(root);
 
     const m = text.match(/手動限界突破\s*[（(]([^）)]+)[）)]/);
     if (m && m[1]) {
@@ -1711,6 +1726,7 @@
 
     const btns = root.querySelectorAll("[onclick]");
     for (const b of btns) {
+      if (b.closest(".hf-inf-uc-panel")) continue;
       const oc = b.getAttribute("onclick") || "";
       const hm = oc.match(/(?:levelUpCharacter|levelUpChar|unlockSkillNode|attemptAscensionTrial|executeManualLimitBreak|hfInfUpgradeLv|hfMasterUpgradeLv|ucUpgradeCharLv)\(\s*['"]([^'"]+)['"]/);
       if (hm && hm[1] && chars[hm[1]]) return hm[1];
@@ -1743,10 +1759,9 @@
         } catch (_) {}
       }
     });
-    setTimeout(patchInfiniteCharCards, 45);
+    setTimeout(patchInfiniteCharCards, 50);
   }
 
-  // +1回 または +N回 まとめて青天井強化
   function hfInfUpgradeLv(charId, times = 1) {
     if (!charId || typeof state === "undefined" || !state) return;
     let lv = getLv(charId);
@@ -1907,81 +1922,84 @@
     `;
   }
 
-  // Lv.100だけでなく Lv.101〜∞（Lv.101 / 100 や Lv.101 / ∞ 等）もすべて確実に検出
   function patchInfiniteCharCards() {
-    if (typeof state === "undefined" || !state) return;
+    if (_isPatching || typeof state === "undefined" || !state) return;
+    _isPatching = true;
+    try {
+      const lvCardRegex = /(?:マスター領域\s*MAX\s*Lv\.?\s*\d+|限界超越領域\s*Lv\.?\s*\d+|昇格ランク\s*4\s*\/\s*4)/;
 
-    const lvCardRegex = /(?:マスター領域\s*MAX\s*Lv\.?\s*\d+|限界超越領域\s*Lv\.?\s*\d+|Lv\.?\s*(?:[1-9]\d{2,})\s*\/\s*(?:100|∞))/;
+      // 自作パネル内部は一切除外し、本来のレベルカード（.card）だけを対象にする
+      const candidates = Array.from(document.querySelectorAll(".card")).filter(el => {
+        if (el.offsetParent === null) return false;
+        if (el.closest(".hf-inf-uc-panel, .hf-master-uc-panel, .uc-char-panel")) return false;
+        if (el.querySelector(".card")) return false;
+        const pureTxt = getPureTextWithoutPanel(el);
+        return lvCardRegex.test(pureTxt);
+      });
 
-    const candidates = Array.from(document.querySelectorAll(".card, section, div")).filter(el => {
-      if (el.offsetParent === null) return false;
-      if (el.classList.contains("hf-inf-uc-panel") || el.classList.contains("hf-master-uc-panel")) return false;
-      const txt = el.textContent || "";
-      if (!lvCardRegex.test(txt)) return false;
-      return !Array.from(el.children).some(ch =>
-        !ch.classList.contains("hf-inf-uc-panel") &&
-        !ch.classList.contains("hf-master-uc-panel") &&
-        lvCardRegex.test(ch.textContent || "") &&
-        (ch.classList.contains("card") || ch.textContent.includes("昇格ランク"))
-      );
-    });
+      candidates.forEach(lvCard => {
+        const pageRoot = lvCard.closest(".view, .modal-box, main") || lvCard.parentElement?.parentElement || document.body;
+        const charId = detectCharId(pageRoot);
+        if (!charId) return;
 
-    candidates.forEach(lvCard => {
-      const pageRoot = lvCard.closest(".view, .modal-box, main") || lvCard.parentElement?.parentElement || document.body;
-      const charId = detectCharId(pageRoot);
-      if (!charId) return;
+        const lv = getLv(charId);
+        const dupe = getDupe(charId);
+        const maxDupe = getMaxDupe(lv);
+        if (lv < 100) return;
 
-      const lv = getLv(charId);
-      const dupe = getDupe(charId);
-      const maxDupe = getMaxDupe(lv);
-      if (lv < 100) return;
+        // 古いパネルや誤って入れ子になったパネルを一掃
+        lvCard.querySelectorAll(".hf-master-uc-panel, .uc-char-panel, .hf-uc-fallback-panel, .hf-uc-v6-panel").forEach(e => e.remove());
 
-      // 古いパネルを削除して新パネルへ一本化
-      lvCard.querySelectorAll(".hf-master-uc-panel, .uc-char-panel, .hf-uc-fallback-panel, .hf-uc-v6-panel").forEach(e => e.remove());
-
-      // Lv.100 / 100 や Lv.101 / 100 等を常に Lv.${lv} / ∞ へ同期
-      const walker = document.createTreeWalker(lvCard, NodeFilter.SHOW_TEXT, null);
-      let node;
-      while ((node = walker.nextNode())) {
-        if (node.parentElement?.closest(".hf-inf-uc-panel")) continue;
-        const v = node.nodeValue || "";
-        if (/Lv\.?\s*\d+\s*\/\s*(?:100|∞)/.test(v)) {
-          const nextText = v.replace(/Lv\.?\s*\d+\s*\/\s*(?:100|∞)/g, `Lv.${lv} / ∞`);
-          if (nextText !== v) node.nodeValue = nextText;
-        } else if (lv > 100 && /(?:マスター領域\s*MAX\s*Lv\.?\s*\d+|🌌\s*限界超越領域\s*Lv\.?\s*\d+)\s*(?:達成|到達)！?/.test(v)) {
-          const nextText = v.replace(/(?:マスター領域\s*MAX\s*Lv\.?\s*\d+|🌌\s*限界超越領域\s*Lv\.?\s*\d+)\s*(?:達成|到達)！?/g, `🌌 限界超越領域 Lv.${lv} 到達！`);
-          if (nextText !== v) node.nodeValue = nextText;
-        }
-      }
-
-      if (dupe > 5) {
-        const dpWalker = document.createTreeWalker(pageRoot, NodeFilter.SHOW_TEXT, null);
-        let dNode;
-        while ((dNode = dpWalker.nextNode())) {
-          if (dNode.parentElement?.closest(".hf-inf-uc-panel")) continue;
-          const v = dNode.nodeValue || "";
-          if (/凸\s*\+\d+\s*\/\s*(?:5\s*MAX|\d+)/.test(v)) {
-            const nt = v.replace(/凸\s*\+\d+\s*\/\s*(?:5\s*MAX|\d+)/g, `凸 +${dupe} / ${maxDupe}`);
-            if (nt !== v) dNode.nodeValue = nt;
+        // Lv表記を実際の超越Lvへ同期（パネル外のみ）
+        const walker = document.createTreeWalker(lvCard, NodeFilter.SHOW_TEXT, null);
+        let node;
+        while ((node = walker.nextNode())) {
+          if (node.parentElement?.closest(".hf-inf-uc-panel")) continue;
+          const v = node.nodeValue || "";
+          if (/Lv\.?\s*\d+\s*\/\s*(?:100|∞)/.test(v)) {
+            const nt = v.replace(/Lv\.?\s*\d+\s*\/\s*(?:100|∞)/g, `Lv.${lv} / ∞`);
+            if (nt !== v) node.nodeValue = nt;
+          } else if (lv > 100 && /(?:マスター領域\s*MAX\s*Lv\.?\s*\d+|🌌\s*限界超越領域\s*Lv\.?\s*\d+)\s*(?:達成|到達)！?/.test(v)) {
+            const nt = v.replace(/(?:マスター領域\s*MAX\s*Lv\.?\s*\d+|🌌\s*限界超越領域\s*Lv\.?\s*\d+)\s*(?:達成|到達)！?/g, `🌌 限界超越領域 Lv.${lv} 到達！`);
+            if (nt !== v) node.nodeValue = nt;
           }
         }
-      }
 
-      let panel = lvCard.querySelector(".hf-inf-uc-panel");
-      if (!panel) {
-        panel = document.createElement("div");
-        panel.className = "hf-inf-uc-panel";
-        lvCard.appendChild(panel);
-      }
-      const sig = `${charId}:${lv}:${dupe}:${state.expBooks}:${state.cores}:${state.arcCrests}:${state.credits}:${state.rainbowCores}`;
-      if (panel.dataset.sig !== sig) {
-        panel.dataset.sig = sig;
-        panel.innerHTML = buildInfPanelHtml(charId);
-      }
-    });
+        if (dupe > 5) {
+          const dpWalker = document.createTreeWalker(pageRoot, NodeFilter.SHOW_TEXT, null);
+          let dNode;
+          while ((dNode = dpWalker.nextNode())) {
+            if (dNode.parentElement?.closest(".hf-inf-uc-panel")) continue;
+            const v = dNode.nodeValue || "";
+            if (/凸\s*\+\d+\s*\/\s*(?:5\s*MAX|\d+)/.test(v)) {
+              const nt = v.replace(/凸\s*\+\d+\s*\/\s*(?:5\s*MAX|\d+)/g, `凸 +${dupe} / ${maxDupe}`);
+              if (nt !== v) dNode.nodeValue = nt;
+            }
+          }
+        }
+
+        // 直下に1つだけ配置（万一複数あれば余分なものを消す）
+        const panels = Array.from(lvCard.children).filter(c => c.classList.contains("hf-inf-uc-panel"));
+        let panel = panels[0] || null;
+        panels.slice(1).forEach(extra => extra.remove());
+
+        if (!panel) {
+          panel = document.createElement("div");
+          panel.className = "hf-inf-uc-panel";
+          lvCard.appendChild(panel);
+        }
+
+        const sig = `${charId}:${lv}:${dupe}:${state.expBooks}:${state.cores}:${state.arcCrests}:${state.credits}:${state.rainbowCores}`;
+        if (panel.dataset.sig !== sig) {
+          panel.dataset.sig = sig;
+          panel.innerHTML = buildInfPanelHtml(charId);
+        }
+      });
+    } finally {
+      _isPatching = false;
+    }
   }
 
-  // ucUpgradeCharLv / hfMasterUpgradeLv も新システムへ統一
   window.hfInfUpgradeLv = hfInfUpgradeLv;
   window.hfInfUpgradeDupe = hfInfUpgradeDupe;
   window.hfMasterUpgradeLv = (id) => hfInfUpgradeLv(id, 1);
@@ -1990,8 +2008,9 @@
   function boot() {
     if (!document._hf009Obs && typeof MutationObserver !== "undefined") {
       const obs = new MutationObserver(() => {
+        if (_isPatching) return;
         if (_obsTimer) clearTimeout(_obsTimer);
-        _obsTimer = setTimeout(patchInfiniteCharCards, 50);
+        _obsTimer = setTimeout(patchInfiniteCharCards, 60);
       });
       obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style"] });
       document._hf009Obs = obs;
@@ -2001,96 +2020,4 @@
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => setTimeout(boot, 260));
   else setTimeout(boot, 260);
-})();
-
-// ---------------------------------------------------------
-// [FIX #010] 画面上部にどこからでもメイン画面へ戻れる「🏠」ボタンを追加
-// ---------------------------------------------------------
-(function fix010_TopbarHomeButton() {
-  function goHomeSafely(e) {
-    if (e) e.stopPropagation();
-
-    // バトル進行中の誤タップ防止
-    const battleView = document.getElementById("view-battle");
-    const inBattle =
-      (battleView && battleView.classList.contains("active")) ||
-      (typeof btl !== "undefined" && btl && !btl.finished && battleView && battleView.offsetParent !== null);
-
-    if (inBattle) {
-      if (!confirm("バトルを中断してメイン画面（拠点）へ戻りますか？")) return;
-      if (typeof btl !== "undefined" && btl) {
-        btl.finished = true;
-        btl.resolving = false;
-      }
-    }
-
-    // 開いているモーダルをすべて閉じる
-    document.querySelectorAll(".modal-overlay.active, .modal.active").forEach(m => {
-      m.classList.remove("active");
-    });
-
-    if (typeof playSfx === "function") playSfx("switch");
-
-    if (typeof window.switchView === "function") {
-      window.switchView("home");
-    } else {
-      // switchView が見つからない場合のフォールバック
-      document.querySelectorAll("[id^='view-']").forEach(v => v.classList.remove("active"));
-      document.getElementById("view-home")?.classList.add("active");
-    }
-    try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (_) {}
-  }
-
-  function injectTopbarHomeButton() {
-    if (document.getElementById("btn-topbar-go-home")) return;
-
-    // トップバー右上のアイコンボタン群（💬 📢 🏕️ 🔊 等）を自動検出
-    const refBtn = Array.from(document.querySelectorAll("button")).find(b => {
-      if (b.id === "btn-topbar-go-home") return false;
-      const rect = b.getBoundingClientRect();
-      if (rect.width === 0 || rect.top > 120 || rect.width > 64) return false;
-      const txt = (b.textContent || "").trim();
-      const oc = b.getAttribute("onclick") || "";
-      return (
-        /sound|bgm|sfx|mute|notice|board|chat|bbs|camp/i.test(oc) ||
-        (txt.length > 0 && txt.length <= 3 && !/拠点|戻る|閉じる/.test(txt))
-      );
-    });
-
-    const barGroup = refBtn?.parentElement;
-    if (barGroup) {
-      const homeBtn = document.createElement("button");
-      homeBtn.id = "btn-topbar-go-home";
-      homeBtn.className = refBtn.className || "btn-xs";
-      homeBtn.title = "メイン画面（拠点）へ戻る";
-      homeBtn.textContent = "🏠";
-      homeBtn.style.cssText = "cursor:pointer;";
-      homeBtn.onclick = goHomeSafely;
-      barGroup.prepend(homeBtn);
-    }
-  }
-
-  function installFix010() {
-    ["renderTopBar", "switchView"].forEach(fnName => {
-      if (typeof window[fnName] === "function" && !window[fnName]._hf010Hooked) {
-        const orig = window[fnName];
-        window[fnName] = function() {
-          const r = orig.apply(this, arguments);
-          setTimeout(injectTopbarHomeButton, 30);
-          return r;
-        };
-        window[fnName]._hf010Hooked = true;
-      }
-    });
-    injectTopbarHomeButton();
-  }
-
-  window.hfGoHomeSafely = goHomeSafely;
-
-  const boot = () => {
-    installFix010();
-    setTimeout(installFix010, 350);
-  };
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
-  else boot();
 })();
