@@ -348,10 +348,7 @@
   
 
   function injectRankingButtons() {
-    // 以前トップバー・アリーナに追加したボタンが残っていれば削除
-    document.getElementById("btn-topbar-online-ranking")?.remove();
-    document.getElementById("btn-arena-online-ranking")?.remove();
-
+   
     // 極限作戦画面の上部だけに配置
     const egView =
       document.getElementById("view-endgame") ||
