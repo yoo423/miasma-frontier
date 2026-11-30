@@ -5,7 +5,7 @@
 // =========================================================
 (function installOnlineRankingSystem() {
   // ▼ STEP 1 でコピーした Firebase Realtime Database の URL をここに貼り付け
-  const FIREBASE_DB_URL = "Firebaseのhttps://miasma-ranking-default-rtdb.asia-southeast1.firebasedatabase.app/";
+  const FIREBASE_DB_URL = "https://miasma-ranking-default-rtdb.asia-southeast1.firebasedatabase.app/";
 
   const RANK_CATEGORIES = [
     { id: "towerFloor", label: "🗼 タワー",   title: "無限の瘴霧タワー 最高到達階" },
