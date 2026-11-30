@@ -1,9 +1,14 @@
 // =========================================================
 // ♾️ 極限作戦・無限拡張パック（endgame_infinite.js）
-//   1. 極限レイド：青天井・超越スコア評価（Tier 1〜∞）＆無限初到達報酬
-//   2. 新モード：🌀 終焉アビス・エンドレスラッシュ（HP/EX引継＋3択ブースト無限ボス連戦）
+//   ※既存エンドコンテンツ到達者のみへ段階表示（未到達者には完全非表示）
+//   1. 極限レイド：青天井・超越スコア評価（Tier 1〜∞）
+//   2. 新モード：🌀 終焉アビス・エンドレスラッシュ（無限ボス連戦）
 // =========================================================
 (function installEndgameInfinitePack() {
+  // ▼ 解放条件（ここを書き換えるだけで条件変更OK）
+  const UNLOCK_REQ_RAID_DMG = 11000000; // 極限レイド最終隠しランク『ZERO-BREAKER』
+  const UNLOCK_REQ_TOWER_FLOOR = 100;   // 無限の瘴霧タワー 100F 踏破
+
   // =========================================================
   // PART 1: 🌌 極限レイド 青天井・超越スコアランク（Tier 1〜∞）
   // =========================================================
@@ -52,9 +57,11 @@
       raidBeyondTier: 0,
       raidClaimedTier: 0,
       abyssBestWave: 0,
-      abyssClaimedStep: 0, // 5WAVE刻みの受取済み最大WAVE
+      abyssClaimedStep: 0,
       abyssDailyDate: "",
-      abyssDailyBonusUsed: 0
+      abyssDailyBonusUsed: 0,
+      notifiedRaidUnlock: false,
+      notifiedAbyssUnlock: false
     };
     const today = new Date().toISOString().slice(0, 10);
     if (state.endgameInf.abyssDailyDate !== today) {
@@ -64,14 +71,63 @@
     return state.endgameInf;
   }
 
+  // あらゆる保存キーからレイド最高ダメージを確実に取得
   function getBestRaidDamageAnywhere() {
     if (typeof state === "undefined" || !state) return 0;
     const eg = state.endgame || {};
+    const rd = (state.raid && typeof state.raid === "object") ? state.raid : {};
     const vals = [
-      eg.raidBestScore, eg.raidBest, eg.raidBestDamage, eg.raidHighScore,
-      state.raidBestScore, state.raidBestDamage, state.raidHighScore, state.raidBest
+      eg.raidBestScore, eg.raidBest, eg.raidBestDamage, eg.raidHighScore, eg.raidMaxDamage, eg.bestRaidDamage,
+      rd.bestScore, rd.bestDamage, rd.highScore, rd.best, rd.maxDamage, rd.topDamage,
+      state.raidBestScore, state.raidBestDamage, state.raidHighScore, state.raidBest, state.raidMaxDamage
     ];
+    [eg.raidRecords, eg.raidBestByBoss, rd.records, rd.bestByBoss, state.raidRecords].forEach(obj => {
+      if (!obj || typeof obj !== "object") return;
+      Object.values(obj).forEach(v => {
+        if (typeof v === "number") vals.push(v);
+        else if (v && typeof v === "object") vals.push(v.best, v.bestDamage, v.bestScore, v.score, v.damage, v.maxDamage);
+      });
+    });
+    if (typeof window.gsGetMiscStats === "function") {
+      try {
+        const ms = window.gsGetMiscStats();
+        if (ms) vals.push(ms.raidBest, ms.raidBestScore, ms.raidBestDamage);
+      } catch (_) {}
+    }
     return Math.max(0, ...vals.map(v => Number(v || 0)).filter(n => !Number.isNaN(n)));
+  }
+
+  // あらゆる保存キーから無限タワー最高到達階数を確実に取得
+  function getBestTowerFloorAnywhere() {
+    if (typeof state === "undefined" || !state) return 0;
+    const eg = state.endgame || {};
+    const tw = (state.tower && typeof state.tower === "object") ? state.tower : {};
+    const vals = [
+      eg.towerClearedFloor, eg.towerBest, eg.towerMaxFloor, eg.towerBestFloor, eg.maxFloor, eg.towerFloor,
+      tw.clearedFloor, tw.maxFloor, tw.bestFloor, tw.best, tw.highestFloor, tw.floor,
+      state.towerClearedFloor, state.towerMaxFloor, state.towerBestFloor, state.towerBest, state.towerFloor
+    ];
+    if (typeof window.gsGetMiscStats === "function") {
+      try {
+        const ms = window.gsGetMiscStats();
+        if (ms) vals.push(ms.towerFloor, ms.towerBest, ms.maxTowerFloor);
+      } catch (_) {}
+    }
+    return Math.max(0, ...vals.map(v => Number(v || 0)).filter(n => !Number.isNaN(n)));
+  }
+
+  // 解放判定（到達者のみ true）
+  function checkInfiniteUnlockStatus(extraRaidDmg = 0) {
+    const inf = ensureInfiniteSave();
+    const bestRaid = Math.max(Number(extraRaidDmg || 0), getBestRaidDamageAnywhere());
+    const bestFloor = getBestTowerFloorAnywhere();
+
+    const raidUnlocked = bestRaid >= UNLOCK_REQ_RAID_DMG || Number(inf?.raidBeyondTier || 0) > 0;
+    const abyssUnlocked =
+      (bestFloor >= UNLOCK_REQ_TOWER_FLOOR && bestRaid >= UNLOCK_REQ_RAID_DMG) ||
+      Number(inf?.abyssBestWave || 0) > 0;
+
+    return { bestRaid, bestFloor, raidUnlocked, abyssUnlocked };
   }
 
   function grantTitleSafe(titleStr) {
@@ -84,8 +140,26 @@
   function evaluateRaidBeyondScore(dmg, showPopup = false) {
     const inf = ensureInfiniteSave();
     if (!inf) return;
-    const bestDmg = Math.max(Number(dmg || 0), getBestRaidDamageAnywhere());
-    const reachedTier = getBeyondTierFromDmg(bestDmg);
+    const status = checkInfiniteUnlockStatus(dmg);
+
+    if (showPopup && status.raidUnlocked && !inf.notifiedRaidUnlock) {
+      inf.notifiedRaidUnlock = true;
+      if (typeof saveGame === "function") saveGame();
+      if (typeof showToast === "function") {
+        showToast("🌌 最終隠しランク制覇！極限作戦に『レイド青天井・超越評価（Tier ∞）』が解放されました！");
+      }
+    }
+    if (showPopup && status.abyssUnlocked && !inf.notifiedAbyssUnlock) {
+      inf.notifiedAbyssUnlock = true;
+      if (typeof saveGame === "function") saveGame();
+      if (typeof showToast === "function") {
+        showToast("🌀 終焉の扉が開かれた！新モード『終焉アビス・エンドレスラッシュ』解放！");
+      }
+    }
+
+    if (!status.raidUnlocked) return;
+
+    const reachedTier = getBeyondTierFromDmg(status.bestRaid);
     if (reachedTier > inf.raidBeyondTier) {
       inf.raidBeyondTier = reachedTier;
       if (typeof saveGame === "function") saveGame();
@@ -98,8 +172,10 @@
   function claimRaidBeyondRewards(fromBattle = false) {
     const inf = ensureInfiniteSave();
     if (!inf) return;
-    const bestDmg = getBestRaidDamageAnywhere();
-    const maxTier = Math.max(inf.raidBeyondTier, getBeyondTierFromDmg(bestDmg));
+    const status = checkInfiniteUnlockStatus(0);
+    if (!status.raidUnlocked) return;
+
+    const maxTier = Math.max(inf.raidBeyondTier, getBeyondTierFromDmg(status.bestRaid));
     if (maxTier <= inf.raidClaimedTier) {
       if (!fromBattle && typeof showToast === "function") showToast("受け取れる超越ランク報酬はまだありません");
       return;
@@ -108,7 +184,6 @@
     let totalGems = 0;
     let totalCrests = 0;
     let totalRainbow = 0;
-    const newTitles = [];
 
     for (let t = inf.raidClaimedTier + 1; t <= maxTier; t++) {
       totalGems += Math.min(300, 80 + t * 15);
@@ -116,9 +191,7 @@
       if (t % 5 === 0) {
         totalRainbow += 1;
         const meta = getBeyondRankMeta(t);
-        const title = `${meta.icon} レイド超越『${meta.name}』`;
-        grantTitleSafe(title);
-        newTitles.push(title);
+        grantTitleSafe(`${meta.icon} レイド超越『${meta.name}』`);
       }
     }
 
@@ -144,15 +217,15 @@
   // PART 2: 🌀 終焉アビス・エンドレスラッシュ（無限ボス連戦）
   // =========================================================
   const ABYSS_BOOST_POOL = [
-    { id: "atk_up",     icon: "⚔️", name: "殲滅オーバークロック", desc: "この挑戦中、小隊攻撃力 +28%", apply: (r) => { r.atkMult = Number((r.atkMult + 0.28).toFixed(2)); } },
-    { id: "heal_hp",    icon: "💚", name: "極限ナノ修復",         desc: "小隊HPを55%回復 ＆ 最大HP +15%", apply: (r) => { r.hpMult = Number((r.hpMult + 0.15).toFixed(2)); r.hpRatio = Math.min(1, r.hpRatio + 0.55); } },
-    { id: "full_heal",  icon: "✨", name: "聖晶フルリカバリー",   desc: "小隊HPを全回復 ＆ 開幕防壁付与", apply: (r) => { r.hpRatio = 1.0; r.startShield += 0.35; } },
-    { id: "ex_charge",  icon: "🌟", name: "星晶リアクター開放",   desc: "毎WAVE開幕EXゲージ +45% ＆ 攻撃+15%", apply: (r) => { r.startEx = Math.min(100, r.startEx + 45); r.atkMult = Number((r.atkMult + 0.15).toFixed(2)); } },
-    { id: "def_fort",   icon: "🛡️", name: "絶対防壁プロトコル",   desc: "小隊防御力 +30% ＆ HPを30%回復", apply: (r) => { r.defMult = Number((r.defMult + 0.30).toFixed(2)); r.hpRatio = Math.min(1, r.hpRatio + 0.30); } },
-    { id: "ap_boost",   icon: "⚡", name: "戦術加速ドライブ",     desc: "毎WAVE開幕AP +1 ＆ 攻撃力 +18%", apply: (r) => { r.startApBonus += 1; r.atkMult = Number((r.atkMult + 0.18).toFixed(2)); } }
+    { id: "atk_up",    icon: "⚔️", name: "殲滅オーバークロック", desc: "この挑戦中、小隊攻撃力 +28%", apply: (r) => { r.atkMult = Number((r.atkMult + 0.28).toFixed(2)); } },
+    { id: "heal_hp",   icon: "💚", name: "極限ナノ修復",         desc: "小隊HPを55%回復 ＆ 最大HP +15%", apply: (r) => { r.hpMult = Number((r.hpMult + 0.15).toFixed(2)); r.hpRatio = Math.min(1, r.hpRatio + 0.55); } },
+    { id: "full_heal", icon: "✨", name: "聖晶フルリカバリー",   desc: "小隊HPを全回復 ＆ 開幕防壁付与", apply: (r) => { r.hpRatio = 1.0; r.startShield += 0.35; } },
+    { id: "ex_charge", icon: "🌟", name: "星晶リアクター開放",   desc: "毎WAVE開幕EXゲージ +45% ＆ 攻撃+15%", apply: (r) => { r.startEx = Math.min(100, r.startEx + 45); r.atkMult = Number((r.atkMult + 0.15).toFixed(2)); } },
+    { id: "def_fort",  icon: "🛡️", name: "絶対防壁プロトコル",   desc: "小隊防御力 +30% ＆ HPを30%回復", apply: (r) => { r.defMult = Number((r.defMult + 0.30).toFixed(2)); r.hpRatio = Math.min(1, r.hpRatio + 0.30); } },
+    { id: "ap_boost",  icon: "⚡", name: "戦術加速ドライブ",     desc: "毎WAVE開幕AP +1 ＆ 攻撃力 +18%", apply: (r) => { r.startApBonus += 1; r.atkMult = Number((r.atkMult + 0.18).toFixed(2)); } }
   ];
 
-  let abyssRun = null; // 連戦中のラン状態
+  let abyssRun = null;
 
   function getAbyssBossForWave(wave) {
     const enemies = window.MF_DATA?.ENEMIES || [];
@@ -160,7 +233,6 @@
     const pool = bosses.length > 0 ? bosses : enemies;
     if (!pool.length) return { id: "moss_behemoth", name: "主霧獣『モス・ベヒーモス』", emoji: "🦏" };
 
-    // 5WAVEごとに融光種を優先選出
     const radiants = pool.filter(e => e.isRadiant);
     if (wave % 5 === 0 && radiants.length > 0) {
       return radiants[Math.floor((wave / 5 - 1)) % radiants.length];
@@ -169,7 +241,6 @@
   }
 
   function calcAbyssWaveSpec(wave) {
-    // 青天井育成で挑むためのスケーリング（WAVE 1は終焉級入口、WAVE 20/50/100で超インフレ）
     const hpMult = Number((2.2 * Math.pow(1.17, wave - 1)).toFixed(2));
     const atkMult = Number((1.45 * Math.pow(1.10, wave - 1)).toFixed(2));
     const isMajor = wave % 5 === 0;
@@ -181,6 +252,11 @@
   }
 
   function startAbyssEndlessRun(startWave = 1) {
+    const status = checkInfiniteUnlockStatus(0);
+    if (!status.abyssUnlocked) {
+      showToast?.("🔒 解放条件を満たしていません");
+      return;
+    }
     if (typeof window.startBattle !== "function") {
       showToast?.("バトルシステムが見つかりません");
       return;
@@ -213,36 +289,29 @@
     const boss = getAbyssBossForWave(w);
     const spec = calcAbyssWaveSpec(w);
 
-    const opts = {
+    window.startBattle(boss.id, {
       isAbyssEndless: true,
       abyssWave: w,
       noEnCost: true,
       hpMult: spec.hpMult,
       atkMult: spec.atkMult,
       title: `🌀 無限アビス WAVE ${w}${spec.isMajor ? "【深淵主】" : ""}`
-    };
+    });
 
-    window.startBattle(boss.id, opts);
-
-    // startBattle 直後の btl へ、アビス仕様（敵強化・HP/EX引継・戦術ブースト）を確実に適用
     setTimeout(() => {
       if (typeof btl === "undefined" || !btl || btl.finished) return;
       btl.isAbyssEndless = true;
       btl.abyssWave = w;
 
-      // 敵HP・ATKスケーリング（元HPベースで安全適用）
       const baseEnemy = (window.MF_DATA?.ENEMIES || []).find(e => e.id === boss.id) || {};
       const targetMaxHp = Math.round(Number(baseEnemy.maxHp || btl.enemyMaxHp || 20000) * spec.hpMult);
       const targetAtk = Math.round(Number(baseEnemy.atk || btl.enemyAtk || 500) * spec.atkMult);
       btl.enemyMaxHp = Math.max(btl.enemyMaxHp || 1, targetMaxHp);
       btl.enemyHp = btl.enemyMaxHp;
       btl.enemyAtk = Math.max(btl.enemyAtk || 1, targetAtk);
-      if (btl.enemy) {
-        btl.enemy.name = `[W.${w}] ${boss.name}`;
-      }
+      if (btl.enemy) btl.enemy.name = `[W.${w}] ${boss.name}`;
       btl.enemyName = `[W.${w}] ${boss.name}`;
 
-      // 小隊ブースト＆HP/EX引き継ぎ
       if (typeof btl.maxHp === "number" && btl.maxHp > 0) {
         btl.maxHp = Math.round(btl.maxHp * abyssRun.hpMult);
         btl.hp = Math.max(1, Math.min(btl.maxHp, Math.round(btl.maxHp * abyssRun.hpRatio)));
@@ -286,7 +355,6 @@
       let milestoneMsg = "";
       if (inf && clearedW > inf.abyssBestWave) {
         inf.abyssBestWave = clearedW;
-        // 5WAVEごとに無限初回到達報酬
         while (inf.abyssClaimedStep + 5 <= inf.abyssBestWave) {
           inf.abyssClaimedStep += 5;
           const stepW = inf.abyssClaimedStep;
@@ -309,14 +377,12 @@
 
       setTimeout(() => openAbyssBoostModal(clearedW, milestoneMsg), 350);
     } else {
-      // 敗北 → これまでの撃破WAVE分の戦利品を精算して終了
       setTimeout(() => finishAbyssRunAndReward(false), 350);
     }
   }
 
   function openAbyssBoostModal(clearedWave, milestoneMsg) {
     if (!abyssRun || !abyssRun.active) return;
-    // 3択をランダム抽出
     const shuffled = [...ABYSS_BOOST_POOL].sort(() => Math.random() - 0.5).slice(0, 3);
     abyssRun.pendingChoices = shuffled;
 
@@ -377,7 +443,6 @@
     }
     abyssRun.wave += 1;
     document.getElementById("modal-abyss-boost")?.classList.remove("active");
-    // 既存のバトル結果モーダルが残っていれば閉じる
     document.querySelectorAll(".modal-overlay.active").forEach(m => {
       if (m.id !== "modal-abyss-boost") m.classList.remove("active");
     });
@@ -427,7 +492,7 @@
   }
 
   // =========================================================
-  // PART 3: 🖥️ 極限作戦画面（#view-endgame）へのUI統合
+  // PART 3: 🖥️ 到達者のみへ極限作戦UIを表示（未到達者には完全非表示）
   // =========================================================
   function injectInfiniteEndgameUI() {
     const view =
@@ -436,21 +501,13 @@
     if (!view || typeof state === "undefined" || !state) return;
 
     const inf = ensureInfiniteSave();
-    const bestRaid = getBestRaidDamageAnywhere();
-    const curTier = Math.max(inf.raidBeyondTier, getBeyondTierFromDmg(bestRaid));
-    if (curTier > inf.raidBeyondTier) inf.raidBeyondTier = curTier;
-    const curMeta = getBeyondRankMeta(curTier);
-    const nextTier = curTier + 1;
-    const nextMeta = getBeyondRankMeta(nextTier);
-    const nextReq = getBeyondThreshold(nextTier);
-    const prevReq = curTier > 0 ? getBeyondThreshold(curTier) : 11000000;
-    const pct = Math.min(100, Math.max(0, Math.round(((bestRaid - prevReq) / Math.max(1, nextReq - prevReq)) * 100)));
-    const unclaimedTiers = Math.max(0, curTier - inf.raidClaimedTier);
+    const { bestRaid, raidUnlocked, abyssUnlocked } = checkInfiniteUnlockStatus(0);
 
-    const bestW = Number(inf.abyssBestWave || 0);
-    const nextStepW = Math.floor(bestW / 5) * 5 + 5;
-    const bonusLeft = Math.max(0, 3 - Number(inf.abyssDailyBonusUsed || 0));
-    const quickStartW = bestW >= 10 ? Math.max(1, bestW - 4) : 1;
+    // どちらも未解放ならコンテナ自体を削除して一切表示しない
+    if (!raidUnlocked && !abyssUnlocked) {
+      document.getElementById("eg-infinite-expansion-hub")?.remove();
+      return;
+    }
 
     let hub = document.getElementById("eg-infinite-expansion-hub");
     if (!hub) {
@@ -460,75 +517,99 @@
       view.appendChild(hub);
     }
 
-    hub.innerHTML = `
-      <!-- 1. 極限レイド：青天井・超越スコア評価 -->
-      <div class="card" style="padding:10px; border:2px solid #c084fc; background:linear-gradient(135deg, rgba(168,85,247,0.16), rgba(56,189,248,0.12)); text-align:left;">
-        <div class="top-row" style="margin-bottom:4px;">
-          <strong style="font-size:13px;">🌌 極限レイド：青天井・超越評価（Tier ∞）</strong>
-          <span class="tag" style="background:${curMeta.color}; color:#111; font-weight:900;">${curMeta.icon} ${curMeta.name}</span>
+    const blocks = [];
+
+    // 1. レイド超越評価（ZERO-BREAKER 1,100万DMG到達者のみ表示）
+    if (raidUnlocked) {
+      const curTier = Math.max(inf.raidBeyondTier, getBeyondTierFromDmg(bestRaid));
+      if (curTier > inf.raidBeyondTier) inf.raidBeyondTier = curTier;
+      const curMeta = getBeyondRankMeta(curTier);
+      const nextTier = curTier + 1;
+      const nextMeta = getBeyondRankMeta(nextTier);
+      const nextReq = getBeyondThreshold(nextTier);
+      const prevReq = curTier > 0 ? getBeyondThreshold(curTier) : UNLOCK_REQ_RAID_DMG;
+      const pct = Math.min(100, Math.max(0, Math.round(((bestRaid - prevReq) / Math.max(1, nextReq - prevReq)) * 100)));
+      const unclaimedTiers = Math.max(0, curTier - inf.raidClaimedTier);
+
+      blocks.push(`
+        <div class="card" style="padding:10px; border:2px solid #c084fc; background:linear-gradient(135deg, rgba(168,85,247,0.16), rgba(56,189,248,0.12)); text-align:left;">
+          <div class="top-row" style="margin-bottom:4px;">
+            <strong style="font-size:13px;">🌌 極限レイド：青天井・超越評価（Tier ∞）</strong>
+            <span class="tag" style="background:${curMeta.color}; color:#111; font-weight:900;">${curMeta.icon} ${curMeta.name}</span>
+          </div>
+          <div style="font-size:10.5px; color:var(--muted); margin-bottom:6px; line-height:1.45;">
+            ZERO-BREAKER制覇者へ開かれた青天井領域（2,000万DMG〜億〜兆〜∞）！<br>
+            最高ダメージ：<strong>${formatBigNum(bestRaid)} DMG</strong> ／ 次ランク【${nextMeta.icon} ${nextMeta.name}】：<strong>${formatBigNum(nextReq)} DMG</strong>
+          </div>
+          <div class="gauge-bar" style="height:7px; margin-bottom:6px;">
+            <div style="width:${pct}%; background:linear-gradient(90deg,#a855f7,#38bdf8,#ffd13b);"></div>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:10px;">
+            <span style="color:var(--muted);">毎Tier初到達：💎＋💠クレスト（5Tierごとに🌈虹コア＋称号）</span>
+            ${unclaimedTiers > 0 ? `
+              <button class="btn-xs btn-accent2" style="flex-shrink:0; padding:5px 9px;" onclick="egClaimRaidBeyond()">
+                🎁 超越報酬受取 (${unclaimedTiers}Tier)
+              </button>
+            ` : `<span class="tag" style="flex-shrink:0;">Tier ${curTier} 済</span>`}
+          </div>
         </div>
-        <div style="font-size:10.5px; color:var(--muted); margin-bottom:6px; line-height:1.45;">
-          隠しランク12種（1,100万DMG）を超えた先、2,000万DMG〜億〜兆まで無限昇格！<br>
-          最高ダメージ：<strong>${formatBigNum(bestRaid)} DMG</strong> ／ 次ランク【${nextMeta.icon} ${nextMeta.name}】：<strong>${formatBigNum(nextReq)} DMG</strong>
-        </div>
-        <div class="gauge-bar" style="height:7px; margin-bottom:6px;">
-          <div style="width:${pct}%; background:linear-gradient(90deg,#a855f7,#38bdf8,#ffd13b);"></div>
-        </div>
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:10px;">
-          <span style="color:var(--muted);">毎Tier初到達：💎＋💠クレスト（5Tierごとに🌈虹コア＋称号）</span>
-          ${unclaimedTiers > 0 ? `
-            <button class="btn-xs btn-accent2" style="flex-shrink:0; padding:5px 9px;" onclick="egClaimRaidBeyond()">
-              🎁 超越報酬受取 (${unclaimedTiers}Tier)
+      `);
+    }
+
+    // 2. 終焉アビス・エンドレスラッシュ（タワー100F踏破＋レイド1,100万DMG達成者のみ表示）
+    if (abyssUnlocked) {
+      const bestW = Number(inf.abyssBestWave || 0);
+      const nextStepW = Math.floor(bestW / 5) * 5 + 5;
+      const bonusLeft = Math.max(0, 3 - Number(inf.abyssDailyBonusUsed || 0));
+      const quickStartW = bestW >= 10 ? Math.max(1, bestW - 4) : 1;
+
+      blocks.push(`
+        <div class="card" style="padding:10px; border:2px solid #f43f5e; background:linear-gradient(135deg, rgba(244,63,94,0.16), rgba(139,70,232,0.14)); text-align:left;">
+          <div class="top-row" style="margin-bottom:4px;">
+            <strong style="font-size:13.5px;">🌀 終焉アビス・エンドレスラッシュ</strong>
+            <span class="tag" style="background:#f43f5e; color:#fff; font-weight:900;">EN消費0・無限連戦</span>
+          </div>
+          <div style="font-size:10.5px; color:var(--muted); margin-bottom:7px; line-height:1.5;">
+            タワー100F＆レイド最終ランク制覇者のみが挑める無限ボス連戦サバイバル！<br>
+            1WAVE撃破ごとに<strong>3択の戦術ブースト</strong>で小隊を強化しながら限界WAVEへ挑め！
+          </div>
+
+          <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:5px; margin-bottom:8px; text-align:center; font-size:10px;">
+            <div style="background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:5px 3px;">
+              <div style="color:var(--muted);">最高到達</div>
+              <strong style="font-size:12px; color:#f43f5e;">WAVE ${bestW}</strong>
+            </div>
+            <div style="background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:5px 3px;">
+              <div style="color:var(--muted);">次の節目報酬</div>
+              <strong style="font-size:11.5px;">WAVE ${nextStepW}${nextStepW % 20 === 0 ? " (🌈)" : ""}</strong>
+            </div>
+            <div style="background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:5px 3px;">
+              <div style="color:var(--muted);">本日2倍枠</div>
+              <strong style="font-size:12px; color:#10b981;">残り ${bonusLeft} / 3</strong>
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns:${quickStartW > 1 ? "1fr 1.2fr" : "1fr"}; gap:6px;">
+            <button class="btn-xs btn-accent2" style="padding:9px; font-size:12px;" onclick="egStartAbyssRun(1)">
+              🌀 WAVE 1 から出撃！
             </button>
-          ` : `<span class="tag" style="flex-shrink:0;">Tier ${curTier} 済</span>`}
-        </div>
-      </div>
-
-      <!-- 2. 第3の無限コンテンツ：終焉アビス・エンドレスラッシュ -->
-      <div class="card" style="padding:10px; border:2px solid #f43f5e; background:linear-gradient(135deg, rgba(244,63,94,0.16), rgba(139,70,232,0.14)); text-align:left;">
-        <div class="top-row" style="margin-bottom:4px;">
-          <strong style="font-size:13.5px;">🌀 終焉アビス・エンドレスラッシュ</strong>
-          <span class="tag" style="background:#f43f5e; color:#fff; font-weight:900;">EN消費0・無限連戦</span>
-        </div>
-        <div style="font-size:10.5px; color:var(--muted); margin-bottom:7px; line-height:1.5;">
-          HP・EXゲージを引き継ぎ、歴代ボス＆融光種とどこまでも連戦する青天井サバイバル！<br>
-          1WAVE撃破ごとに<strong>3択の戦術ブースト</strong>で小隊を強化しながら限界WAVEへ挑め！
-        </div>
-
-        <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:5px; margin-bottom:8px; text-align:center; font-size:10px;">
-          <div style="background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:5px 3px;">
-            <div style="color:var(--muted);">最高到達</div>
-            <strong style="font-size:12px; color:#f43f5e;">WAVE ${bestW}</strong>
-          </div>
-          <div style="background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:5px 3px;">
-            <div style="color:var(--muted);">次の節目報酬</div>
-            <strong style="font-size:11.5px;">WAVE ${nextStepW}${nextStepW % 20 === 0 ? " (🌈)" : ""}</strong>
-          </div>
-          <div style="background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:5px 3px;">
-            <div style="color:var(--muted);">本日2倍枠</div>
-            <strong style="font-size:12px; color:#10b981;">残り ${bonusLeft} / 3</strong>
+            ${quickStartW > 1 ? `
+              <button class="btn-xs btn-primary" style="padding:9px; font-size:12px;" onclick="egStartAbyssRun(${quickStartW})">
+                ⚡ WAVE ${quickStartW} から連続挑戦！
+              </button>
+            ` : ""}
           </div>
         </div>
+      `);
+    }
 
-        <div style="display:grid; grid-template-columns:${quickStartW > 1 ? "1fr 1.2fr" : "1fr"}; gap:6px;">
-          <button class="btn-xs btn-accent2" style="padding:9px; font-size:12px;" onclick="egStartAbyssRun(1)">
-            🌀 WAVE 1 から出撃！
-          </button>
-          ${quickStartW > 1 ? `
-            <button class="btn-xs btn-primary" style="padding:9px; font-size:12px;" onclick="egStartAbyssRun(${quickStartW})">
-              ⚡ WAVE ${quickStartW} から連続挑戦！
-            </button>
-          ` : ""}
-        </div>
-      </div>
-    `;
+    hub.innerHTML = blocks.join("");
   }
 
   // =========================================================
   // PART 4: バトル・レイド・画面切替フック
   // =========================================================
   function installHooks() {
-    // 1. レイド終了時に青天井スコアランクを自動評価
     if (typeof window.finishRaidBattle === "function" && !window.finishRaidBattle._egInfHooked) {
       const origRaid = window.finishRaidBattle;
       window.finishRaidBattle = function() {
@@ -536,13 +617,15 @@
           ? Number(btl.raidTotalDamage || btl.totalDamage || 0)
           : 0;
         const r = origRaid.apply(this, arguments);
-        setTimeout(() => evaluateRaidBeyondScore(dmgSnap, true), 250);
+        setTimeout(() => {
+          evaluateRaidBeyondScore(dmgSnap, true);
+          injectInfiniteEndgameUI();
+        }, 250);
         return r;
       };
       window.finishRaidBattle._egInfHooked = true;
     }
 
-    // 2. バトル終了時にアビス連戦の勝敗を確実に受け取る
     if (typeof window.finishBattle === "function" && !window.finishBattle._egInfHooked) {
       const origFin = window.finishBattle;
       window.finishBattle = function(isWin) {
@@ -552,13 +635,15 @@
         const r = origFin.apply(this, arguments);
         if (isAbyss) {
           handleAbyssBattleEnd(!!isWin, hpRatio, exVal);
+        } else if (isWin) {
+          // タワー100F踏破などでアビス解放条件を満たした瞬間に通知
+          setTimeout(() => evaluateRaidBeyondScore(0, true), 300);
         }
         return r;
       };
       window.finishBattle._egInfHooked = true;
     }
 
-    // 3. 極限作戦画面の表示時に無限拡張UIを自動描画
     ["renderEndgameView", "switchView"].forEach(fnName => {
       if (typeof window[fnName] === "function" && !window[fnName]._egInfHooked) {
         const orig = window[fnName];
