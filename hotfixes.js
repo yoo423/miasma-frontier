@@ -889,264 +889,37 @@
 })();
 
 // ---------------------------------------------------------
-// [FIX #005] ショップ更新コストの1日内段階アップ ＆ ショップ表記修正
+// [FIX #005] マスター領域 MAX Lv.100 隊員の限界超越（Lv.101〜∞ & 超越凸+6〜∞）直結パッチ
 // ---------------------------------------------------------
-(function fix005_ShopRefreshScalingAndTextSync() {
-  let _hfShopBaseCost = 0;
-  let _hfShopRefreshing = false;
+(function fix005_MasterLv100DirectUncapped() {
+  let _hfObsTimer = null;
 
-  function getTodayLocalKey() {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  }
-
-  function ensureShopRefreshTracker() {
-    if (typeof state === "undefined" || !state) return { date: getTodayLocalKey(), count: 0 };
-    const today = getTodayLocalKey();
-    if (!state.shopRefreshTracker || state.shopRefreshTracker.date !== today) {
-      state.shopRefreshTracker = { date: today, count: 0 };
-    }
-    return state.shopRefreshTracker;
-  }
-
-  function getNextShopRefreshCost() {
-    const tr = ensureShopRefreshTracker();
-    const base = _hfShopBaseCost > 0 ? _hfShopBaseCost : 3000;
-    // 1回目:1倍 → 2回目:2倍 → 3回目:4倍 → 4回目:8倍 → 5回目:16倍…（毎日0時リセット）
-    return Math.round(base * Math.pow(2, tr.count));
-  }
-
-  function isShopRefreshButton(btn) {
-    if (!btn || btn.tagName !== "BUTTON") return false;
-    const oc = btn.getAttribute("onclick") || "";
-    const txt = (btn.textContent || "").trim();
-    if (/shopRefresh|refreshShop|refreshDailyShop|rerollShop|resetShopLineup/i.test(oc)) return true;
-    return /(品揃え|ショップ|商品|ラインナップ).*(更新|リフレッシュ)|更新.*(🪙|クレジット)/.test(txt);
-  }
-
-  function parseCostFromButton(btn) {
-    if (!btn) return 0;
-    const raw = btn.dataset.hfOrigText || btn.textContent || "";
-    const m = raw.match(/(\d[\d,]*)\s*(?:クレジット|Cr|G)?/i);
-    if (!m) return 0;
-    const num = Number(m[1].replace(/,/g, ""));
-    return num >= 100 ? num : 0;
-  }
-
-  // ショップ画面の表記修正（マンスリーパス実報酬との同期・コア表記統一・更新ボタン更新）
-  function syncShopDomAndLabels() {
-    const shopRoot =
-      document.getElementById("view-shop") ||
-      document.querySelector(".view.active[id*='shop']");
-    if (!shopRoot) return;
-
-    // 1. 「🔮コア」→「💠元素コア」表記統一（テキストノードのみ安全置換）
-    const walker = document.createTreeWalker(shopRoot, NodeFilter.SHOW_TEXT, null);
-    let node;
-    while ((node = walker.nextNode())) {
-      const v = node.nodeValue || "";
-      if (v.includes("🔮コア") || v.includes("🔮 コア")) {
-        node.nodeValue = v.replace(/🔮\s*コア/g, "💠元素コア");
-      }
-    }
-
-    // 2. フロンティア・マンスリーパスの表記をログインボーナス実報酬に完全同期
-    const cards = Array.from(shopRoot.querySelectorAll(".card, [class*='shop-item'], [class*='pass']"));
-    cards.forEach(card => {
-      if (card.dataset.hfPassSynced === "1") return;
-      const fullText = card.textContent || "";
-      if (!/フロンティア・?マンスリーパス|マンスリーパス/.test(fullText)) return;
-      // 親コンテナ全体（複数商品を囲む枠）を誤爆しないよう子に .card がないカードだけ対象
-      if (card.querySelector(".card")) return;
-
-      card.dataset.hfPassSynced = "1";
-
-      // 古い毎日特典・累計特典の説明行を非表示にして、正確な仕様ブロックを挿入
-      Array.from(card.querySelectorAll("div, p, span, li")).forEach(el => {
-        if (el.closest("button") || el.querySelector("button")) return;
-        const t = (el.textContent || "").trim();
-        if (
-          /毎日.*(?:結晶石|💎|予備EN|パック券|券)|累計\s*7日|累計\s*15日|累計\s*30日/.test(t) &&
-          !/フロンティア・?マンスリーパス/.test(t)
-        ) {
-          el.style.display = "none";
-        }
-      });
-
-      const infoBox = document.createElement("div");
-      infoBox.className = "hf-pass-spec-box";
-      infoBox.style.cssText = "margin:6px 0; padding:7px 8px; border-radius:8px; background:rgba(157,78,221,0.12); border:1px solid rgba(157,78,221,0.35); font-size:10.5px; line-height:1.5; text-align:left;";
-      infoBox.innerHTML = `
-        <div style="font-weight:900; color:#7c3aed; margin-bottom:3px;">🎁 30日間の受取特典（ログインボーナス連動）</div>
-        <div>・毎日受取：<strong>💎25 ＋ 🎟️券×1 ＋ ⚡予備EN+100</strong></div>
-        <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:4px; margin-top:5px; text-align:center; font-size:9.5px;">
-          <div style="background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:4px 2px;">
-            <div style="color:var(--muted);">累計7日</div>
-            <strong>💎240 / 🎟️×3</strong>
-          </div>
-          <div style="background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:4px 2px;">
-            <div style="color:var(--muted);">累計15日</div>
-            <strong>💎480 / 💠コア×8</strong>
-          </div>
-          <div style="background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:4px 2px;">
-            <div style="color:var(--muted);">累計30日</div>
-            <strong>👑SSR確定＋💎640</strong>
-          </div>
-        </div>
-      `;
-
-      const actionBtn = card.querySelector("button");
-      if (actionBtn && actionBtn.parentNode === card) {
-        card.insertBefore(infoBox, actionBtn);
-      } else {
-        card.appendChild(infoBox);
-      }
-    });
-
-    // 3. ショップ品揃え更新ボタンに現在の回数と段階コストを反映
-    const tr = ensureShopRefreshTracker();
-    const btns = Array.from(shopRoot.querySelectorAll("button"));
-    btns.forEach(btn => {
-      if (!isShopRefreshButton(btn)) return;
-      if (!btn.dataset.hfOrigText) {
-        btn.dataset.hfOrigText = btn.textContent || "";
-        const parsed = parseCostFromButton(btn);
-        if (parsed > 0 && _hfShopBaseCost === 0) _hfShopBaseCost = parsed;
-      }
-      const nextCost = getNextShopRefreshCost();
-      btn.textContent = `🔄 品揃え更新（本日${tr.count + 1}回目：🪙${nextCost.toLocaleString()}）`;
-      btn.dataset.hfRefreshBtn = "1";
-    });
-  }
-
-  // 実際の更新関数を実行し、クレジット消費額を段階コストへ厳密調整
-  function runScaledRefresh(execFn) {
-    if (_hfShopRefreshing || typeof state === "undefined" || !state) return;
-    const tr = ensureShopRefreshTracker();
-    const targetCost = getNextShopRefreshCost();
-    const beforeCr = Number(state.credits || 0);
-
-    if (beforeCr < targetCost) {
-      if (typeof playSfx === "function") playSfx("tap");
-      if (typeof showToast === "function") {
-        showToast(`🪙 クレジットが不足しています（本日${tr.count + 1}回目の更新：必要 ${targetCost.toLocaleString()}）`);
-      }
-      return;
-    }
-
-    _hfShopRefreshing = true;
-    // 元の更新関数が内部で固定額チェックに失敗しないよう一時保護
-    const beforeShopSnap = JSON.stringify(state.shop || state.dailyShop || state.shopItems || "");
-    try {
-      execFn();
-    } finally {
-      _hfShopRefreshing = false;
-    }
-
-    const afterCr = Number(state.credits || 0);
-    const afterShopSnap = JSON.stringify(state.shop || state.dailyShop || state.shopItems || "");
-    const didRefresh = afterCr < beforeCr || afterShopSnap !== beforeShopSnap;
-
-    if (didRefresh) {
-      // 元関数の固定消費額に関わらず、厳密に targetCost だけ減るように補正
-      state.credits = Math.max(0, beforeCr - targetCost);
-      tr.count += 1;
-      if (typeof saveGame === "function") saveGame();
-      if (typeof renderTopBar === "function") renderTopBar();
-      setTimeout(syncShopDomAndLabels, 30);
-      if (typeof showToast === "function") {
-        const nextCost = getNextShopRefreshCost();
-        showToast(`🔄 品揃えを更新しました！（消費 🪙${targetCost.toLocaleString()} ／ 次回 🪙${nextCost.toLocaleString()}）`);
-      }
-    }
-  }
-
-  function installFix005Hooks() {
-    // 更新関数を網羅的にラップ
-    ["shopRefresh", "refreshShop", "refreshDailyShop", "rerollShop", "updateShopStock", "resetShopLineup"].forEach(fnName => {
-      if (typeof window[fnName] === "function" && !window[fnName]._hf005Hooked) {
-        const orig = window[fnName];
-        const wrapped = function() {
-          if (_hfShopRefreshing) return orig.apply(this, arguments);
-          return runScaledRefresh(() => orig.apply(this, arguments));
-        };
-        wrapped._hf005Hooked = true;
-        window[fnName] = wrapped;
-      }
-    });
-
-    // 描画関数フック
-    ["renderShopView", "renderShop", "switchView"].forEach(fnName => {
-      if (typeof window[fnName] === "function" && !window[fnName]._hf005Hooked) {
-        const orig = window[fnName];
-        window[fnName] = function() {
-          const r = orig.apply(this, arguments);
-          setTimeout(syncShopDomAndLabels, 40);
-          return r;
-        };
-        window[fnName]._hf005Hooked = true;
-      }
-    });
-
-    // 関数名が想定外だった場合もボタンクリックをキャプチャで確実に保護
-    if (!document._hf005ClickBound) {
-      document._hf005ClickBound = true;
-      document.addEventListener("click", (e) => {
-        const btn = e.target?.closest?.("button[data-hf-refresh-btn='1']");
-        if (!btn || _hfShopRefreshing) return;
-        const tr = ensureShopRefreshTracker();
-        const targetCost = getNextShopRefreshCost();
-        if (Number(state?.credits || 0) < targetCost) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          if (typeof playSfx === "function") playSfx("tap");
-          if (typeof showToast === "function") {
-            showToast(`🪙 クレジットが不足しています（本日${tr.count + 1}回目の更新：必要 ${targetCost.toLocaleString()}）`);
-          }
-        }
-      }, true);
-    }
-
-    syncShopDomAndLabels();
-  }
-
-  const boot = () => {
-    installFix005Hooks();
-    setTimeout(installFix005Hooks, 350);
-  };
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
-  else boot();
-})();
-
-// ---------------------------------------------------------
-// [FIX #006] Lv.100到達済み（すでに上限）の隊員を確実にLv.101〜∞へ強化可能にする
-// ---------------------------------------------------------
-(function fix006_ForceUnlockMaxLevelChars() {
-  let _hfLastCharId = "";
-  let _hfObserverTimer = null;
-
-  function getActualCharLv(charId) {
+  function getRealLv(charId) {
     if (!charId || typeof state === "undefined" || !state) return 1;
-    const uLv = Number(state.uncapped?.charLevels?.[charId] || 0);
-    const sLv = Number(state.charLevels?.[charId] || 1);
-    const fnLv = window.MF_UNCAPPED?.getCharLv ? Number(window.MF_UNCAPPED.getCharLv(charId) || 1) : 1;
-    return Math.max(1, sLv, uLv, fnLv);
+    return Math.max(
+      1,
+      Number(state.charLevels?.[charId] || 1),
+      Number(state.uncapped?.charLevels?.[charId] || 1),
+      Number(window.MF_UNCAPPED?.getCharLv?.(charId) || 1)
+    );
   }
 
-  function getActualCharDupe(charId) {
+  function getRealDupe(charId) {
     if (!charId || typeof state === "undefined" || !state) return 0;
-    const uDp = Number(state.uncapped?.charDupes?.[charId] || 0);
-    const sDp = Number(state.charDupes?.[charId] || 0);
-    const fnDp = window.MF_UNCAPPED?.getCharDupe ? Number(window.MF_UNCAPPED.getCharDupe(charId) || 0) : 0;
-    const lbDp = window.MF_LIMIT_BREAK?.getDupeCount ? Number(window.MF_LIMIT_BREAK.getDupeCount(charId) || 0) : 0;
-    return Math.max(0, sDp, uDp, fnDp, lbDp);
+    return Math.max(
+      0,
+      Number(state.charDupes?.[charId] || 0),
+      Number(state.uncapped?.charDupes?.[charId] || 0),
+      Number(window.MF_UNCAPPED?.getCharDupe?.(charId) || 0),
+      Number(window.MF_LIMIT_BREAK?.getDupeCount?.(charId) || 0)
+    );
   }
 
-  function getMaxDupeForLv(lv) {
+  function getMaxDupe(lv) {
     return lv < 100 ? 5 : 5 + Math.floor((lv - 100) / 10);
   }
 
-  function calcLvCost(curLv) {
+  function getLvCost(curLv) {
     const over = Math.max(0, curLv - 100);
     const nextLv = curLv + 1;
     const isBreakthrough = nextLv % 10 === 0;
@@ -1160,7 +933,7 @@
     };
   }
 
-  function calcDupeCost(curDupe) {
+  function getDupeCost(curDupe) {
     const step = Math.max(0, curDupe - 5);
     return {
       reqLv:   110 + step * 10,
@@ -1171,29 +944,66 @@
     };
   }
 
-  // 単体完結もできる超越Lvアップ実行
-  function hfExecUncappedLv(charId) {
-    if (!charId || typeof state === "undefined" || !state) return;
-    _hfLastCharId = charId;
+  // 画面上の「手動限界突破（ミコト）」などから現在表示中の隊員IDを100%確実に特定
+  function detectDisplayedCharId(scopeEl) {
+    const chars = window.MF_DATA?.CHARACTERS || {};
+    const root = scopeEl || document.body;
+    const text = root.textContent || "";
 
+    // 1. 「手動限界突破（隊員名）」から最優先で特定
+    const m = text.match(/手動限界突破\s*[（(]([^）)]+)[）)]/);
+    if (m && m[1]) {
+      const name = m[1].trim();
+      const hit = Object.entries(chars).find(([id, ch]) => ch?.name === name || name.includes(ch?.name));
+      if (hit) return hit[0];
+    }
+
+    // 2. ボタンの onclick から特定
+    const btns = root.querySelectorAll("[onclick]");
+    for (const b of btns) {
+      const oc = b.getAttribute("onclick") || "";
+      const hit = oc.match(/(?:levelUpCharacter|levelUpChar|unlockSkillNode|attemptAscensionTrial|executeManualLimitBreak|hfMasterUpgradeLv|ucUpgradeCharLv)\(\s*['"]([^'"]+)['"]/);
+      if (hit && hit[1] && chars[hit[1]]) return hit[1];
+    }
+
+    // 3. 固有スキルの文字から特定
+    for (const [id, ch] of Object.entries(chars)) {
+      const activeSkill = (ch?.skills?.active || "").split("：")[0];
+      if (activeSkill && activeSkill.length >= 4 && text.includes(activeSkill)) return id;
+    }
+    return "";
+  }
+
+  function refreshCurrentCharPage(charId) {
+    if (typeof renderTopBar === "function") try { renderTopBar(); } catch (_) {}
+    ["renderCharDetail", "openCharDetail", "renderSquadView", "renderGrowthView", "renderPartyEditor"].forEach(fn => {
+      if (typeof window[fn] === "function") {
+        try {
+          if (fn === "renderCharDetail" || fn === "openCharDetail") window[fn](charId);
+          else window[fn]();
+        } catch (_) {}
+      }
+    });
+    setTimeout(patchMasterLv100Cards, 50);
+  }
+
+  function hfMasterUpgradeLv(charId) {
+    if (!charId || typeof state === "undefined" || !state) return;
     if (typeof window.ucUpgradeCharLv === "function") {
       window.ucUpgradeCharLv(charId);
-      setTimeout(() => {
-        refreshCharDetailEverywhere(charId);
-        scanAndPatchLv100UI(charId);
-      }, 45);
+      setTimeout(() => refreshCurrentCharPage(charId), 40);
       return;
     }
 
-    const lv = getActualCharLv(charId);
+    const lv = getRealLv(charId);
     if (lv < 100) return;
-    const c = calcLvCost(lv);
-    if (Number(state.expBooks || 0) < c.books)   { showToast?.(`📘 作戦記録が不足（必要 ${c.books.toLocaleString()}）`); return; }
-    if (Number(state.cores || 0) < c.cores)      { showToast?.(`💠 元素コアが不足（必要 ${c.cores.toLocaleString()}）`); return; }
-    if (Number(state.arcCrests || 0) < c.crests) { showToast?.(`💠 スター・クレストが不足（必要 ${c.crests.toLocaleString()}）`); return; }
-    if (Number(state.credits || 0) < c.credits)  { showToast?.(`🪙 クレジットが不足（必要 ${c.credits.toLocaleString()}）`); return; }
+    const c = getLvCost(lv);
+    if (Number(state.expBooks || 0) < c.books)   { showToast?.(`📘 作戦記録不足（必要 ${c.books.toLocaleString()}）`); return; }
+    if (Number(state.cores || 0) < c.cores)      { showToast?.(`💠 元素コア不足（必要 ${c.cores.toLocaleString()}）`); return; }
+    if (Number(state.arcCrests || 0) < c.crests) { showToast?.(`💠 クレスト不足（必要 ${c.crests.toLocaleString()}）`); return; }
+    if (Number(state.credits || 0) < c.credits)  { showToast?.(`🪙 クレジット不足（必要 ${c.credits.toLocaleString()}）`); return; }
     if (c.rainbow > 0 && Number(state.rainbowCores || 0) < c.rainbow) {
-      showToast?.(`🌈 虹の共鳴コアが不足（必要 ${c.rainbow}）`);
+      showToast?.(`🌈 虹コア不足（必要 ${c.rainbow}）`);
       return;
     }
 
@@ -1207,42 +1017,32 @@
     state.charLevels = state.charLevels || {};
     state.charLevels[charId] = nextLv;
     state.uncapped = state.uncapped || { charLevels: {}, charDupes: {}, cardLevels: {} };
-    state.uncapped.charLevels = state.uncapped.charLevels || {};
     state.uncapped.charLevels[charId] = nextLv;
 
     saveGame?.();
     playSfx?.(c.isBreakthrough ? "win" : "gift");
-    renderTopBar?.();
-    refreshCharDetailEverywhere(charId);
-    setTimeout(() => scanAndPatchLv100UI(charId), 45);
-
+    refreshCurrentCharPage(charId);
     const chName = window.MF_DATA?.CHARACTERS?.[charId]?.name || charId;
     showToast?.(
       c.isBreakthrough
-        ? `🌌 ${chName} が Lv.${nextLv} へ限界突破！！（⭐凸上限が +${getMaxDupeForLv(nextLv)} に解放！）`
+        ? `🌌 ${chName} が Lv.${nextLv} へ限界突破！！（⭐凸上限が +${getMaxDupe(nextLv)} に解放！）`
         : `🌌 ${chName} が Lv.${nextLv} へ超越強化！（全ステ +3.5%）`
     );
   }
 
-  // 単体完結もできる超越凸実行
-  function hfExecUncappedDupe(charId) {
+  function hfMasterUpgradeDupe(charId) {
     if (!charId || typeof state === "undefined" || !state) return;
-    _hfLastCharId = charId;
-
     if (typeof window.ucUpgradeCharDupe === "function") {
       window.ucUpgradeCharDupe(charId);
-      setTimeout(() => {
-        refreshCharDetailEverywhere(charId);
-        scanAndPatchLv100UI(charId);
-      }, 45);
+      setTimeout(() => refreshCurrentCharPage(charId), 40);
       return;
     }
 
-    const lv = getActualCharLv(charId);
-    const dupe = getActualCharDupe(charId);
-    const maxDupe = getMaxDupeForLv(lv);
-    const c = calcDupeCost(dupe);
-    if (dupe < 5) { showToast?.("まずは通常の限界突破で完凸（+5）に到達してください"); return; }
+    const lv = getRealLv(charId);
+    const dupe = getRealDupe(charId);
+    const maxDupe = getMaxDupe(lv);
+    const c = getDupeCost(dupe);
+    if (dupe < 5) { showToast?.("まずは完凸（+5）に到達してください"); return; }
     if (dupe >= maxDupe || lv < c.reqLv) { showToast?.(`🔒 凸+${dupe + 1} には Lv.${c.reqLv} 以上が必要です`); return; }
     if (Number(state.rainbowCores || 0) < c.rainbow) { showToast?.(`🌈 虹コア不足（必要 ${c.rainbow}）`); return; }
     if (Number(state.arcCrests || 0) < c.crests)     { showToast?.(`💠 クレスト不足（必要 ${c.crests.toLocaleString()}）`); return; }
@@ -1256,81 +1056,23 @@
 
     const nextDupe = dupe + 1;
     state.uncapped = state.uncapped || { charLevels: {}, charDupes: {}, cardLevels: {} };
-    state.uncapped.charDupes = state.uncapped.charDupes || {};
     state.uncapped.charDupes[charId] = nextDupe;
 
     saveGame?.();
     playSfx?.("win");
-    renderTopBar?.();
-    refreshCharDetailEverywhere(charId);
-    setTimeout(() => scanAndPatchLv100UI(charId), 45);
-
+    refreshCurrentCharPage(charId);
     const chName = window.MF_DATA?.CHARACTERS?.[charId]?.name || charId;
     showToast?.(`⭐ ${chName} が 超越限界突破 +${nextDupe} に到達！！（全ステ +15.0%！）`);
   }
 
-  function refreshCharDetailEverywhere(charId) {
-    ["renderCharDetail", "openCharDetail", "renderGrowthView", "renderSquadView", "renderPartyEditor"].forEach(fn => {
-      if (typeof window[fn] === "function") {
-        try {
-          if (fn === "renderCharDetail" || fn === "openCharDetail") {
-            const modalOpen = !!document.querySelector(".modal-overlay.active");
-            if (modalOpen || fn === "renderCharDetail") window[fn](charId);
-          } else {
-            window[fn]();
-          }
-        } catch (_) {}
-      }
-    });
-  }
+  function buildPanelHtml(charId) {
+    const lv = getRealLv(charId);
+    const dupe = getRealDupe(charId);
+    const maxDupe = getMaxDupe(lv);
+    const mult = Math.pow(1.035, Math.max(0, lv - 100)) * Math.pow(1.15, Math.max(0, dupe - 5));
 
-  function findCharIdInElement(el) {
-    if (!el) return "";
-    // 1. onclick属性から抽出
-    const clickables = el.querySelectorAll("[onclick]");
-    for (const node of clickables) {
-      const oc = node.getAttribute("onclick") || "";
-      const m = oc.match(/(?:levelUpCharacter|levelUpChar|upgradeCharLevel|unlockSkillNode|attemptAscensionTrial|executeManualLimitBreak|ucUpgradeCharLv|hfExecUncappedLv|renderCharDetail|openCharDetail)\(\s*['"]([^'"]+)['"]/);
-      if (m && m[1] && window.MF_DATA?.CHARACTERS?.[m[1]]) return m[1];
-    }
-    // 2. data属性
-    if (el.dataset?.charId && window.MF_DATA?.CHARACTERS?.[el.dataset.charId]) return el.dataset.charId;
-    // 3. グローバル選択中変数
-    const globalCandidates = [
-      window.currentDetailCharId,
-      window.selectedCharId,
-      window.selectedGrowthChar,
-      window.activeGrowthCharId,
-      _hfLastCharId
-    ];
-    for (const cand of globalCandidates) {
-      if (cand && window.MF_DATA?.CHARACTERS?.[cand]) {
-        const ch = window.MF_DATA.CHARACTERS[cand];
-        if ((el.textContent || "").includes(ch.name)) return cand;
-      }
-    }
-    // 4. 見出しの隊員名から照合
-    const chars = window.MF_DATA?.CHARACTERS || {};
-    const headers = Array.from(el.querySelectorAll("h1, h2, h3, h4, strong, .char-name")).slice(0, 10);
-    for (const h of headers) {
-      const txt = (h.textContent || "").trim();
-      if (!txt || txt.length > 30) continue;
-      const hit = Object.entries(chars).find(([id, ch]) => ch?.name && txt.includes(ch.name));
-      if (hit) return hit[0];
-    }
-    return "";
-  }
-
-  function renderPanelHtml(charId) {
-    const lv = getActualCharLv(charId);
-    const dupe = getActualCharDupe(charId);
-    const maxDupe = getMaxDupeForLv(lv);
-    const overLv = Math.max(0, lv - 100);
-    const overDupe = Math.max(0, dupe - 5);
-    const mult = Math.pow(1.035, overLv) * Math.pow(1.15, overDupe);
-
-    const lvCost = calcLvCost(lv);
-    const dpCost = calcDupeCost(dupe);
+    const lvCost = getLvCost(lv);
+    const dpCost = getDupeCost(dupe);
     const canLv =
       Number(state.expBooks || 0) >= lvCost.books &&
       Number(state.cores || 0) >= lvCost.cores &&
@@ -1349,43 +1091,43 @@
     const curPwr = typeof window.calcCharPower === "function" ? Number(window.calcCharPower(charId) || 0) : 0;
 
     return `
-      <div style="margin-top:10px; padding:10px; border-radius:11px; background:linear-gradient(135deg, rgba(139,70,232,0.22), rgba(0,229,255,0.14)); border:1.5px solid #c77dff; text-align:left;">
+      <div style="margin-top:9px; padding:10px; border-radius:11px; background:linear-gradient(135deg, rgba(139,70,232,0.16), rgba(0,200,255,0.12)); border:2px solid #9d4edd; text-align:left;">
         <div class="top-row" style="margin-bottom:5px;">
-          <strong style="font-size:12px; color:#e9d5ff;">🌌 限界超越育成（Lv.101〜∞ 解放中）</strong>
-          <span class="tag" style="background:#9d4edd; color:#fff;">超越倍率 ×${mult.toFixed(2)}</span>
+          <strong style="font-size:12.5px; color:#6d28d9;">🌌 限界超越育成（Lv.101〜∞ 解放中）</strong>
+          <span class="tag" style="background:#9d4edd; color:#fff; font-weight:900;">超越 ×${mult.toFixed(2)}倍</span>
         </div>
-        <div style="font-size:10.5px; margin-bottom:7px; font-weight:800;">
-          現在：<strong style="color:#ffd13b;">Lv.${lv}</strong> ｜ 限界突破：<strong style="color:#6fffe9;">+${dupe} / 上限 +${maxDupe}</strong>
+        <div style="font-size:11px; margin-bottom:7px; font-weight:800;">
+          現在：<strong>Lv.${lv}</strong> ｜ 限界突破：<strong>+${dupe} / 上限 +${maxDupe}</strong>
         </div>
 
-        <div style="background:rgba(0,0,0,0.28); border-radius:8px; padding:7px 8px; margin-bottom:7px;">
-          <div class="top-row" style="font-size:11px; margin-bottom:2px;">
+        <div style="background:var(--surface); border:1.5px solid var(--border); border-radius:9px; padding:8px; margin-bottom:7px;">
+          <div class="top-row" style="font-size:11.5px; margin-bottom:2px;">
             <strong>⬆️ Lv.${lv} ▶ Lv.${lv + 1}${lvCost.isBreakthrough ? "（⭐凸上限+1！）" : ""}</strong>
-            <span style="color:#6fffe9; font-weight:900;">全ステ +3.5%</span>
+            <span style="color:#0d9488; font-weight:900;">全ステ +3.5%</span>
           </div>
-          ${curPwr > 0 ? `<div style="font-size:10px; color:#e2e8f0; margin-bottom:4px;">戦力：${curPwr.toLocaleString()} ▶ <strong style="color:#6fffe9;">${Math.round(curPwr * 1.035).toLocaleString()}</strong></div>` : ""}
-          <div style="font-size:10px; color:var(--muted); margin-bottom:5px; line-height:1.45;">
+          ${curPwr > 0 ? `<div style="font-size:10.5px; margin-bottom:4px;">戦力：${curPwr.toLocaleString()} ▶ <strong style="color:#0d9488;">${Math.round(curPwr * 1.035).toLocaleString()}</strong></div>` : ""}
+          <div style="font-size:10px; color:var(--muted); margin-bottom:6px; line-height:1.45;">
             必要：📘${lvCost.books.toLocaleString()} / 💠元素コア${lvCost.cores.toLocaleString()} / 💠クレスト${lvCost.crests.toLocaleString()} / 🪙${lvCost.credits.toLocaleString()}${lvCost.rainbow ? ` / 🌈虹コア${lvCost.rainbow}` : ""}
-            </div>
-          <button class="btn-xs ${canLv ? "btn-accent2" : ""}" style="width:100%; padding:8px; font-size:11.5px;" ${canLv ? "" : "disabled"} onclick="hfExecUncappedLv('${charId}')">
+          </div>
+          <button class="btn-xs ${canLv ? "btn-accent2" : ""}" style="width:100%; padding:8px; font-size:12px;" ${canLv ? "" : "disabled"} onclick="hfMasterUpgradeLv('${charId}')">
             ${canLv ? `🌌 Lv.${lv + 1} へ超越強化する！` : "素材が不足しています"}
           </button>
         </div>
 
-        <div style="background:rgba(0,0,0,0.28); border-radius:8px; padding:7px 8px;">
-          <div class="top-row" style="font-size:11px; margin-bottom:2px;">
+        <div style="background:var(--surface); border:1.5px solid var(--border); border-radius:9px; padding:8px;">
+          <div class="top-row" style="font-size:11.5px; margin-bottom:2px;">
             <strong>⭐ 超越限界突破（+${dupe} ▶ +${dupe + 1}）</strong>
-            <span style="color:#ffd13b; font-weight:900;">全ステ +15.0%</span>
+            <span style="color:#d97706; font-weight:900;">全ステ +15.0%</span>
           </div>
           ${dupe < 5 ? `
             <div style="font-size:10px; color:var(--muted);">※通常の限界突破で完凸（+5）に達すると解放されます。</div>
           ` : `
-            ${curPwr > 0 ? `<div style="font-size:10px; color:#e2e8f0; margin-bottom:4px;">戦力：${curPwr.toLocaleString()} ▶ <strong style="color:#ffd13b;">${Math.round(curPwr * 1.15).toLocaleString()}</strong></div>` : ""}
-            <div style="font-size:10px; color:var(--muted); margin-bottom:5px; line-height:1.45;">
+            ${curPwr > 0 ? `<div style="font-size:10.5px; margin-bottom:4px;">戦力：${curPwr.toLocaleString()} ▶ <strong style="color:#d97706;">${Math.round(curPwr * 1.15).toLocaleString()}</strong></div>` : ""}
+            <div style="font-size:10px; color:var(--muted); margin-bottom:6px; line-height:1.45;">
               解放条件：Lv.${dpCost.reqLv}以上（現在 Lv.${lv}）<br>
               必要：🌈虹コア${dpCost.rainbow} / 💠クレスト${dpCost.crests.toLocaleString()} / 💠元素コア${dpCost.cores.toLocaleString()} / 🪙${dpCost.credits.toLocaleString()}
             </div>
-            <button class="btn-xs ${canDupe ? "btn-primary" : ""}" style="width:100%; padding:8px; font-size:11.5px;" ${canDupe ? "" : "disabled"} onclick="hfExecUncappedDupe('${charId}')">
+            <button class="btn-xs ${canDupe ? "btn-primary" : ""}" style="width:100%; padding:8px; font-size:12px;" ${canDupe ? "" : "disabled"} onclick="hfMasterUpgradeDupe('${charId}')">
               ${!dupeReadyByLv ? `🔒 Lv.${dpCost.reqLv} 到達で凸+${dupe + 1}解放` : (canDupe ? `⭐ 超越凸 +${dupe + 1} を実行！` : "素材が不足しています")}
             </button>
           `}
@@ -1394,109 +1136,92 @@
     `;
   }
 
-  // 表示中の隊員詳細モーダル・育成詳細枠をスキャンし、Lv.100以上のキャラを確実に強化可能にする
-  function scanAndPatchLv100UI(forcedCharId = "") {
+  function patchMasterLv100Cards() {
     if (typeof state === "undefined" || !state) return;
 
-    const containers = [];
-    document.querySelectorAll(".modal-overlay.active .modal-box, .modal.active .modal-box").forEach(el => containers.push(el));
-    document.querySelectorAll("#char-detail-modal.active .modal-box, #modal-char-detail.active .modal-box").forEach(el => {
-      if (!containers.includes(el)) containers.push(el);
+    // 画面内の「マスター領域 MAX Lv.100 達成！」または「Lv.100 / 100」を含むカードを直接検出
+    const candidates = Array.from(document.querySelectorAll(".card, section, div")).filter(el => {
+      if (el.offsetParent === null) return false; // 非表示ビューは除外
+      if (el.classList.contains("hf-master-uc-panel")) return false;
+      const txt = el.textContent || "";
+      if (!/マスター領域\s*MAX\s*Lv\.?\s*100|Lv\.?\s*100\s*\/\s*100/.test(txt)) return false;
+      // 一番内側のカード要素だけを対象にする
+      return !Array.from(el.children).some(ch =>
+        !ch.classList.contains("hf-master-uc-panel") &&
+        /マスター領域\s*MAX\s*Lv\.?\s*100|Lv\.?\s*100\s*\/\s*100/.test(ch.textContent || "") &&
+        (ch.classList.contains("card") || ch.textContent.includes("昇格ランク"))
+      );
     });
-    const activeView = document.querySelector(".view.active[id*='squad'], .view.active[id*='growth'], .view.active[id*='char']");
-    if (activeView) {
-      const sub = activeView.querySelector("#char-detail-box, #growth-char-detail, #squad-char-detail, .char-detail-box");
-      if (sub && !containers.includes(sub)) containers.push(sub);
-    }
 
-    containers.forEach(box => {
-      // カード詳細やショップ等の別モーダルを誤爆しないようチェック
-      if (box.querySelector(".uc-card-panel") || /カード|戦術札|ショップ|プリセット|ログインボーナス/.test((box.querySelector("h2,h3,strong")?.textContent || ""))) {
-        return;
-      }
+    if (candidates.length === 0) return;
 
-      const charId = forcedCharId || findCharIdInElement(box);
-      if (!charId || !window.MF_DATA?.CHARACTERS?.[charId]) return;
-      const lv = getActualCharLv(charId);
+    candidates.forEach(lvCard => {
+      // 同じページ（親ビュー）から表示中の隊員IDを特定
+      const pageRoot = lvCard.closest(".view, .modal-box, main") || lvCard.parentElement?.parentElement || document.body;
+      const charId = detectDisplayedCharId(pageRoot);
+      if (!charId) return;
+
+      const lv = getRealLv(charId);
+      const dupe = getRealDupe(charId);
+      const maxDupe = getMaxDupe(lv);
       if (lv < 100) return;
 
-      // 1. 「Lv.100 / 100」「Lv.MAX」等の disabled レベルアップボタンを直接押せるように活性化
-      box.querySelectorAll("button").forEach(btn => {
-        if (btn.closest(".hf-uc-v6-panel") || btn.closest(".uc-char-panel")) return;
-        const txt = (btn.textContent || "").trim();
-        const oc = btn.getAttribute("onclick") || "";
-        const isMaxLvBtn =
-          (btn.disabled && /(?:Lv\.?\s*MAX|最大レベル|レベル上限|上限到達|Lv\.?\s*100|強化上限)/i.test(txt)) ||
-          (/levelUp|upgradeChar/i.test(oc) && btn.disabled);
-        if (isMaxLvBtn) {
-          btn.disabled = false;
-          btn.classList.add("btn-accent2");
-          btn.textContent = `🌌 Lv.${lv + 1} へ限界超越する！`;
-          btn.setAttribute("onclick", `hfExecUncappedLv('${charId}')`);
-        }
-      });
-
-      // 2. Lv.100/100 表記を Lv.100+/∞ へ更新
-      const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT, null);
-      let tNode;
-      while ((tNode = walker.nextNode())) {
-        if (tNode.parentElement?.closest(".hf-uc-v6-panel, .uc-char-panel")) continue;
-        const v = tNode.nodeValue || "";
+      // 1. 「Lv.100 / 100」を実際の超越Lvへ同期
+      const walker = document.createTreeWalker(lvCard, NodeFilter.SHOW_TEXT, null);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (node.parentElement?.closest(".hf-master-uc-panel")) continue;
+        const v = node.nodeValue || "";
         if (/Lv\.?\s*100\s*\/\s*100/.test(v)) {
-          tNode.nodeValue = v.replace(/Lv\.?\s*100\s*\/\s*100/g, `Lv.${lv} / ∞`);
+          node.nodeValue = v.replace(/Lv\.?\s*100\s*\/\s*100/g, `Lv.${lv} / ∞`);
+        } else if (lv > 100 && /マスター領域\s*MAX\s*Lv\.?\s*100\s*達成！/.test(v)) {
+          node.nodeValue = v.replace(/マスター領域\s*MAX\s*Lv\.?\s*100\s*達成！/g, `🌌 限界超越領域 Lv.${lv} 到達！`);
         }
       }
 
-      // 3. 古い重複パネルを整理し、最新の限界超越パネルを確実に1つだけ表示
-      box.querySelectorAll(".uc-char-panel, .hf-uc-fallback-panel").forEach(el => el.remove());
-      let panel = box.querySelector(".hf-uc-v6-panel");
+      // 2. 超越凸（+6以上）がある場合は、上の「凸 +5 / 5 MAX」表記も同期
+      if (dupe > 5) {
+        const dpWalker = document.createTreeWalker(pageRoot, NodeFilter.SHOW_TEXT, null);
+        let dNode;
+        while ((dNode = dpWalker.nextNode())) {
+          if (dNode.parentElement?.closest(".hf-master-uc-panel")) continue;
+          const v = dNode.nodeValue || "";
+          if (/凸\s*\+5\s*\/\s*5\s*MAX/.test(v)) {
+            dNode.nodeValue = v.replace(/凸\s*\+5\s*\/\s*5\s*MAX/g, `凸 +${dupe} / ${maxDupe}`);
+          }
+        }
+      }
+
+      // 3. Lv.100カードのすぐ中に限界超越育成パネルを1つだけ描画
+      let panel = lvCard.querySelector(".hf-master-uc-panel");
       if (!panel) {
         panel = document.createElement("div");
-        panel.className = "hf-uc-v6-panel";
-        box.appendChild(panel);
+        panel.className = "hf-master-uc-panel";
+        lvCard.appendChild(panel);
       }
-      panel.innerHTML = renderPanelHtml(charId);
+      const sig = `${charId}:${lv}:${dupe}:${state.expBooks}:${state.cores}:${state.arcCrests}:${state.credits}:${state.rainbowCores}`;
+      if (panel.dataset.sig !== sig) {
+        panel.dataset.sig = sig;
+        panel.innerHTML = buildPanelHtml(charId);
+      }
     });
   }
 
-  function installFix006Hooks() {
-    // すでに Lv.100 のキャラでも「Lv.100」で止めるあらゆる上限判定関数を突破
-    ["getCharMaxLevel", "getMaxCharLevel", "getCharLevelCap", "getAscensionMaxLv", "getMaxLevelByRank"].forEach(fnName => {
-      if (typeof window[fnName] === "function" && !window[fnName]._hf006Hooked) {
-        const orig = window[fnName];
-        window[fnName] = function(arg) {
-          const base = Number(orig.apply(this, arguments) || 100);
-          if (base >= 100) {
-            const charId = typeof arg === "string" ? arg : _hfLastCharId;
-            if (!charId || getActualCharLv(charId) >= 100) return 9999;
-          }
-          return base;
-        };
-        window[fnName]._hf006Hooked = true;
-      }
-    });
+  window.hfMasterUpgradeLv = hfMasterUpgradeLv;
+  window.hfMasterUpgradeDupe = hfMasterUpgradeDupe;
 
-    // DOM変化を監視して、どんな開き方でもLv.100隊員の詳細が出た瞬間に超越UIを適用
-    if (!document._hf006Observer && typeof MutationObserver !== "undefined") {
+  function boot() {
+    if (!document._hf005MasterObs && typeof MutationObserver !== "undefined") {
       const obs = new MutationObserver(() => {
-        if (_hfObserverTimer) clearTimeout(_hfObserverTimer);
-        _hfObserverTimer = setTimeout(() => scanAndPatchLv100UI(""), 60);
+        if (_hfObsTimer) clearTimeout(_hfObsTimer);
+        _hfObsTimer = setTimeout(patchMasterLv100Cards, 60);
       });
-      obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
-      document._hf006Observer = obs;
+      obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style"] });
+      document._hf005MasterObs = obs;
     }
-
-    scanAndPatchLv100UI("");
+    patchMasterLv100Cards();
   }
 
-  window.hfExecUncappedLv = hfExecUncappedLv;
-  window.hfExecUncappedDupe = hfExecUncappedDupe;
-
-  const boot = () => {
-    installFix006Hooks();
-    setTimeout(installFix006Hooks, 350);
-  };
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
-  else boot();
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => setTimeout(boot, 250));
+  else setTimeout(boot, 250);
 })();
- 
