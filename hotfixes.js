@@ -2445,18 +2445,19 @@
 })();
 
 // ---------------------------------------------------------
-// [FIX #015] 戦闘中の手札でSSRカードがURと誤表示されるバグを修正
+// [FIX #015] 戦闘中の手札レア度判定を根本修正（URはUR・SSRはSSRへ正確に分離）
 // ---------------------------------------------------------
 (function fix015_BattleHandRarityFix() {
-  let _handObsTimer = null;
   let _isFixingHand = false;
 
-  function findMasterTacticCard(cardObj) {
+  function findMasterTacticCard(cardOrId) {
     const pool = window.MF_CARDS?.TACTIC_CARDS || {};
-    if (!cardObj) return null;
-    const id = typeof cardObj === "string" ? cardObj : (cardObj.cardId || cardObj.id || cardObj.baseId || "");
+    if (!cardOrId) return null;
+    const id = typeof cardOrId === "string"
+      ? cardOrId
+      : (cardOrId.cardId || cardOrId.id || cardOrId.baseId || "");
     if (id && pool[id]) return pool[id];
-    const name = typeof cardObj === "object" ? String(cardObj.name || "") : "";
+    const name = typeof cardOrId === "object" ? String(cardOrId.name || "") : "";
     if (name) {
       const hit = Object.values(pool).find(c => c && c.name === name);
       if (hit) return hit;
@@ -2464,130 +2465,92 @@
     return null;
   }
 
-  // デッキ画面と100%一致する厳密なUR判定（恒常SSR・【伝説】等は確実にfalse）
-  function isTrulyUrCard(cardOrId) {
+  // [FIX #002] が付けた一時的な charId を外した素の戦術カード定義を返す
+  function makeCleanTacticMaster(cardOrId) {
     const master = findMasterTacticCard(cardOrId);
-    const ref = master || (typeof cardOrId === "object" ? cardOrId : null);
-    if (!ref) return false;
+    if (!master) return null;
+    const clean = { ...master };
+    delete clean.charId;
+    return clean;
+  }
 
-    const r = String(ref.rarity || "").toUpperCase();
+  function getOrigIsUrCardFn() {
+    return window._hf015OrigIsUrCard || window._hf015OrigMfUrCard || null;
+  }
+
+  // デッキ画面と100%同じ基準で戦術カードのUR判定を行う
+  function evaluateTacticIsUr(cardOrId) {
+    const clean = makeCleanTacticMaster(cardOrId);
+    if (!clean) return null; // 隊員固有カードは対象外
+
+    const origFn = getOrigIsUrCardFn();
+    if (typeof origFn === "function") {
+      try { return !!origFn(clean); } catch (_) {}
+    }
+
+    // 元の isUrCard がグローバル公開されていない場合のフォールバック判定
+    const r = String(clean.rarity || "").toUpperCase();
     if (r === "UR") return true;
-    if (r === "R" || r === "SR") return false;
-
-    const name = String(ref.name || "");
-    const id = String(ref.id || ref.cardId || "");
-
-    // 究極鍛造【極】カードはUR
-    if (name.includes("【極】") || ref.isUltimate || ref.isForge || ref.forgeOnly) return true;
-    // 恒常SSRの【伝説】系はSSRのまま
-    if (name.includes("【伝説】")) return false;
-
-    // イベント・季節・パス・限定フラグ付きのみUR
-    if (ref.isLimited || ref.limited || ref.isEvent || ref.eventId || ref.eventOnly || ref.isMonthly || ref.isPass || ref.passOnly) {
-      return true;
-    }
-    if (/^(?:ur_|ult_|forge_|lim_|ev_|event_|halloween_|xmas_|summer_|newyear_|pass_|monthly_)/i.test(id)) {
-      return true;
-    }
-
-    // 上記以外は元の isUrCard（ただし恒常SSRを誤爆しないようマスター定義で最終確認）
-    if (typeof window._hf015OrigIsUrCard === "function" && master) {
-      try { return !!window._hf015OrigIsUrCard(master); } catch (_) {}
-    }
+    if (String(clean.name || "").includes("【極】")) return true;
+    if (
+      clean.isUr || clean.ur || clean.isUltimate || clean.isForge || clean.forgeOnly ||
+      clean.isLimited || clean.limited || clean.isEvent || clean.eventId || clean.eventOnly ||
+      clean.isPass || clean.passOnly || clean.isMonthly
+    ) return true;
     return false;
   }
 
-  function getTrueRarityLabel(cardObj) {
-    if (!cardObj) return "";
-    const master = findMasterTacticCard(cardObj);
-    if (!master) return ""; // 隊員固有カード等は戦術カードではない
-    if (isTrulyUrCard(master)) return "UR";
-    return String(master.rarity || "SSR").toUpperCase();
-  }
-
-  // 手札DOMから対応するカードオブジェクトを特定
-  function matchCardForElement(cardEl, idxInHand) {
-    const hand = (typeof btl !== "undefined" && Array.isArray(btl?.hand)) ? btl.hand : [];
-    const uid = cardEl.getAttribute("data-uid") || cardEl.dataset?.uid || "";
-    if (uid) {
-      const byUid = hand.find(c => c && String(c.uid || "") === String(uid));
-      if (byUid) return byUid;
-    }
-    const cid = cardEl.getAttribute("data-card-id") || cardEl.dataset?.cardId || "";
-    if (cid) {
-      const m = findMasterTacticCard(cid);
-      if (m) return m;
-    }
-
-    // タイトル文字列（省略記号「…」対応）から照合
-    const headerEl = cardEl.querySelector(".card-name, .hand-card-name, .tactic-name, strong, h4, div");
-    const rawTitle = (headerEl?.textContent || "").trim().replace(/[…\.]+$/, "").trim();
-    if (rawTitle && rawTitle.length >= 2) {
-      const byHand = hand.find(c => c && c.name && (c.name === rawTitle || c.name.startsWith(rawTitle)));
-      if (byHand) return byHand;
-      const pool = Object.values(window.MF_CARDS?.TACTIC_CARDS || {});
-      const byPool = pool.find(c => c && c.name && (c.name === rawTitle || c.name.startsWith(rawTitle)));
-      if (byPool) return byPool;
-    }
-
-    // フォールバック：インデックス照合
-    if (idxInHand >= 0 && hand[idxInHand]) return hand[idxInHand];
-    return null;
-  }
-
-  function fixBattleHandBadges() {
+  // バトル手札の .tcg-card[data-uid] を1枚ずつ正確に同期
+  function syncBattleHandTacticBadges() {
     if (_isFixingHand) return;
     const battleView = document.getElementById("view-battle");
     if (!battleView || battleView.offsetParent === null) return;
+    if (typeof btl === "undefined" || !btl) return;
 
     _isFixingHand = true;
     try {
-      const handWrap =
-        document.getElementById("battle-hand") ||
-        document.getElementById("btl-hand") ||
-        battleView.querySelector(".battle-hand, .hand-area, .hand-cards") ||
-        battleView;
-
-      // URバッジやUR枠が付いている、または手札内の戦術カード要素を取得
-      const cardEls = Array.from(handWrap.children).filter(el => el.nodeType === 1 && el.offsetParent !== null);
-      const targets = cardEls.length > 0
-        ? cardEls
-        : Array.from(battleView.querySelectorAll(".ur-tactic-card, .hand-card, .battle-card"));
-
-      targets.forEach((cardEl, idx) => {
-        const matched = matchCardForElement(cardEl, idx);
-        if (!matched) return;
-
-        const trueRarity = getTrueRarityLabel(matched);
-        if (!trueRarity || trueRarity === "UR") return; // 本物のURはそのまま維持
-
-        // SSR / SR / R なのにUR枠が付いていれば解除
-        cardEl.classList.remove("ur-tactic-card", "ur-card", "is-ur", "rarity-ur");
-
-        // カード内の「UR」バッジを本来のレア度（SSR等）へ修正
-        const badges = Array.from(cardEl.querySelectorAll(".ur-badge, span, div")).filter(el => {
-          if (el.children.length > 0) return false;
-          const t = (el.textContent || "").trim();
-          return el.classList.contains("ur-badge") || /^(?:🌌\s*)?UR$/i.test(t);
+      const uidMap = new Map();
+      [btl.hand, btl.queue, btl.playQueue].forEach(arr => {
+        if (!Array.isArray(arr)) return;
+        arr.forEach(c => {
+          if (c && c.uid != null) uidMap.set(String(c.uid), c);
         });
+      });
 
-        badges.forEach(b => {
-          b.classList.remove("ur-badge");
-          b.textContent = trueRarity;
-          if (trueRarity === "SSR") {
-            b.style.background = "linear-gradient(135deg, #f59e0b, #fbbf24)";
-            b.style.color = "#1f2937";
-            b.style.borderColor = "#fde68a";
-          } else if (trueRarity === "SR") {
-            b.style.background = "linear-gradient(135deg, #3b82f6, #06b6d4)";
-            b.style.color = "#ffffff";
-            b.style.borderColor = "#93c5fd";
-          } else {
-            b.style.background = "#10b981";
-            b.style.color = "#ffffff";
-            b.style.borderColor = "#6ee7b7";
+      const cardEls = Array.from(battleView.querySelectorAll(".tcg-card[data-uid]"));
+      cardEls.forEach(cardEl => {
+        const uid = cardEl.getAttribute("data-uid");
+        if (!uid) return;
+        const cardObj = uidMap.get(String(uid));
+        if (!cardObj) return;
+
+        const master = findMasterTacticCard(cardObj);
+        if (!master) return; // 隊員固有カードには一切触れない
+
+        const isUr = evaluateTacticIsUr(master);
+        if (isUr === null) return;
+
+        const badge = cardEl.querySelector(".tcg-rar-badge");
+        if (isUr) {
+          cardEl.classList.add("ur-tactic-card");
+          if (badge) {
+            badge.classList.add("ur-badge");
+            if (badge.textContent.trim() !== "UR") badge.textContent = "UR";
+            badge.style.background = "";
+            badge.style.color = "";
+            badge.style.borderColor = "";
           }
-        });
+        } else {
+          const trueRar = String(master.rarity || "SSR").toUpperCase();
+          cardEl.classList.remove("ur-tactic-card", "ur-card", "is-ur", "rarity-ur");
+          if (badge) {
+            badge.classList.remove("ur-badge");
+            if (badge.textContent.trim() !== trueRar) badge.textContent = trueRar;
+            badge.style.background = "";
+            badge.style.color = "";
+            badge.style.borderColor = "";
+          }
+        }
       });
     } finally {
       _isFixingHand = false;
@@ -2595,38 +2558,69 @@
   }
 
   function installFix015() {
-    if (typeof window.isUrCard === "function" && !window.isUrCard._hf015Hooked) {
+    // 1. isUrCard：戦術カードが渡されたときだけ仮の charId を外して判定させる
+    if (typeof window.isUrCard === "function" && !window.isUrCard._hf015v2Hooked) {
       window._hf015OrigIsUrCard = window.isUrCard;
-      const wrapped = function(cardOrId) {
-        return isTrulyUrCard(cardOrId);
+      const wrappedIsUr = function(cardOrId) {
+        const clean = makeCleanTacticMaster(cardOrId);
+        if (clean) return window._hf015OrigIsUrCard.call(this, clean);
+        return window._hf015OrigIsUrCard.apply(this, arguments);
       };
-      wrapped._hf015Hooked = true;
-      window.isUrCard = wrapped;
+      wrappedIsUr._hf015v2Hooked = true;
+      window.isUrCard = wrappedIsUr;
+      try { isUrCard = wrappedIsUr; } catch (_) {}
     }
 
-    ["patchBattleHandUrCards", "renderBattleHand", "renderBattleHUD", "renderBattleUI", "startBattle"].forEach(fnName => {
-      if (typeof window[fnName] === "function" && !window[fnName]._hf015Hooked) {
+    if (window.MF_UR && typeof window.MF_UR.isUrCard === "function" && !window.MF_UR.isUrCard._hf015v2Hooked) {
+      window._hf015OrigMfUrCard = window.MF_UR.isUrCard;
+      const wrappedMfUr = function(cardOrId) {
+        const clean = makeCleanTacticMaster(cardOrId);
+        if (clean) return window._hf015OrigMfUrCard.call(this, clean);
+        return window._hf015OrigMfUrCard.apply(this, arguments);
+      };
+      wrappedMfUr._hf015v2Hooked = true;
+      window.MF_UR.isUrCard = wrappedMfUr;
+    }
+
+    // 2. patchBattleHandUrCards：実行中だけ戦術カードの仮 charId を退避してから判定させる
+    if (typeof window.patchBattleHandUrCards === "function" && !window.patchBattleHandUrCards._hf015v2Hooked) {
+      const origPatch = window.patchBattleHandUrCards;
+      const wrappedPatch = function() {
+        const saved = new Map();
+        if (typeof btl !== "undefined" && Array.isArray(btl?.hand)) {
+          btl.hand.forEach(c => {
+            if (c && Object.prototype.hasOwnProperty.call(c, "charId") && findMasterTacticCard(c)) {
+              saved.set(c, c.charId);
+              delete c.charId;
+            }
+          });
+        }
+        try {
+          return origPatch.apply(this, arguments);
+        } finally {
+          saved.forEach((cid, c) => { c.charId = cid; });
+          syncBattleHandTacticBadges();
+        }
+      };
+      wrappedPatch._hf015v2Hooked = true;
+      window.patchBattleHandUrCards = wrappedPatch;
+      try { patchBattleHandUrCards = wrappedPatch; } catch (_) {}
+    }
+
+    // 3. バトル手札描画の直後に同期
+    ["renderBattleHUD", "renderBattleHand", "renderBattleUI", "startBattle"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._hf015v2Hooked) {
         const orig = window[fnName];
         window[fnName] = function() {
           const r = orig.apply(this, arguments);
-          setTimeout(fixBattleHandBadges, 20);
+          setTimeout(syncBattleHandTacticBadges, 15);
           return r;
         };
-        window[fnName]._hf015Hooked = true;
+        window[fnName]._hf015v2Hooked = true;
       }
     });
 
-    if (!document._hf015HandObs && typeof MutationObserver !== "undefined") {
-      const obs = new MutationObserver(() => {
-        if (_isFixingHand) return;
-        if (_handObsTimer) clearTimeout(_handObsTimer);
-        _handObsTimer = setTimeout(fixBattleHandBadges, 35);
-      });
-      obs.observe(document.body, { childList: true, subtree: true });
-      document._hf015HandObs = obs;
-    }
-
-    fixBattleHandBadges();
+    syncBattleHandTacticBadges();
   }
 
   const boot = () => { installFix015(); setTimeout(installFix015, 350); };
