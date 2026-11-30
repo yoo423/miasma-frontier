@@ -206,12 +206,12 @@ const WIKI_COMPLETE_DB = [
     id: "wiki_raid",
     cat: "endgame",
     badge: "レイド",
-    title: "☄️ 極限レイド（5Tスコアアタック＆隠しランク12種）",
+    title: "☄️ 極限レイド（5Tスコアアタック＆隠しランク）",
     html: `
       <ul style="padding-left:18px; margin:4px 0; line-height:1.6;">
         <li><strong>1日3回・EN消費なし</strong>：日替わり全7大ボスに対し、5ターンで叩き出した総ダメージで評価が決まります。</li>
         <li><strong>基本5ランク</strong>：C / B / A / S / SS（220,000 DMG〜）。</li>
-        <li><strong>未知の隠しランク12種</strong>：SSを超えた先（40万DMG〜1,100万DMG）に <strong>SSS・EX・EX+・Z・ZZ・Ω・Ω+・APEX・MYTH・∞・ORIGIN・ZERO-BREAKER</strong> が隠されています。初発見ごとに豪華な💎結晶石＋💠クレスト＋限定称号が解放されます！</li>
+        <li><strong>未知の隠しランク</strong>：SSを超えた先（40万DMG〜1,100万DMG）に加え、隠しランクがあります。初発見ごとに豪華な💎結晶石＋💠クレスト＋限定称号が解放されます！</li>
       </ul>
     `
   }
