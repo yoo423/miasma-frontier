@@ -1,7 +1,5 @@
 // =========================================================
-// 🏆 イベント限定エンドコンテンツ『極限特別作戦』＆ イベントオンラインランキング
-//   ・累計イベントPtランキング / 極限深度ランキング（イベントごとに自動切替）
-//   ・イベント主ボスの無限深度チャレンジ（DEPTH 1〜∞）
+// 🏆 イベント限定エンドコンテンツ『極限特別作戦』＆ イベントランキング（EXタブ限定）
 // =========================================================
 (function installEventEndgameAndRanking() {
   const LS_CACHED_URL = "mf_dot_firebase_url_v1";
@@ -13,6 +11,7 @@
   let evRankUnread = false;
   let evRankLatestSig = "";
   let evRankLoading = false;
+  let _evObsTimer = null;
 
   function esc(s) {
     if (typeof escapeHtml === "function") return escapeHtml(s);
@@ -78,9 +77,6 @@
     return 0;
   }
 
-  // =========================================================
-  // 現在開催中イベントの安全な取得・進捗読み書き
-  // =========================================================
   function getActiveEventSafe() {
     try {
       if (typeof window.getCurrentActiveEvent === "function") {
@@ -102,20 +98,14 @@
     };
   }
 
-  // state.eventProgress が「イベントIDごとのマップ」でも「単一オブジェクト」でも安全に取得
   function getEventProgObj(evId) {
     if (typeof state === "undefined" || !state) return null;
     if (!state.eventProgress || typeof state.eventProgress !== "object") {
       state.eventProgress = {};
     }
     const ep = state.eventProgress;
-    if (ep[evId] && typeof ep[evId] === "object") {
-      return ep[evId];
-    }
-    if (
-      Object.prototype.hasOwnProperty.call(ep, "points") ||
-      Object.prototype.hasOwnProperty.call(ep, "medals")
-    ) {
+    if (ep[evId] && typeof ep[evId] === "object") return ep[evId];
+    if (Object.prototype.hasOwnProperty.call(ep, "points") || Object.prototype.hasOwnProperty.call(ep, "medals")) {
       if (!ep.eventId || ep.eventId === evId) return ep;
     }
     ep[evId] = { points: 0, medals: 0, clearedStories: [], clearedEx: [], boughtCounts: {} };
@@ -139,12 +129,7 @@
     if (typeof state === "undefined" || !state) return null;
     state.eventEndgame = state.eventEndgame || {};
     if (!state.eventEndgame[evId]) {
-      state.eventEndgame[evId] = {
-        bestDepth: 0,
-        bestTurns: 0,
-        totalClears: 0,
-        claimedDepth: 0
-      };
+      state.eventEndgame[evId] = { bestDepth: 0, bestTurns: 0, totalClears: 0, claimedDepth: 0 };
     }
     return state.eventEndgame[evId];
   }
@@ -158,7 +143,6 @@
     return [];
   }
 
-  // 開催中イベントの主ボスID・表示名を自動特定
   function resolveEventEndgameBoss(ev) {
     const enemies = getAllEnemiesSafe();
     const byId = id => enemies.find(e => e && e.id === id) || null;
@@ -180,16 +164,9 @@
 
     for (const c of candidates) {
       const found = byId(c.id);
-      if (found) {
-        return {
-          id: found.id,
-          name: c.name || found.name,
-          emoji: found.emoji || "👑"
-        };
-      }
+      if (found) return { id: found.id, name: c.name || found.name, emoji: found.emoji || "👑" };
     }
 
-    // 12月イベント等のフォールバック
     const month = new Date().getMonth() + 1;
     const monthFallback = {
       12: { id: "radiant_mammoth", fallbackId: "glacial_mammoth", name: "極限・聖夜の蒼氷マンモス", emoji: "🦣" },
@@ -206,7 +183,6 @@
       : { id: "glacial_mammoth", name: "極限・蒼氷マンモス", emoji: "🦣" };
   }
 
-  // イベント適性隊員（ボーナス対象）の編成人数を判定
   function countEventBonusCharsInParty(ev) {
     const party = Array.isArray(state?.party) ? state.party.filter(Boolean) : [];
     const bonusSet = new Set();
@@ -219,9 +195,7 @@
       }
     });
     if (ev?.pickupCharId) bonusSet.add(ev.pickupCharId);
-    if (bonusSet.size === 0 && new Date().getMonth() + 1 === 12) {
-      bonusSet.add("mikoto");
-    }
+    if (bonusSet.size === 0 && new Date().getMonth() + 1 === 12) bonusSet.add("mikoto");
     return party.filter(id => bonusSet.has(id)).length;
   }
 
@@ -243,8 +217,31 @@
     };
   }
 
+  // イベント画面で「EX」タブが開かれているか厳密判定
+  function isEventExTabActive() {
+    try {
+      if (typeof currentEventSubTab !== "undefined") {
+        return String(currentEventSubTab) === "ex";
+      }
+      if (typeof window.currentEventSubTab !== "undefined") {
+        return String(window.currentEventSubTab) === "ex";
+      }
+    } catch (_) {}
+
+    const tabsWrap = document.getElementById("ev-tabs-wrap") || document.getElementById("view-event");
+    if (!tabsWrap) return false;
+    const btns = Array.from(tabsWrap.querySelectorAll("button"));
+    const exBtn = btns.find(b => {
+      const txt = (b.textContent || "").trim();
+      const oc = b.getAttribute("onclick") || "";
+      return /EX/i.test(txt) || /['"]ex['"]/.test(oc);
+    });
+    if (!exBtn) return false;
+    return exBtn.classList.contains("btn-primary") || exBtn.classList.contains("active") || exBtn.classList.contains("btn-accent2");
+  }
+
   // =========================================================
-  // PART 1: 🔥 イベント限定エンドコンテンツ『極限特別作戦・深度討伐』
+  // PART 1: 🔥 イベント限定・極限特別作戦（深度討伐）
   // =========================================================
   function startEventEndgameBattle(depthInput) {
     const ev = getActiveEventSafe();
@@ -274,7 +271,6 @@
     };
 
     const titleText = `🔥 極限特別作戦 DEPTH ${depth}${spec.isMilestone ? "【深層主】" : ""}`;
-
     document.querySelectorAll(".modal-overlay.active, .modal.active").forEach(m => m.classList.remove("active"));
 
     if (typeof window.switchView === "function") {
@@ -320,7 +316,6 @@
       btl.eventEndgameDepth = depth;
       btl.eventEndgameId = ev.id;
 
-      // 敵HPは満タン保証、名前へ深度を反映
       const realMaxHp = Number(btl.maxHp || btl.enemy?.maxHp || 0);
       if (realMaxHp > 0) {
         btl.maxHp = realMaxHp;
@@ -334,7 +329,6 @@
       if (btl.enemy) btl.enemy.name = dispName;
       btl.enemyName = dispName;
 
-      // イベント適性隊員の攻撃力ボーナスを適用
       if (atkBonusMult > 1 && Array.isArray(btl.members)) {
         btl.members.forEach(m => {
           if (typeof m.atk === "number") m.atk = Math.round(m.atk * atkBonusMult);
@@ -406,22 +400,22 @@
       }, 260);
     }
 
-    // オンライン接続済みならイベントランキングへ自動送信
     submitEventRankingScore(true);
     setTimeout(injectEventEndgameUI, 150);
   }
 
   // =========================================================
-  // PART 2: 🏆 イベントオンラインランキング（Firebase 連動）
+  // PART 2: 🏆 イベントオンラインランキング通信
   // =========================================================
   function buildMyEventRankRecord(ev) {
-    const save = ensureEventEndgameSave(ev.id) || { bestDepth: 0, bestTurns: 0 };
+    const targetEv = ev || getActiveEventSafe();
+    const save = ensureEventEndgameSave(targetEv.id) || { bestDepth: 0, bestTurns: 0 };
     return {
       uid: getOrCreateUid(),
       name: getPlayerName(),
       title: getPlayerTitle(),
       pioneerLv: getPlayerLevel(),
-      eventPoints: getCurrentEventPoints(ev.id),
+      eventPoints: getCurrentEventPoints(targetEv.id),
       bestDepth: Number(save.bestDepth || 0),
       bestTurns: Number(save.bestTurns || 0),
       partyPower: getPartyPowerSafe(),
@@ -430,6 +424,7 @@
   }
 
   async function fetchEventRankingList(evId, silent = false) {
+    const targetId = evId || getActiveEventSafe().id;
     const baseUrl = getFirebaseBaseUrl();
     const myRec = buildMyEventRankRecord(getActiveEventSafe());
     if (!baseUrl) {
@@ -439,20 +434,14 @@
 
     if (!silent) evRankLoading = true;
     try {
-      const res = await fetch(`${baseUrl}/eventRanking/${encodeURIComponent(evId)}.json?t=${Date.now()}`, { cache: "no-store" });
+      const res = await fetch(`${baseUrl}/eventRanking/${encodeURIComponent(targetId)}.json?t=${Date.now()}`, { cache: "no-store" });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       const rows = (data && typeof data === "object")
         ? Object.values(data).filter(r => r && r.uid)
         : [];
-
-      // 自分がまだ未登録ならローカル表示用に仮追加
-      if (!rows.some(r => String(r.uid) === String(myRec.uid))) {
-        rows.push(myRec);
-      }
       evRankCache = rows;
 
-      // 新着通知判定
       const myUid = String(myRec.uid);
       const sig = rows
         .filter(r => String(r.uid) !== myUid)
@@ -461,7 +450,7 @@
         .join("|");
       evRankLatestSig = sig;
 
-      const lsKey = LS_EV_RANK_SIG_PREFIX + evId;
+      const lsKey = LS_EV_RANK_SIG_PREFIX + targetId;
       const seenSig = localStorage.getItem(lsKey);
       if (seenSig === null) {
         localStorage.setItem(lsKey, sig);
@@ -470,9 +459,9 @@
         evRankUnread = true;
       }
       applyEventRankingRedDot();
+      window.MF_RANKING_HUB?.refreshDots?.();
       return evRankCache;
     } catch (_) {
-      if (evRankCache.length === 0) evRankCache = [myRec];
       return evRankCache;
     } finally {
       evRankLoading = false;
@@ -500,9 +489,7 @@
         showToast?.("🏆 イベントランキングへ記録を登録・更新しました！");
       }
       await fetchEventRankingList(ev.id, true);
-      if (document.getElementById("modal-event-ranking")?.classList.contains("active")) {
-        renderEventRankingModalContent();
-      }
+      window.MF_RANKING_HUB?.renderIfVisible?.();
       return true;
     } catch (_) {
       if (!silent) {
@@ -512,176 +499,25 @@
     }
   }
 
-  function formatShortDate(ts) {
-    if (!ts) return "";
-    const d = new Date(ts);
-    if (Number.isNaN(d.getTime())) return "";
-    return `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  }
-
-  function sortEventRankingRows(rows, tab) {
-    const list = [...rows];
-    if (tab === "depth") {
-      list.sort((a, b) => {
-        const diffD = Number(b.bestDepth || 0) - Number(a.bestDepth || 0);
-        if (diffD !== 0) return diffD;
-        const tA = Number(a.bestTurns || 999);
-        const tB = Number(b.bestTurns || 999);
-        if (tA !== tB) return tA - tB;
-        return Number(b.partyPower || 0) - Number(a.partyPower || 0);
-      });
-    } else {
-      list.sort((a, b) => {
-        const diffP = Number(b.eventPoints || 0) - Number(a.eventPoints || 0);
-        if (diffP !== 0) return diffP;
-        return Number(b.bestDepth || 0) - Number(a.bestDepth || 0);
-      });
-    }
-    return list;
-  }
-
-  function ensureEventRankingModal() {
-    let modal = document.getElementById("modal-event-ranking");
-    if (!modal) {
-      modal = document.createElement("div");
-      modal.id = "modal-event-ranking";
-      modal.className = "modal-overlay";
-      modal.style.zIndex = "1250";
-      modal.onclick = () => closeEventRankingModal();
-      modal.innerHTML = `<div id="modal-event-ranking-box" class="modal-box" onclick="event.stopPropagation()" style="max-height:85dvh; overflow-y:auto;"></div>`;
-      document.body.appendChild(modal);
-    }
-    return modal;
-  }
-
-  function renderEventRankingModalContent() {
-    const box = document.getElementById("modal-event-ranking-box");
-    if (!box) return;
-
-    const ev = getActiveEventSafe();
-    const myRec = buildMyEventRankRecord(ev);
-    const connected = !!getFirebaseBaseUrl();
-    const sorted = sortEventRankingRows(evRankCache.length ? evRankCache : [myRec], evRankTab);
-    const myIdx = sorted.findIndex(r => String(r.uid) === String(myRec.uid));
-    const myRankNum = myIdx >= 0 ? myIdx + 1 : "-";
-
-    const tabLabel = evRankTab === "depth" ? "極限特別作戦 最高到達深度" : "イベント累計功績Pt";
-    const myValText = evRankTab === "depth"
-      ? `DEPTH ${myRec.bestDepth}${myRec.bestTurns > 0 ? `（${myRec.bestTurns}T）` : ""}`
-      : `${myRec.eventPoints.toLocaleString()} Pt`;
-
-    const medalIcon = i => i === 0 ? "🥇" : (i === 1 ? "🥈" : (i === 2 ? "🥉" : `#${i + 1}`));
-
-    const rowsHtml = sorted.slice(0, 50).map((r, i) => {
-      const isMe = String(r.uid) === String(myRec.uid);
-      const valDisp = evRankTab === "depth"
-        ? `DEPTH ${Number(r.bestDepth || 0)}${Number(r.bestTurns || 0) > 0 ? `<span style="font-size:9.5px; color:var(--muted);"> (${r.bestTurns}T)</span>` : ""}`
-        : `${Number(r.eventPoints || 0).toLocaleString()} Pt`;
-
-      return `
-        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 9px; margin-bottom:6px; border-radius:10px; border:1.5px solid ${isMe ? "#10b981" : "var(--border)"}; background:${isMe ? "rgba(16,185,129,0.12)" : "var(--surface-sub)"}; text-align:left;">
-          <div style="display:flex; align-items:center; gap:8px; min-width:0;">
-            <span style="font-size:${i < 3 ? "16px" : "12px"}; font-weight:900; width:26px; text-align:center; flex-shrink:0;">${medalIcon(i)}</span>
-            <div style="min-width:0;">
-              <div style="font-size:12px; font-weight:900; display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
-                <span>${esc(r.name || "隊長")}</span>
-                ${isMe ? `<span class="tag" style="background:#10b981; color:#fff; font-size:9px;">YOU</span>` : ""}
-              </div>
-              <div style="font-size:9.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-                開拓Lv.${Number(r.pioneerLv || 1)} ｜ ${esc(r.title || "")}
-              </div>
-            </div>
-          </div>
-          <div style="text-align:right; flex-shrink:0;">
-            <div style="font-size:13px; font-weight:900; color:#d97706;">${valDisp}</div>
-            <div style="font-size:9px; color:var(--muted);">${formatShortDate(r.updatedAt)}</div>
-          </div>
-        </div>
-      `;
-    }).join("");
-
-    box.innerHTML = `
-      <div class="top-row" style="margin-bottom:6px;">
-        <strong style="font-size:14.5px;">🏆 イベントランキング</strong>
-        <button class="btn-xs" onclick="closeEventRankingModal()">閉じる ✕</button>
-      </div>
-      <div style="font-size:10.5px; color:var(--muted); text-align:left; margin-bottom:7px;">
-        対象イベント：<strong>${esc(ev.title || ev.id)}</strong>
-      </div>
-
-      ${!connected ? `
-        <div style="padding:7px 9px; margin-bottom:7px; border-radius:8px; background:rgba(245,158,11,0.16); border:1px solid #f59e0b; font-size:10.5px; text-align:left;">
-          オンライン接続待機中です。極限作戦のランキングを一度開くか通信状態をご確認ください。
-        </div>
-      ` : ""}
-
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:8px;">
-        <button class="btn-xs ${evRankTab === "points" ? "btn-primary" : ""}" style="padding:7px 4px; font-size:11.5px;" onclick="switchEventRankingTab('points')">
-          ✨ 累計イベントPt
-        </button>
-        <button class="btn-xs ${evRankTab === "depth" ? "btn-primary" : ""}" style="padding:7px 4px; font-size:11.5px;" onclick="switchEventRankingTab('depth')">
-          🔥 極限深度
-        </button>
-      </div>
-
-      <div class="card" style="padding:9px; margin-bottom:9px; border:1.5px solid #10b981; background:rgba(16,185,129,0.08); text-align:left;">
-        <div class="top-row" style="margin-bottom:4px;">
-          <strong style="font-size:11.5px;">${tabLabel}</strong>
-          <span class="tag" style="background:#10b981; color:#fff; font-weight:900;">現在：${myRankNum}位 / ${sorted.length}人</span>
-        </div>
-        <div style="font-size:12px; font-weight:900; margin-bottom:7px;">
-          あなた（${esc(myRec.name)}）：<span style="color:#0d9488;">${myValText}</span>
-        </div>
-        <div style="display:grid; grid-template-columns:1.25fr 1fr; gap:6px;">
-          <button class="btn-xs btn-accent2" style="padding:7px;" onclick="evSubmitEventRanking()">
-            🚀 自分の記録を登録・更新
-          </button>
-          <button class="btn-xs btn-primary" style="padding:7px;" onclick="evRefreshEventRanking()">
-            🔄 最新を取得
-          </button>
-        </div>
-      </div>
-
-      <div>
-        ${evRankLoading ? `<div style="padding:18px; font-size:11.5px; color:var(--muted);">ランキングを読み込み中……</div>` : rowsHtml}
-      </div>
-    `;
-  }
-
-  async function openEventRankingModal(defaultTab) {
-    if (defaultTab === "points" || defaultTab === "depth") evRankTab = defaultTab;
+  function markEventRankingSeen() {
     const ev = getActiveEventSafe();
     evRankUnread = false;
     if (evRankLatestSig !== "") {
       localStorage.setItem(LS_EV_RANK_SIG_PREFIX + ev.id, evRankLatestSig);
     }
     applyEventRankingRedDot();
-
-    const modal = ensureEventRankingModal();
-    modal.classList.add("active");
-    if (typeof playSfx === "function") playSfx("switch");
-    renderEventRankingModalContent();
-
-    await fetchEventRankingList(ev.id, false);
-    renderEventRankingModalContent();
+    window.MF_RANKING_HUB?.refreshDots?.();
   }
 
-  function closeEventRankingModal() {
-    document.getElementById("modal-event-ranking")?.classList.remove("active");
-  }
-
-  function switchEventRankingTab(tab) {
-    evRankTab = tab === "depth" ? "depth" : "points";
-    if (typeof playSfx === "function") playSfx("tap");
-    renderEventRankingModalContent();
-  }
-
-  async function evRefreshEventRanking() {
-    const ev = getActiveEventSafe();
-    if (typeof playSfx === "function") playSfx("tap");
-    await fetchEventRankingList(ev.id, false);
-    renderEventRankingModalContent();
-    showToast?.("🔄 最新のイベントランキングを取得しました");
+  function openEventRankingModal(defaultTab) {
+    if (defaultTab === "points" || defaultTab === "depth") evRankTab = defaultTab;
+    markEventRankingSeen();
+    // 統合ランキングページが利用可能ならそのままイベント部門を開く
+    if (typeof window.openRankingHubPage === "function") {
+      window.openRankingHubPage("event", evRankTab);
+      return;
+    }
+    showToast?.("ランキングページを読み込み中です");
   }
 
   function applyEventRankingRedDot() {
@@ -702,12 +538,20 @@
   }
 
   // =========================================================
-  // PART 3: 🖥️ イベント画面（#view-event）への自然な統合描画
+  // PART 3: 🖥️ EXタブを開いている時だけイベントランキング＆極限特別作戦を表示
   // =========================================================
   function injectEventEndgameUI() {
     const view = document.getElementById("view-event");
-    if (!view || typeof state === "undefined" || !state) return;
+   if (!view || typeof state === "undefined" || !state) return;
 
+    // EXタブ以外では一切表示しない
+    if (!isEventExTabActive()) {
+      document.getElementById("ev-online-ranking-wrap")?.remove();
+      document.getElementById("ev-endgame-challenge-card")?.remove();
+      return;
+    }
+
+    const evBody = document.getElementById("ev-body") || view;
     const ev = getActiveEventSafe();
     const save = ensureEventEndgameSave(ev.id);
     const pts = getCurrentEventPoints(ev.id);
@@ -716,36 +560,42 @@
     const nextSpec = calcDepthSpec(nextDepth);
     const bonusCount = countEventBonusCharsInParty(ev);
 
-    // 1. イベントランキングボタン（イベント画面上部に配置）
+    // 1. イベントランキングボタン（EXタブの先頭に配置）
     let rankWrap = document.getElementById("ev-online-ranking-wrap");
+    if (rankWrap && rankWrap.parentElement !== evBody) {
+      rankWrap.remove();
+      rankWrap = null;
+    }
     if (!rankWrap) {
       rankWrap = document.createElement("div");
       rankWrap.id = "ev-online-ranking-wrap";
       rankWrap.style.cssText = "margin-bottom:8px;";
-      const firstChild = view.firstElementChild;
-      if (firstChild && firstChild.nextSibling) view.insertBefore(rankWrap, firstChild.nextSibling);
-      else view.prepend(rankWrap);
+      evBody.prepend(rankWrap);
     }
 
     const rankSig = `${ev.id}:${pts}:${save.bestDepth}`;
     if (rankWrap.dataset.sig !== rankSig) {
       rankWrap.dataset.sig = rankSig;
       rankWrap.innerHTML = `
-        <button id="btn-event-online-ranking" class="btn-accent2" style="width:100%; padding:10px 12px; font-size:12.5px; font-weight:900; border:2px solid #ffd13b; box-shadow:0 3px 10px rgba(255,209,59,0.25);" onclick="openEventRankingModal()">
-          🏆 イベントオンラインランキング（累計Pt：${pts.toLocaleString()} ／ 最高DEPTH ${save.bestDepth}）
+        <button id="btn-event-online-ranking" class="btn-accent2" style="width:100%; padding:10px 12px; font-size:12.5px; font-weight:900; border:2px solid #ffd13b; box-shadow:0 3px 10px rgba(255,209,59,0.25);" onclick="openEventRankingModal('points')">
+          🏆 イベントランキング（累計Pt：${pts.toLocaleString()} ／ 最高DEPTH ${save.bestDepth}）
         </button>
       `;
     }
     applyEventRankingRedDot();
 
-    // 2. イベント限定エンドコンテンツカード（イベント画面下部に配置）
+    // 2. イベント限定エンドコンテンツカード（EXタブの末尾に配置）
     let egCard = document.getElementById("ev-endgame-challenge-card");
+    if (egCard && egCard.parentElement !== evBody) {
+      egCard.remove();
+      egCard = null;
+    }
     if (!egCard) {
       egCard = document.createElement("div");
       egCard.id = "ev-endgame-challenge-card";
       egCard.className = "card";
       egCard.style.cssText = "margin-top:10px; padding:11px; border:2px solid #f43f5e; background:linear-gradient(135deg, rgba(244,63,94,0.14), rgba(14,165,233,0.14)); text-align:left;";
-      view.appendChild(egCard);
+      evBody.appendChild(egCard);
     }
 
     const egSig = `${ev.id}:${save.bestDepth}:${save.bestTurns}:${bonusCount}:${boss.id}`;
@@ -798,7 +648,7 @@
   }
 
   // =========================================================
-  // PART 4: フック登録
+  // PART 4: フック登録＆統合ランキングページ向けAPI公開
   // =========================================================
   function installHooks() {
     if (typeof window.finishBattle === "function" && !window.finishBattle._evEgHooked) {
@@ -807,9 +657,7 @@
         const isEvEg = !!(activeEventRun && activeEventRun.active && typeof btl !== "undefined" && btl && btl.isEventEndgame);
         const turns = isEvEg ? Number(btl.turn || btl.turns || 1) : 0;
         const r = origFin.apply(this, arguments);
-        if (isEvEg) {
-          handleEventEndgameBattleEnd(!!isWin, turns);
-        }
+        if (isEvEg) handleEventEndgameBattleEnd(!!isWin, turns);
         return r;
       };
       window.finishBattle._evEgHooked = true;
@@ -820,28 +668,38 @@
         const orig = window[fnName];
         window[fnName] = function() {
           const r = orig.apply(this, arguments);
-          if (activeEventRun && (typeof btl === "undefined" || !btl || btl.finished)) {
-            activeEventRun = null;
-          }
+          if (activeEventRun && (typeof btl === "undefined" || !btl || btl.finished)) activeEventRun = null;
           return r;
         };
         window[fnName]._evEgCleanup = true;
       }
     });
 
-    ["renderEventView", "switchView"].forEach(fnName => {
+    ["renderEventView", "renderEventExList", "switchView"].forEach(fnName => {
       if (typeof window[fnName] === "function" && !window[fnName]._evEgHooked) {
         const orig = window[fnName];
         window[fnName] = function(arg) {
           const r = orig.apply(this, arguments);
           if (fnName !== "switchView" || arg === "event") {
-            setTimeout(injectEventEndgameUI, 45);
+            setTimeout(injectEventEndgameUI, 35);
           }
           return r;
         };
         window[fnName]._evEgHooked = true;
       }
     });
+
+    // イベント内のタブ切替（#ev-body / #ev-tabs-wrap の変化）を即座に検知
+    if (!document._evExTabObs && typeof MutationObserver !== "undefined") {
+      const obs = new MutationObserver(() => {
+        const evView = document.getElementById("view-event");
+        if (!evView || evView.offsetParent === null) return;
+        if (_evObsTimer) clearTimeout(_evObsTimer);
+        _evObsTimer = setTimeout(injectEventEndgameUI, 40);
+      });
+      obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+      document._evExTabObs = obs;
+    }
 
     if (!window._evRankPollingStarted) {
       window._evRankPollingStarted = true;
@@ -856,10 +714,17 @@
 
   window.evStartEndgameDepth = startEventEndgameBattle;
   window.openEventRankingModal = openEventRankingModal;
-  window.closeEventRankingModal = closeEventRankingModal;
-  window.switchEventRankingTab = switchEventRankingTab;
   window.evSubmitEventRanking = () => submitEventRankingScore(false);
-  window.evRefreshEventRanking = evRefreshEventRanking;
+  window.MF_EVENT_RANKING = {
+    getActiveEventSafe,
+    buildMyEventRankRecord,
+    fetchEventRankingList,
+    submitEventRankingScore,
+    markEventRankingSeen,
+    getCache: () => evRankCache,
+    isLoading: () => evRankLoading,
+    isUnread: () => evRankUnread
+  };
 
   const boot = () => {
     installHooks();
