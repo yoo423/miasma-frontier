@@ -3430,7 +3430,7 @@
           </div>
         </div>
 
-        <button class="btn-xs" style="width:100%; padding:9px; font-size:11.5px; font-weight:900;" onclick="pvpStartAiPractice()">🤖 戦術シミュレーターで模擬戦（新バトル画面テスト）</button>
+        <button class="btn-xs" style="width:100%; padding:9px; font-size:11.5px; font-weight:900;" onclick="pvpStartAiPractice()">🤖 戦術シミュレーターで模擬戦</button>
       `;
     }
 
