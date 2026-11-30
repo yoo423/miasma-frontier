@@ -1,5 +1,5 @@
 // =========================================================
-// ⚔️ オンライン対戦（24枚固定・元素共鳴＆相性・ランク連動VS演出・専用BGM・戦力差50〜150%）
+// ⚔️ オンライン対戦（ソロ統一TCGバトルUI・24枚固定・元素共鳴＆相性・VS演出・専用BGM・戦力差50〜150%）
 // 🪪 指揮官IDカード（OPERATOR PASS形式・自動同期）＆ フレンド申請
 // 🃏 アリーナ画面内 対戦専用24枚デッキ＆詳細確認モーダル
 // =========================================================
@@ -35,7 +35,6 @@
     earth: { icon: "🪨", name: "岩", resName: "磐石の共鳴" }
   };
 
-  // 6元素共鳴の固有効果＆相性サイクル（🔥＞❄️＞🌪️＞🪨＞⚡＞💧＞🔥 ／ ✨四元素は等倍）
   const RESONANCE_DEFS = {
     fire:    { key: "fire",    icon: "🔥", name: "紅蓮の共鳴",     color: "#ef4444", beats: "ice",   weakTo: "water", desc: "攻撃力 +10%",                   stats: { atk: 0.10 } },
     ice:     { key: "ice",     icon: "❄️", name: "極氷の共鳴",     color: "#38bdf8", beats: "wind",  weakTo: "fire",  desc: "防御力 +8% ／ 防壁効果 +12%",   stats: { def: 0.08, shield: 0.12 } },
@@ -59,6 +58,7 @@
   let profileCache = {};
   let lastProfilePublishAt = 0;
   let lastProfileSig = "";
+  let _lastSocialSig = "";
 
   let pvpRankCache = [];
   let pvpRankLoading = false;
@@ -186,34 +186,25 @@
       step += 1;
     }
 
-    // ランク帯に応じて豪華になるVS開幕ファンファーレ
     function playVsFanfare(rankLevel = 1) {
       if (muted) return;
       const ac = getCtx();
       if (!ac) return;
       const t0 = ac.currentTime + 0.03;
-
-      // 重低音スラム
       playNoteAt(ac, t0, 110, "sine", 0.35, 0.22);
       playNoteAt(ac, t0 + 0.18, 73.42, "sawtooth", 0.45, 0.12);
 
       if (rankLevel <= 1) {
-        // ブロンズ・シルバー：シャープな2音インパクト
         playNoteAt(ac, t0 + 0.16, 440, "triangle", 0.25, 0.10);
         playNoteAt(ac, t0 + 0.30, 587.33, "triangle", 0.45, 0.12);
       } else if (rankLevel <= 3) {
-        // ゴールド・プラチナ：上昇アルペジオ＋和音
-        [440, 554.37, 659.25, 880].forEach((f, i) => {
-          playNoteAt(ac, t0 + 0.12 + i * 0.09, f, "sawtooth", 0.38, 0.075);
-        });
+        [440, 554.37, 659.25, 880].forEach((f, i) => playNoteAt(ac, t0 + 0.12 + i * 0.09, f, "sawtooth", 0.38, 0.075));
       } else if (rankLevel === 4) {
-        // ダイヤ：クリスタル輝音＋ハーモニー
         [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => {
           playNoteAt(ac, t0 + 0.08 + i * 0.075, f, "triangle", 0.55, 0.085);
           playNoteAt(ac, t0 + 0.08 + i * 0.075, f * 0.5, "sawtooth", 0.42, 0.045);
         });
       } else {
-        // マスター・グランドマスター：重厚シンセブラス＆キラキラ高音ファンファーレ
         const chord = rankLevel >= 6
           ? [293.66, 440, 587.33, 739.99, 880, 1174.66, 1479.98]
           : [293.66, 440, 587.33, 698.46, 880, 1174.66];
@@ -266,6 +257,346 @@
       isPlaying: () => playing
     };
   })();
+
+  // =========================================================
+  // 🎨 ソロ統一TCGバトルUI用CSS（#pvp-solo-arena）
+  // =========================================================
+  function ensurePvpBattleArenaStyle() {
+    if (document.getElementById("pvp-solo-arena-style")) return;
+    const st = document.createElement("style");
+    st.id = "pvp-solo-arena-style";
+    st.textContent = `
+      .pvp-arena-shell {
+        background: #0d0d17;
+        border: 2px solid #facc15;
+        border-radius: 14px;
+        padding: 10px 9px 11px;
+        color: #f8fafc;
+        text-align: left;
+        box-shadow: 0 8px 24px rgba(0,0,0,0.55);
+      }
+      .pvp-arena-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        margin-bottom: 7px;
+      }
+      .pvp-turn-pill {
+        background: #facc15;
+        color: #111827;
+        font-weight: 900;
+        font-size: 11px;
+        padding: 2px 9px;
+        border-radius: 999px;
+        flex-shrink: 0;
+      }
+      .pvp-top-btn {
+        background: #141422;
+        color: #f8fafc;
+        border: 1.5px solid #facc15;
+        border-radius: 9px;
+        padding: 4px 8px;
+        font-size: 10.5px;
+        font-weight: 900;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+      .pvp-stage-box {
+        border: 2px solid #facc15;
+        border-radius: 10px;
+        overflow: hidden;
+        background: radial-gradient(circle at 50% 45%, #1f2440 0%, #0b0d17 75%);
+        margin-bottom: 7px;
+      }
+      .pvp-hazard-bar {
+        height: 8px;
+        background: repeating-linear-gradient(-45deg, #facc15 0 10px, #111827 10px 20px);
+      }
+      .pvp-stage-inner {
+        position: relative;
+        min-height: 146px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 8px 10px;
+      }
+      .pvp-foe-portrait {
+        width: 118px;
+        height: 132px;
+        border-radius: 10px;
+        overflow: hidden;
+        border: 2px solid rgba(250,204,21,0.75);
+        box-shadow: 0 0 22px rgba(244,63,94,0.35);
+        background: #181c30;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .pvp-foe-portrait img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: top center;
+        display: block;
+      }
+      .pvp-hp-bar-track {
+        height: 11px;
+        border-radius: 999px;
+        background: #23273d;
+        border: 1px solid #3f4668;
+        overflow: hidden;
+      }
+      .pvp-hp-bar-foe {
+        height: 100%;
+        background: linear-gradient(90deg, #ef4444, #fb7185);
+        transition: width 0.25s ease;
+      }
+      .pvp-hp-bar-me {
+        height: 100%;
+        background: linear-gradient(90deg, #10b981, #34d399);
+        transition: width 0.25s ease;
+      }
+      .pvp-ex-bar-fill {
+        height: 100%;
+        background: linear-gradient(90deg, #f59e0b, #fde047);
+        transition: width 0.25s ease;
+      }
+      .pvp-shield-bar-fill {
+        height: 100%;
+        background: linear-gradient(90deg, #0ea5e9, #38bdf8);
+        transition: width 0.25s ease;
+      }
+      .pvp-foe-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        border: 1.5px solid #facc15;
+        background: #191c2e;
+        color: #fef08a;
+        font-size: 10.5px;
+        font-weight: 900;
+      }
+      .pvp-status-banner {
+        border: 1.5px solid #ec4899;
+        border-radius: 10px;
+        background: linear-gradient(90deg, rgba(236,72,153,0.20), rgba(139,92,246,0.16));
+        padding: 7px 10px;
+        margin-bottom: 7px;
+      }
+      .pvp-playmat-row {
+        display: grid;
+        grid-template-columns: 50px 1fr 1fr 1fr 50px;
+        gap: 5px;
+        margin-bottom: 6px;
+      }
+      .pvp-pile-box {
+        border: 1.5px solid #facc15;
+        border-radius: 10px;
+        background: #141728;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 6px 2px;
+        text-align: center;
+        min-height: 68px;
+      }
+      .pvp-slot-box {
+        border: 1.5px dashed #8b7b38;
+        border-radius: 10px;
+        background: rgba(25,28,46,0.72);
+        min-height: 68px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 4px 3px;
+        text-align: center;
+        cursor: pointer;
+        transition: transform 0.12s ease, border-color 0.15s ease;
+      }
+      .pvp-slot-box.filled {
+        border-style: solid;
+        border-color: #facc15;
+        background: linear-gradient(155deg, #272244, #171a2d);
+        box-shadow: 0 0 10px rgba(250,204,21,0.28);
+      }
+      .pvp-guide-strip {
+        border: 1.5px solid #facc15;
+        border-radius: 999px;
+        background: #171824;
+        color: #fde047;
+        font-size: 10.5px;
+        font-weight: 900;
+        text-align: center;
+        padding: 4px 8px;
+        margin-bottom: 7px;
+      }
+      .pvp-log-box {
+        background: #131626;
+        border: 1px solid #2b3152;
+        border-radius: 9px;
+        padding: 6px 9px;
+        font-size: 10.5px;
+        line-height: 1.48;
+        color: #e2e8f0;
+        max-height: 82px;
+        overflow-y: auto;
+        margin-bottom: 8px;
+      }
+      .pvp-action-row {
+        display: grid;
+        grid-template-columns: 1.75fr 1fr;
+        gap: 7px;
+        margin-bottom: 8px;
+      }
+      .pvp-commit-btn {
+        background: linear-gradient(90deg, #7c3aed, #a855f7, #ec4899);
+        color: #ffffff;
+        border: 2px solid #facc15;
+        border-radius: 999px;
+        padding: 9px 10px;
+        font-size: 12.5px;
+        font-weight: 900;
+        cursor: pointer;
+        box-shadow: 0 0 14px rgba(168,85,247,0.45);
+      }
+      .pvp-commit-btn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+      }
+      .pvp-reset-btn {
+        background: #141728;
+        color: #f8fafc;
+        border: 2px solid #facc15;
+        border-radius: 999px;
+        padding: 9px 8px;
+        font-size: 11.5px;
+        font-weight: 900;
+        cursor: pointer;
+      }
+      .pvp-ap-dot {
+        display: inline-block;
+        width: 11px;
+        height: 11px;
+        border-radius: 50%;
+        border: 1.5px solid #38bdf8;
+        background: radial-gradient(circle at 35% 35%, #e0f2fe, #06b6d4 60%, #0369a1);
+        box-shadow: 0 0 6px rgba(56,189,248,0.85);
+        margin-right: 3px;
+      }
+      .pvp-ap-dot.spent {
+        background: #1e293b;
+        border-color: #475569;
+        box-shadow: none;
+        opacity: 0.45;
+      }
+      .pvp-hand-tray {
+        display: flex;
+        gap: 7px;
+        overflow-x: auto;
+        padding: 6px 2px 4px;
+        scroll-snap-type: x proximity;
+      }
+      .pvp-tcg-card {
+        position: relative;
+        flex: 0 0 112px;
+        width: 112px;
+        border-radius: 11px;
+        border: 2px solid #ec4899;
+        background: linear-gradient(180deg, #1b1730 0%, #111322 100%);
+        padding: 6px 6px 5px;
+        color: #fff;
+        text-align: left;
+        cursor: pointer;
+        scroll-snap-align: start;
+        transition: transform 0.14s ease, opacity 0.14s ease, box-shadow 0.14s ease;
+        user-select: none;
+      }
+      .pvp-tcg-card.type-attack  { border-color: #ec4899; }
+      .pvp-tcg-card.type-break   { border-color: #f59e0b; }
+      .pvp-tcg-card.type-defense { border-color: #38bdf8; }
+      .pvp-tcg-card.type-support { border-color: #10b981; }
+      .pvp-tcg-card.is-ur {
+        border-color: #e879f9;
+        box-shadow: 0 0 12px rgba(232,121,249,0.55), inset 0 0 12px rgba(56,189,248,0.22);
+      }
+      .pvp-tcg-card.is-selected {
+        transform: translateY(-4px);
+        border-color: #fde047 !important;
+        box-shadow: 0 0 14px rgba(250,204,21,0.75);
+      }
+      .pvp-tcg-card.is-dim {
+        opacity: 0.45;
+      }
+      .pvp-tcg-art {
+        position: relative;
+        height: 68px;
+        border-radius: 7px;
+        overflow: hidden;
+        background: linear-gradient(155deg, #222645, #14182b);
+        border: 1px solid rgba(255,255,255,0.14);
+        margin: 4px 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .pvp-tcg-art img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        object-position: top center;
+        display: block;
+      }
+      .pvp-tcg-cost {
+        width: 19px;
+        height: 19px;
+        border-radius: 50%;
+        background: #facc15;
+        color: #111827;
+        font-size: 11px;
+        font-weight: 900;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .pvp-tcg-help {
+        width: 19px;
+        height: 19px;
+        border-radius: 5px;
+        border: 1px solid #facc15;
+        background: #141728;
+        color: #fde047;
+        font-size: 10px;
+        font-weight: 900;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        flex-shrink: 0;
+        padding: 0;
+      }
+      .pvp-tcg-rar {
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        font-size: 8.5px;
+        font-weight: 900;
+        padding: 1px 5px;
+        border-radius: 999px;
+        color: #fff;
+      }
+      .pvp-tcg-rar.ur  { background: linear-gradient(135deg,#9333ea,#ec4899,#38bdf8); border: 1px solid #fde047; }
+      .pvp-tcg-rar.ssr { background: linear-gradient(135deg,#f59e0b,#ef4444); }
+      .pvp-tcg-rar.sr  { background: #3b82f6; }
+      .pvp-tcg-rar.r   { background: #10b981; }
+    `;
+    document.head.appendChild(st);
+  }
 
   // =========================================================
   // 基本ユーティリティ ＆ 元素共鳴判定
@@ -427,9 +758,7 @@
       counts[el] = (counts[el] || 0) + 1;
     });
     const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-    if (sorted[0] && sorted[0][1] >= 2 && RESONANCE_DEFS[sorted[0][0]]) {
-      return sorted[0][0];
-    }
+    if (sorted[0] && sorted[0][1] >= 2 && RESONANCE_DEFS[sorted[0][0]]) return sorted[0][0];
     if (Object.keys(counts).length >= 4) return "rainbow";
     return "neutral";
   }
@@ -438,7 +767,6 @@
     return RESONANCE_DEFS[resKey] || RESONANCE_DEFS.neutral;
   }
 
-  // 共鳴相性判定："adv"(有利: 与ダメ+12%/被ダメ-8%) | "dis"(不利) | "even"(互角)
   function getResonanceMatchup(myResKey, oppResKey) {
     const mine = getResonanceDef(myResKey);
     const foe = getResonanceDef(oppResKey);
@@ -462,6 +790,7 @@
       partyPower: calcPowerForParty(pvpParty),
       resKey: detectResonanceKeyForParty(pvpParty),
       leadCharId: pvpParty[0] || state?.homeCharId || "lunaria",
+      partyIds: [...pvpParty],
       updatedAt: Date.now()
     };
   }
@@ -576,7 +905,7 @@
     const myTier = getPvpRankTier(myRp);
     const foeTier = getPvpRankTier(foeRp);
     const peakTier = myTier.level >= foeTier.level ? myTier : foeTier;
-    const lv = peakTier.level; // 0(ブロンズ) 〜 6(グランドマスター)
+    const lv = peakTier.level;
 
     const myRes = getResonanceDef(me.resKey);
     const foeRes = getResonanceDef(foe.resKey);
@@ -588,7 +917,6 @@
           ? `<span style="background:#f43f5e; color:#fff; padding:2px 9px; border-radius:999px; font-weight:900;">⚠️ 共鳴相性 不利（PSで覆せ！）</span>`
           : `<span style="background:rgba(255,255,255,0.18); color:#fff; padding:2px 9px; border-radius:999px; font-weight:900;">⚖️ 共鳴相性 互角</span>`);
 
-    // ランクに応じたパーティクル＆装飾生成
     const sparkCount = [4, 8, 14, 20, 26, 34, 46][lv] || 10;
     const sparkColors = lv >= 6
       ? ["#facc15", "#f472b6", "#38bdf8", "#a855f7", "#34d399"]
@@ -654,31 +982,24 @@
       ${magicCircleHtml}
       ${ringHtml}
       ${sparksHtml}
-
       <div style="position:relative; z-index:5; width:100%; max-width:360px; display:flex; flex-direction:column; align-items:center; gap:10px;">
         <div style="padding:4px 14px; border-radius:999px; background:${peakTier.bg}; font-size:11px; font-weight:900; letter-spacing:1px; box-shadow:0 0 18px ${peakTier.color}; ${lv >= 6 ? "animation:pvpRainbowShift 3s linear infinite;" : ""}">
           ${lv >= 6 ? "✨ SUPREME CLASH ✨ " : ""}${modeBadge}
         </div>
-
         ${renderFighterBanner(foe, foeTier, foeRes, false)}
-
         <div style="position:relative; padding:2px 0; text-align:center; animation:pvpVsSlam 0.55s cubic-bezier(0.16,1,0.3,1) 0.16s both;">
           <div style="font-size:${lv >= 5 ? "54px" : "44px"}; font-weight:900; font-style:italic; letter-spacing:3px; line-height:1; background:${lv >= 6 ? "linear-gradient(90deg,#fde047,#f472b6,#38bdf8,#fde047)" : `linear-gradient(180deg,#ffffff,${peakTier.color})`}; -webkit-background-clip:text; color:transparent; filter:drop-shadow(0 0 16px ${peakTier.color});">
             VS
           </div>
           <div style="margin-top:6px; font-size:10.5px;">${matchupBanner}</div>
         </div>
-
         ${renderFighterBanner(me, myTier, myRes, true)}
-
         <div style="font-size:10px; color:rgba(255,255,255,0.65); margin-top:4px;">タップでスキップ</div>
       </div>
     `;
 
     const openedAt = Date.now();
-    ov.onclick = () => {
-      if (Date.now() - openedAt >= 550) closePvpVsIntro();
-    };
+    ov.onclick = () => { if (Date.now() - openedAt >= 550) closePvpVsIntro(); };
     document.body.appendChild(ov);
 
     PvpBgmEngine.playVsFanfare(lv);
@@ -798,7 +1119,6 @@
     return null;
   }
 
-  let _lastSocialSig = "";
   async function pollSocialData() {
     const baseUrl = getFirebaseBaseUrl();
     const myUid = getOrCreateUid();
@@ -838,12 +1158,11 @@
 
       refreshSocialDots();
       if (changed && !activeRoomData) {
-        // ルームID入力中にフォーカスを奪わないよう入力中だけスキップ
         const focused = document.activeElement?.id === "pvp-join-code-input";
         if (!focused) renderPvpPageIfVisible();
       }
     } catch (_) {}
-  }    
+  }
 
   async function sendFriendRequest(targetUid, targetName) {
     const baseUrl = getFirebaseBaseUrl();
@@ -1117,6 +1436,7 @@
           </div>
         </div>
       </div>
+
       ${window.MF_PVP_CAREER?.buildIdCardCareerStripHtml?.(uid, prof) || ""}
       ${actionsHtml}
     `;
@@ -1152,7 +1472,7 @@
   }
 
   // =========================================================
-  // PART 3: 🔍 アリーナ編成用 カード詳細＆隊員詳細モーダル
+  // PART 3: 🔍 カード詳細＆隊員詳細モーダル（編成中＆バトル中兼用）
   // =========================================================
   function ensureInspectModal() {
     let modal = document.getElementById("modal-pvp-inspect");
@@ -1203,6 +1523,50 @@
       icon: base.icon || (type === "break" ? "💥" : type === "defense" ? "🛡️" : type === "support" ? "💚" : (ELEM_META[elem]?.icon || "⚔️")),
       desc: base.desc || base.summary || base.text || ""
     };
+  }
+
+  function openBattleHandCardInspect(handIdx) {
+    if (!activeRoomData) return;
+    const isHost = activeRole === "host" || activeRole === "ai_local";
+    const me = isHost ? activeRoomData.hostState : activeRoomData.guestState;
+    const c = me?.hand?.[handIdx];
+    if (!c) return;
+
+    const modal = ensureInspectModal();
+    const box = document.getElementById("modal-pvp-inspect-box");
+    const em = ELEM_META[c.element] || ELEM_META.fire;
+    const typeLabel = c.type === "break" ? "💥 崩し" : c.type === "defense" ? "🛡️ 防御" : c.type === "support" ? "💚 支援" : "⚔️ 攻撃";
+
+    const lines = [];
+    if (c.power > 0) lines.push(`威力倍率：<strong>×${c.power}</strong>（${em.icon}${em.name}属性）`);
+    if (c.type === "break") lines.push(`防壁特効：<strong>×${c.breakMult || 2.4}</strong>（防壁を割ると相手の同ターン攻撃-35%）`);
+    if (c.shield > 0) lines.push(`防壁付与：<strong>+${Math.round(c.shield * (Number(me.scalePct || 100) / 100)).toLocaleString()}</strong>`);
+    if (c.heal > 0) lines.push(`小隊HP回復：<strong>+${Math.round(c.heal * (Number(me.scalePct || 100) / 100)).toLocaleString()}</strong>`);
+    if (c.buff > 0) lines.push(`次撃バフ：<strong>+${Math.round(c.buff * 100)}%</strong>`);
+    if (c.apGain > 0) lines.push(`AP供給：<strong>+${c.apGain}</strong>`);
+
+    box.innerHTML = `
+      <div class="top-row" style="margin-bottom:8px;">
+        <strong style="font-size:14.5px;">🃏 カード詳細（対戦中）</strong>
+        <button class="btn-xs" onclick="document.getElementById('modal-pvp-inspect').classList.remove('active')">閉じる ✕</button>
+      </div>
+      <div class="card" style="padding:10px; border:1.5px solid #facc15; background:var(--surface-sub);">
+        <div class="top-row" style="margin-bottom:5px;">
+          <strong style="font-size:14px;">${c.icon} ${esc(c.name)}</strong>
+          <span class="tag" style="background:#facc15; color:#111; font-weight:900;">AP ${c.cost}</span>
+        </div>
+        <div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:7px; font-size:10px;">
+          <span class="tag">${typeLabel}</span>
+          <span class="tag">${em.icon} ${em.name}属性</span>
+          <span class="tag">${esc(c.owner || "戦術札")}</span>
+        </div>
+        <div style="font-size:11px; line-height:1.6;">
+          ${lines.map(l => `<div>・${l}</div>`).join("")}
+        </div>
+      </div>
+    `;
+    modal.classList.add("active");
+    playSfx?.("tap");
   }
 
   function openPvpCardDetail(cardId) {
@@ -1363,13 +1727,9 @@
     const idx = Math.max(0, Number(state.activeDeckIdx ?? state.currentDeckIdx ?? 0));
     const slot = (Array.isArray(state.decks) && state.decks.length > 0) ? (state.decks[idx] || state.decks[0]) : null;
     const src = slot ? (slot.cards || slot.deck || slot) : (state.activeDeck || state.deck || state.tacticDeck);
-    if (Array.isArray(src)) {
-      src.forEach(id => { if (id) map[id] = (map[id] || 0) + 1; });
-    } else if (src && typeof src === "object") {
-      Object.entries(src).forEach(([id, cnt]) => {
-        const n = Math.floor(Number(cnt || 0));
-        if (n > 0) map[id] = n;
-      });
+    if (Array.isArray(src)) src.forEach(id => { if (id) map[id] = (map[id] || 0) + 1; });
+    else if (src && typeof src === "object") {
+      Object.entries(src).forEach(([id, cnt]) => { const n = Math.floor(Number(cnt || 0)); if (n > 0) map[id] = n; });
     }
     return map;
   }
@@ -1392,7 +1752,6 @@
       const ids = Object.keys(preferMap)
         .filter(id => tacticDb[id] && getOwnedCardCopies(id) > 0)
         .sort((a, b) => scoreCardForAutoPick(b) - scoreCardForAutoPick(a));
-
       for (const id of ids) {
         if (total >= PVP_REQ_TACTICS) break;
         const maxC = Math.min(3, getOwnedCardCopies(id), Number(preferMap[id] || 0));
@@ -1405,7 +1764,6 @@
       const ownedIds = Object.keys(tacticDb)
         .filter(id => getOwnedCardCopies(id) > 0)
         .sort((a, b) => scoreCardForAutoPick(b) - scoreCardForAutoPick(a));
-
       for (const id of ownedIds) {
         if (total >= PVP_REQ_TACTICS) break;
         const cur = out[id] || 0;
@@ -1459,10 +1817,7 @@
     const party = getPvpPartyIds();
     const map = getPvpTacticMap();
     const tacticCnt = Object.values(map).reduce((s, n) => s + Math.max(0, Number(n || 0)), 0);
-    return {
-      ok: party.length === reqParty && tacticCnt === reqTactics,
-      partyCnt: party.length, reqParty, tacticCnt, reqTactics
-    };
+    return { ok: party.length === reqParty && tacticCnt === reqTactics, partyCnt: party.length, reqParty, tacticCnt, reqTactics };
   }
 
   function ensureLoadoutReadyOrWarn() {
@@ -1573,24 +1928,23 @@
     const tacticCards = [];
     const party = getPvpPartyIds();
     const charDb = window.MF_DATA?.CHARACTERS || {};
-    const tacticDb = window.MF_CARDS?.TACTIC_CARDS || {};
 
     party.slice(0, PVP_REQ_PARTY).forEach((cid, pIdx) => {
       const ch = charDb[cid] || { name: cid, element: "fire" };
       const elem = normalizeCardElement(ch, "fire");
       const em = ELEM_META[elem] || ELEM_META.fire;
       fixedCards.push(
-        { id: `fix_${cid}_atk_${pIdx}`, name: `${ch.name}・連撃`, type: "attack", element: elem, cost: 1, power: 1.05, shield: 0, heal: 0, buff: 0, icon: em.icon, owner: ch.name || cid },
-        { id: `fix_${cid}_brk_${pIdx}`, name: `${ch.name}・強襲崩し`, type: "break", element: elem, cost: 2, power: 0.95, breakMult: 2.4, shield: 0, heal: 0, buff: 0, icon: "💥", owner: ch.name || cid },
-        { id: `fix_${cid}_def_${pIdx}`, name: `${ch.name}・結界展開`, type: "defense", element: elem, cost: 1, power: 0, shield: 1350, heal: 450, buff: 0.15, icon: "🛡️", owner: ch.name || cid }
+        { id: `fix_${cid}_atk_${pIdx}`, charId: cid, rarity: "CHAR", name: `${ch.name}・連撃`, type: "attack", element: elem, cost: 1, power: 1.05, shield: 0, heal: 0, buff: 0, icon: em.icon, owner: ch.name || cid, summary: `${em.name}105%攻撃` },
+        { id: `fix_${cid}_brk_${pIdx}`, charId: cid, rarity: "CHAR", name: `${ch.name}・強襲崩し`, type: "break", element: elem, cost: 2, power: 0.95, breakMult: 2.4, shield: 0, heal: 0, buff: 0, icon: "💥", owner: ch.name || cid, summary: `防壁2.4倍崩し` },
+        { id: `fix_${cid}_def_${pIdx}`, charId: cid, rarity: "CHAR", name: `${ch.name}・結界展開`, type: "defense", element: elem, cost: 1, power: 0, shield: 1350, heal: 450, buff: 0.15, icon: "🛡️", owner: ch.name || cid, summary: `防壁+回復+次撃15%` }
       );
     });
 
     let fillIdx = 0;
     const fillTemplates = [
-      { name: "標準・連撃", type: "attack", element: "fire", cost: 1, power: 1.05, shield: 0, heal: 0, buff: 0, icon: "🔥", owner: "第7小隊" },
-      { name: "標準・強襲崩し", type: "break", element: "bolt", cost: 2, power: 0.95, breakMult: 2.4, shield: 0, heal: 0, buff: 0, icon: "💥", owner: "第7小隊" },
-      { name: "標準・結界展開", type: "defense", element: "ice", cost: 1, power: 0, shield: 1350, heal: 450, buff: 0.15, icon: "🛡️", owner: "第7小隊" }
+      { name: "標準・連撃", type: "attack", element: "fire", cost: 1, power: 1.05, shield: 0, heal: 0, buff: 0, icon: "🔥", owner: "第7小隊", rarity: "CHAR", summary: "炎105%攻撃" },
+      { name: "標準・強襲崩し", type: "break", element: "bolt", cost: 2, power: 0.95, breakMult: 2.4, shield: 0, heal: 0, buff: 0, icon: "💥", owner: "第7小隊", rarity: "CHAR", summary: "防壁2.4倍崩し" },
+      { name: "標準・結界展開", type: "defense", element: "ice", cost: 1, power: 0, shield: 1350, heal: 450, buff: 0.15, icon: "🛡️", owner: "第7小隊", rarity: "CHAR", summary: "防壁+回復+バフ" }
     ];
     while (fixedCards.length < PVP_REQ_PARTY * 3) {
       const tpl = fillTemplates[fillIdx % fillTemplates.length];
@@ -1604,8 +1958,18 @@
     Object.entries(tacticMap).forEach(([cardId, count]) => {
       const pv = buildNormalizedCardStatsPreview(cardId, ruleMode);
       if (!pv) return;
+      const em = ELEM_META[pv.elem || leadElem] || ELEM_META.fire;
+      const sumText = pv.type === "break"
+        ? `${em.name}崩し×${pv.power}/防壁特効`
+        : (pv.type === "defense"
+            ? `防壁${pv.shield}+回復${pv.heal}`
+            : (pv.type === "support"
+                ? `回復${pv.heal}+バフ${Math.round(pv.buff * 100)}%`
+                : `${em.name}${Math.round(pv.power * 100)}%攻撃`));
+
       const cardDef = {
         id: cardId,
+        rarity: pv.rarity,
         name: String(pv.name).slice(0, 14),
         type: pv.type,
         element: pv.elem || leadElem,
@@ -1617,7 +1981,8 @@
         buff: pv.buff,
         apGain: pv.apGain,
         icon: pv.icon,
-        owner: "戦術札"
+        owner: pv.rarity === "UR" ? "戦術札・究極" : "戦術札",
+        summary: sumText
       };
       for (let i = 0; i < Math.min(3, count); i++) {
         if (tacticCards.length < PVP_REQ_TACTICS) tacticCards.push({ ...cardDef, uid: `${cardId}_${i}` });
@@ -1626,10 +1991,10 @@
 
     let tFillIdx = 0;
     const stdTactics = [
-      { name: "標準戦術・一閃", type: "attack", element: "fire", cost: 1, power: 1.08, shield: 0, heal: 0, buff: 0, icon: "⚔️", owner: "戦術札" },
-      { name: "標準戦術・破盾", type: "break", element: "water", cost: 2, power: 1.15, breakMult: 2.4, shield: 0, heal: 0, buff: 0, icon: "💥", owner: "戦術札" },
-      { name: "標準戦術・防壁", type: "defense", element: "earth", cost: 1, power: 0, shield: 1550, heal: 350, buff: 0, icon: "🛡️", owner: "戦術札" },
-      { name: "標準戦術・応急", type: "support", element: "wind", cost: 1, power: 0, shield: 0, heal: 1350, buff: 0.25, icon: "💚", owner: "戦術札" }
+      { name: "標準戦術・一閃", type: "attack", element: "fire", cost: 1, power: 1.08, shield: 0, heal: 0, buff: 0, icon: "⚔️", owner: "戦術札", rarity: "R", summary: "炎108%攻撃" },
+      { name: "標準戦術・破盾", type: "break", element: "water", cost: 2, power: 1.15, breakMult: 2.4, shield: 0, heal: 0, buff: 0, icon: "💥", owner: "戦術札", rarity: "R", summary: "防壁2.4倍崩し" },
+      { name: "標準戦術・防壁", type: "defense", element: "earth", cost: 1, power: 0, shield: 1550, heal: 350, buff: 0, icon: "🛡️", owner: "戦術札", rarity: "R", summary: "防壁1550+回復" },
+      { name: "標準戦術・応急", type: "support", element: "wind", cost: 1, power: 0, shield: 0, heal: 1350, buff: 0.25, icon: "💚", owner: "戦術札", rarity: "R", summary: "回復1350+バフ" }
     ];
     while (tacticCards.length < PVP_REQ_TACTICS) {
       const tpl = stdTactics[tFillIdx % stdTactics.length];
@@ -1651,6 +2016,7 @@
       title: meta.title || "",
       rp: Number(meta.rp ?? 1000),
       leadCharId: meta.leadCharId || "lunaria",
+      partyIds: Array.isArray(meta.partyIds) ? meta.partyIds.slice(0, 4) : [meta.leadCharId || "lunaria"],
       resKey: meta.resKey || "neutral",
       partyPower: Math.max(100, Number(meta.partyPower || 1000)),
       scalePct: 100,
@@ -1919,24 +2285,19 @@
         const hostState = createInitialFighterState(myRec, peerPower, "standard", myDeck, `${roomId}_H`);
         const guestState = createInitialFighterState({
           uid: peer.uid, name: peer.name, title: peer.title || "", rp: Number(peer.rp || 1000),
-          leadCharId: peer.leadCharId || "lunaria", resKey: peer.resKey || "neutral", partyPower: peerPower
+          leadCharId: peer.leadCharId || "lunaria",
+          partyIds: Array.isArray(peer.partyIds) ? peer.partyIds : [peer.leadCharId || "lunaria"],
+          resKey: peer.resKey || "neutral", partyPower: peerPower
         }, myRec.partyPower, "standard", Array.isArray(peer.deck) && peer.deck.length === 24 ? peer.deck : myDeck, `${roomId}_G`);
 
         const hRes = getResonanceDef(hostState.resKey);
         const gRes = getResonanceDef(guestState.resKey);
         const roomObj = {
-          roomId,
-          mode: "rank",
-          ruleMode: "standard",
-          hostUid: myUid,
-          guestUid: peer.uid,
-          hostRp: myRec.rp,
-          guestRp: Number(peer.rp || 1000),
-          phase: "select",
-          turn: 1,
-          turnStartedAt: Date.now(),
-          hostState,
-          guestState,
+          roomId, mode: "rank", ruleMode: "standard",
+          hostUid: myUid, guestUid: peer.uid,
+          hostRp: myRec.rp, guestRp: Number(peer.rp || 1000),
+          phase: "select", turn: 1, turnStartedAt: Date.now(),
+          hostState, guestState,
           lastTurnLogs: [`⚔️ マッチング成立！ ${hRes.icon}${hRes.name} vs ${gRes.icon}${gRes.name}（補正 ${hostState.scalePct}% vs ${guestState.scalePct}%）`],
           createdAt: Date.now()
         };
@@ -1952,7 +2313,7 @@
       const myQueueEntry = {
         uid: myUid, name: myRec.name, title: myRec.title, rp: myRec.rp,
         partyPower: myRec.partyPower, resKey: myRec.resKey, leadCharId: myRec.leadCharId,
-        deck: myDeck, heartbeat: Date.now(), matchedRoomId: ""
+        partyIds: myRec.partyIds, deck: myDeck, heartbeat: Date.now(), matchedRoomId: ""
       };
       await fetch(`${baseUrl}/pvpQueue/${encodeURIComponent(myUid)}.json`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(myQueueEntry) });
 
@@ -2110,7 +2471,6 @@
     const myDeck = compileNormalizedPvpDeck(roomRuleChoice);
     const roomId = `ai_${Date.now().toString(36)}`;
 
-    // 模擬戦AIはランダムな共鳴を使用して相性バトルをテスト可能に
     const aiResPool = ["fire", "ice", "wind", "earth", "bolt", "water", "rainbow"];
     const aiResKey = aiResPool[Math.floor(Math.random() * aiResPool.length)];
     const charIds = Object.keys(window.MF_DATA?.CHARACTERS || {});
@@ -2119,7 +2479,7 @@
     const hostState = createInitialFighterState(myRec, myRec.partyPower, roomRuleChoice, myDeck, `${roomId}_H`);
     const guestState = createInitialFighterState({
       uid: "ai_rival", name: "仮想教官・アークAI", title: "戦術シミュレーター",
-      rp: myRec.rp, leadCharId: aiLeadId, resKey: aiResKey, partyPower: myRec.partyPower
+      rp: myRec.rp, leadCharId: aiLeadId, partyIds: [aiLeadId], resKey: aiResKey, partyPower: myRec.partyPower
     }, myRec.partyPower, roomRuleChoice, myDeck, `${roomId}_G`);
 
     const hRes = getResonanceDef(hostState.resKey);
@@ -2431,7 +2791,7 @@
   }
 
   // =========================================================
-  // PART 8: 🖥️ 既存アリーナタブ内へのUI描画
+  // PART 8: 🖥️ ソロ統一バトル画面 ＆ アリーナロビー描画
   // =========================================================
   function findNativeArenaView() {
     return (
@@ -2469,12 +2829,14 @@
   }
 
   function renderActiveBattleScreen(view) {
+    ensurePvpBattleArenaStyle();
     const room = activeRoomData;
     const myUid = getOrCreateUid();
     const isHost = activeRole === "host" || activeRole === "ai_local";
     const me = isHost ? room.hostState : room.guestState;
     const foe = isHost ? room.guestState : room.hostState;
 
+    // ルーム待機画面
     if (room.phase === "waiting") {
       const friendList = Object.values(friendsMap);
       view.innerHTML = `
@@ -2503,16 +2865,15 @@
       return;
     }
 
+    // --- ソロ統一デザイン バトル画面本体 ---
     const myHpPct = Math.max(0, Math.min(100, Math.round((me.hp / Math.max(1, me.maxHp)) * 100)));
     const foeHpPct = Math.max(0, Math.min(100, Math.round((foe.hp / Math.max(1, foe.maxHp)) * 100)));
+    const foeShieldPct = Math.max(0, Math.min(100, Math.round((Number(foe.shield || 0) / Math.max(1, foe.maxHp * 0.4)) * 100)));
+
     const myRes = getResonanceDef(me.resKey);
     const foeRes = getResonanceDef(foe.resKey);
+    const foeTier = getPvpRankTier(foe.rp ?? 1000);
     const matchup = getResonanceMatchup(me.resKey, foe.resKey);
-    const matchupChip = matchup === "adv"
-      ? `<span class="tag" style="background:#10b981; color:#fff; font-weight:900; font-size:9.5px;">⚡共鳴有利 +12%</span>`
-      : (matchup === "dis"
-          ? `<span class="tag" style="background:#f43f5e; color:#fff; font-weight:900; font-size:9.5px;">⚠️共鳴不利</span>`
-          : `<span class="tag" style="font-size:9.5px;">⚖️共鳴互角</span>`);
 
     let usedAp = 0;
     selectedQueueIndices.forEach(i => { if (me.hand[i]) usedAp += me.hand[i].cost; });
@@ -2521,111 +2882,276 @@
     const waitingOpp = hasSubmittedTurn === room.turn && room.phase === "select";
     const secLeft = Math.max(0, TURN_LIMIT_SEC - Math.floor((Date.now() - Number(room.turnStartedAt || Date.now())) / 1000));
     const bgmMuted = PvpBgmEngine.isMuted();
+    const oppSubmitted = !!(room.moves?.[`t${room.turn}`]?.[isHost ? "guest" : "host"]);
 
-    const typeBadge = t => t === "break" ? "💥崩し" : t === "defense" ? "🛡️防御" : t === "support" ? "💚支援" : "⚔️攻撃";
-    const typeColor = t => t === "break" ? "#f59e0b" : t === "defense" ? "#3b82f6" : t === "support" ? "#10b981" : "#f43f5e";
-    const logsHtml = (room.lastTurnLogs || []).slice(-6).map(l => `<div style="margin-bottom:2px;">${esc(l)}</div>`).join("");
+    const foeLeadImg = resolveCharImgUrl(foe.leadCharId || "lunaria");
+    const foeAuraMeta = foe.aura ? ELEM_META[foe.aura] : null;
+    const myAuraMeta = me.aura ? ELEM_META[me.aura] : null;
+
+    const modeTag = room.mode === "rank" ? "ランク戦" : (room.mode === "practice" ? "模擬戦" : "ルーム戦");
+
+    // ソロの「攻撃予兆」枠と同位置に戦況・共鳴相性バナーを表示
+    const bannerTitle = matchup === "adv"
+      ? `⚡ 共鳴相性 有利！【${myRes.icon}${myRes.name} ＞ ${foeRes.icon}${foeRes.name}】`
+      : (matchup === "dis"
+          ? `⚠️ 共鳴相性 不利【${myRes.icon}${myRes.name} ＜ ${foeRes.icon}${foeRes.name}】`
+          : `⚔️ 共鳴相性 互角【${myRes.icon}${myRes.name} vs ${foeRes.icon}${foeRes.name}】`);
+    const bannerSub = room.phase === "finished"
+      ? "対戦終了！勝敗が確定しました。"
+      : (waitingOpp
+          ? "行動を確定しました。相手の決定を待っています……"
+          : (oppSubmitted
+              ? "🔥 相手はすでに行動を確定済み！読み切ってチェインを決めろ！"
+              : (foe.shield > 0
+                  ? `相手は防壁(${foe.shield.toLocaleString()})を展開中！【💥崩し】で粉砕して体勢を崩せ！`
+                  : "同時選択バトル！防御→崩し→攻撃の順で解決・3枚出し切りで3枚目＋25%！")));
+
+    // プレイマットの 1st / 2nd / 3rd スロット
+    const slotLabels = ["1st", "2nd", "3rd"];
+    const slotsHtml = slotLabels.map((lbl, sIdx) => {
+      const handIdx = selectedQueueIndices[sIdx];
+      const card = handIdx != null ? me.hand[handIdx] : null;
+      if (!card) {
+        return `
+          <div class="pvp-slot-box">
+            <div style="font-size:11px; font-weight:900; color:#facc15;">${lbl}</div>
+            <div style="font-size:9.5px; color:#94a3b8;">空き枠</div>
+          </div>
+        `;
+      }
+      const em = ELEM_META[card.element] || ELEM_META.fire;
+      return `
+        <div class="pvp-slot-box filled" onclick="pvpRemoveQueueAt(${sIdx})" title="タップで外す">
+          <div style="font-size:9px; font-weight:900; color:#fde047;">${lbl} ${em.icon}</div>
+          <div style="font-size:15px; line-height:1.1; margin:1px 0;">${card.icon}</div>
+          <div style="font-size:9px; font-weight:900; color:#fff; width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(card.name)}</div>
+        </div>
+      `;
+    }).join("");
+
+    // AP シアン発光ドット
+    const totalDots = Math.max(me.ap, 4);
+    let apDotsHtml = "";
+    for (let i = 0; i < totalDots; i++) {
+      apDotsHtml += `<span class="pvp-ap-dot ${i < remAp ? "" : "spent"}"></span>`;
+    }
+
+    // バトルログ
+    const logsHtml = (room.lastTurnLogs || []).slice(-5).map(l => `<div style="margin-bottom:2px;">${esc(l)}</div>`).join("");
+
+    // 手札カード（ソロの縦長TCGカードスタイル）
+    const typeLabelText = t => t === "break" ? "💥崩し" : t === "defense" ? "🛡️防御" : t === "support" ? "💚支援" : "⚔️攻撃";
+    const handCardsHtml = me.hand.map((c, idx) => {
+      const order = selectedQueueIndices.indexOf(idx);
+      const isSel = order >= 0;
+      const canPick = isSel || (selectedQueueIndices.length < 3 && c.cost <= remAp);
+      const em = ELEM_META[c.element] || ELEM_META.fire;
+      const isUr = String(c.rarity || "").toUpperCase() === "UR";
+      const rarLower = String(c.rarity || "").toLowerCase();
+      const rarBadge = ["ur", "ssr", "sr", "r"].includes(rarLower)
+        ? `<span class="pvp-tcg-rar ${rarLower}">${c.rarity}</span>`
+        : "";
+
+      let artHtml = "";
+      if (c.charId) {
+        const imgUrl = resolveCharImgUrl(c.charId);
+        artHtml = `
+          <img src="${escAttr(imgUrl)}" alt="" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+          <div style="display:none; font-size:30px; align-items:center; justify-content:center; width:100%; height:100%;">${c.icon}</div>
+        `;
+      } else {
+        artHtml = `<div style="font-size:32px; filter:drop-shadow(0 0 8px rgba(255,255,255,0.35));">${c.icon}</div>`;
+      }
+
+      const summaryTxt = c.summary || (c.power ? `${em.name}${Math.round(c.power * 100)}%` : (c.shield ? `防壁+${c.shield}` : (c.heal ? `回復+${c.heal}` : "")));
+
+      return `
+        <div class="pvp-tcg-card type-${c.type} ${isUr ? "is-ur" : ""} ${isSel ? "is-selected" : ""} ${(!canPick && !isSel) || waitingOpp ? "is-dim" : ""}" onclick="pvpToggleHandCard(${idx})">
+          ${isSel ? `<span style="position:absolute; top:-7px; left:50%; transform:translateX(-50%); background:#fde047; color:#111; border-radius:999px; font-size:9.5px; font-weight:900; padding:1px 8px; z-index:5; box-shadow:0 2px 6px rgba(0,0,0,0.45);">${order + 1}st</span>` : ""}
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:3px;">
+            <span style="font-size:10px; font-weight:900; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(c.name)}</span>
+            <span class="pvp-tcg-cost">${c.cost}</span>
+          </div>
+
+          <div class="pvp-tcg-art">
+            ${rarBadge}
+            ${artHtml}
+            <span style="position:absolute; right:3px; bottom:2px; font-size:12px; text-shadow:0 1px 4px #000;">${em.icon}</span>
+          </div>
+
+          <div style="display:flex; justify-content:space-between; align-items:center; font-size:9px; font-weight:900; margin-bottom:2px;">
+            <span style="color:#93c5fd;">${typeLabelText(c.type)}</span>
+            <span style="color:#facc15; max-width:54px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(c.owner || "")}</span>
+          </div>
+
+          <div style="display:flex; align-items:flex-end; justify-content:space-between; gap:3px;">
+            <div style="font-size:9px; line-height:1.25; color:#fde68a; font-weight:800; flex:1; min-width:0; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;">
+              ${esc(summaryTxt)}
+            </div>
+            <button class="pvp-tcg-help" onclick="event.stopPropagation(); pvpInspectBattleHandCard(${idx})">?</button>
+          </div>
+        </div>
+      `;
+    }).join("");
 
     view.innerHTML = `
-      <div class="card" style="padding:10px; text-align:left;">
-        <div class="top-row" style="margin-bottom:6px; gap:5px;">
-          <strong style="font-size:12.5px;">
-            ${room.mode === "rank" ? "🏆 ランク戦" : room.mode === "practice" ? "🤖 模擬戦" : "🏠 ルーム戦"} ｜ TURN ${room.turn}
-          </strong>
-          <div style="display:flex; gap:4px; align-items:center;">
-            <button class="btn-xs" style="padding:3px 7px; font-size:10px;" onclick="pvpToggleBattleBgm()">${bgmMuted ? "🔇 BGM" : "🔊 BGM"}</button>
-            ${room.phase === "select" && activeRole !== "ai_local" ? `<span class="tag" style="font-size:9.5px;">残${secLeft}s</span>` : ""}
-            <button class="btn-xs" style="padding:3px 7px; font-size:10px;" onclick="pvpSurrenderMatch()">${room.phase === "finished" ? "ロビーへ" : "降参"}</button>
+      <div class="pvp-arena-shell">
+        <!-- 1. 最上部ヘッダー（TURN ＋ 相手名 ＋ BGM / 降参） -->
+        <div class="pvp-arena-top">
+          <div style="display:flex; align-items:center; gap:6px; min-width:0; flex:1;">
+            <span class="pvp-turn-pill">TURN ${room.turn}</span>
+            <div style="font-size:12.5px; font-weight:900; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+              [${modeTag}] ${esc(foe.name)}
+            </div>
+          </div>
+          <div style="display:flex; gap:4px; align-items:center; flex-shrink:0;">
+            ${room.phase === "select" && activeRole !== "ai_local" ? `<span class="tag" style="background:#1e293b; color:#fde047; border:1px solid #facc15; font-size:9.5px;">残${secLeft}s</span>` : ""}
+            <button class="pvp-top-btn" onclick="pvpToggleBattleBgm()">${bgmMuted ? "🔇" : "🔊"}</button>
+            <button class="pvp-top-btn" onclick="pvpSurrenderMatch()">${room.phase === "finished" ? "戻る" : "降参"}</button>
           </div>
         </div>
 
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:5px; padding:5px 8px; border-radius:8px; background:var(--surface-sub); border:1px solid var(--border); font-size:10px; margin-bottom:7px;">
-          <span>${myRes.icon}<strong>${myRes.name}</strong> vs ${foeRes.icon}<strong>${foeRes.name}</strong></span>
-          ${matchupChip}
+        <!-- 相手付着元素＆ランク帯 -->
+        <div style="display:flex; justify-content:space-between; align-items:center; font-size:10.5px; margin-bottom:4px;">
+          <span style="color:#93c5fd; font-weight:900;">
+            ${foeAuraMeta ? `${foeAuraMeta.icon}${foeAuraMeta.name}付着` : `${foeTier.icon} ${foeTier.name} (RP ${Number(foe.rp || 1000)})`}
+          </span>
+          <span style="color:#cbd5e1; font-size:10px;">戦力補正 <strong style="color:#fde047;">${Number(foe.scalePct || 100)}%</strong> ／ 山札 ${foe.deck.length}枚</span>
         </div>
 
-        <div style="padding:8px 10px; border-radius:10px; border:1.5px solid #f43f5e; background:rgba(244,63,94,0.10); margin-bottom:7px;">
-          <div class="top-row" style="font-size:12px; margin-bottom:3px;">
-            <strong>${esc(foe.name)} ${foe.aura ? (ELEM_META[foe.aura]?.icon || "") : ""}</strong>
-            <span style="font-size:10.5px;">HP <strong>${foe.hp.toLocaleString()}</strong> / ${foe.maxHp.toLocaleString()}</span>
-          </div>
-          <div class="gauge-bar" style="height:8px; margin-bottom:4px;">
-            <div style="width:${foeHpPct}%; background:linear-gradient(90deg,#f43f5e,#fb7185);"></div>
-          </div>
-          <div style="display:flex; justify-content:space-between; font-size:10px; color:var(--muted);">
-            <span>🛡️防壁：<strong>${foe.shield.toLocaleString()}</strong></span>
-            <span>🌟EX：<strong>${foe.ex}%</strong></span>
-            <span>山札：${foe.deck.length}枚</span>
-            <span>補正：<strong>${Number(foe.scalePct || 100)}%</strong></span>
+        <!-- 2. ハザード枠付き 相手ステージ -->
+        <div class="pvp-stage-box">
+          <div class="pvp-hazard-bar"></div>
+          <div class="pvp-stage-inner">
+            <div class="pvp-foe-portrait">
+              <img src="${escAttr(foeLeadImg)}" alt="" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline';" />
+              <span style="display:none; font-size:48px;">⚔️</span>
+            </div>
+            <div style="position:absolute; top:7px; right:8px; padding:2px 8px; border-radius:999px; background:rgba(15,23,42,0.85); border:1px solid ${foeRes.color}; font-size:10px; font-weight:900; color:#fff;">
+              ${foeRes.icon} ${foeRes.name}
+            </div>
+            <div style="position:absolute; bottom:7px; left:8px; padding:2px 8px; border-radius:999px; background:rgba(15,23,42,0.85); border:1px solid #facc15; font-size:9.5px; font-weight:900; color:#fde047;">
+              🌟相手EX ${foe.ex}%
+            </div>
           </div>
         </div>
 
-        <div style="padding:7px 9px; border-radius:9px; background:var(--surface-sub); border:1px solid var(--border); font-size:10.5px; line-height:1.45; max-height:108px; overflow-y:auto; margin-bottom:7px;">
-          ${logsHtml}
+        <!-- 3. 相手HPバー ＆ 相手防壁ゲージ -->
+        <div style="display:grid; grid-template-columns:1.7fr 1fr; gap:8px; margin-bottom:6px;">
+          <div>
+            <div style="font-size:11px; font-weight:900; margin-bottom:3px;">
+              HP ${foe.hp.toLocaleString()} / ${foe.maxHp.toLocaleString()}
+            </div>
+            <div class="pvp-hp-bar-track">
+              <div class="pvp-hp-bar-foe" style="width:${foeHpPct}%;"></div>
+            </div>
+          </div>
+          <div>
+            <div style="font-size:10.5px; font-weight:900; text-align:right; color:#7dd3fc; margin-bottom:3px;">
+              🛡️防壁 ${foe.shield.toLocaleString()}
+            </div>
+            <div class="pvp-hp-bar-track">
+              <div class="pvp-shield-bar-fill" style="width:${foeShieldPct}%;"></div>
+            </div>
+          </div>
         </div>
 
-        <div style="padding:8px 10px; border-radius:10px; border:1.5px solid #10b981; background:rgba(16,185,129,0.10); margin-bottom:8px;">
-          <div class="top-row" style="font-size:12px; margin-bottom:3px;">
-            <strong>${esc(me.name)} ${me.aura ? (ELEM_META[me.aura]?.icon || "") : ""}</strong>
-            <span style="font-size:10.5px;">HP <strong>${me.hp.toLocaleString()}</strong> / ${me.maxHp.toLocaleString()}</span>
+        <!-- 相手情報チップ -->
+        <div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:7px;">
+          <span class="pvp-foe-chip">${foeRes.icon} ${foeRes.name}</span>
+          <span class="pvp-foe-chip">⚔️ 24枚固定戦</span>
+          ${foe.frozen ? `<span class="pvp-foe-chip" style="border-color:#38bdf8; color:#7dd3fc;">❄️ 凍結中</span>` : ""}
+        </div>
+
+        <!-- 4. 戦況・共鳴相性バナー（ソロのピンク予兆枠と同位置） -->
+        <div class="pvp-status-banner">
+          <div style="font-size:11.5px; font-weight:900; color:#f9a8d4; margin-bottom:2px;">${bannerTitle}</div>
+          <div style="font-size:10.5px; color:#f1f5f9;">${bannerSub}</div>
+        </div>
+
+        <!-- 5. プレイマット（山札 ／ 1st・2nd・3rd ／ 捨て札） -->
+        <div class="pvp-playmat-row">
+          <div class="pvp-pile-box">
+            <div style="font-size:9.5px; color:#cbd5e1; font-weight:800;">山札</div>
+            <div style="font-size:15px; font-weight:900; color:#facc15; line-height:1.1;">${me.deck.length}</div>
+            <div style="font-size:9px; color:#94a3b8;">枚</div>
           </div>
-          <div class="gauge-bar" style="height:8px; margin-bottom:4px;">
-            <div style="width:${myHpPct}%; background:linear-gradient(90deg,#10b981,#34d399);"></div>
-          </div>
-          <div style="display:flex; justify-content:space-between; font-size:10px; font-weight:800;">
-            <span>⚡AP：${remAp}/${me.ap}</span>
-            <span>🛡️防壁：${me.shield.toLocaleString()}</span>
-            <span>🌟EX：${me.ex}%</span>
-            <span>補正：${Number(me.scalePct || 100)}%</span>
+          ${slotsHtml}
+          <div class="pvp-pile-box">
+            <div style="font-size:9.5px; color:#cbd5e1; font-weight:800;">捨て札</div>
+            <div style="font-size:15px; font-weight:900; color:#facc15; line-height:1.1;">${me.discard.length}</div>
+            <div style="font-size:9px; color:#94a3b8;">枚</div>
           </div>
         </div>
+
+        <div class="pvp-guide-strip">
+          ${selectedQueueIndices.length === 3
+            ? "🔥 3連チェイン準備完了！（3枚目威力+25% ＆ EX+15%加速）"
+            : "👆 下の手札をタップで配置（最大3枚・配置枠タップで解除）"}
+        </div>
+
+        <!-- 6. バトルログ -->
+        <div class="pvp-log-box">${logsHtml}</div>
 
         ${room.phase === "finished" ? `
-          <div style="padding:14px; border-radius:11px; border:2px solid #ffd13b; background:rgba(255,209,59,0.15); text-align:center;">
-            <div style="font-size:18px; font-weight:900; margin-bottom:6px;">
+          <div style="padding:14px; border-radius:12px; border:2px solid #facc15; background:linear-gradient(150deg, rgba(124,58,237,0.32), rgba(15,23,42,0.94)); text-align:center; margin-bottom:6px;">
+            <div style="font-size:21px; font-weight:900; color:#fde047; margin-bottom:4px;">
               ${String(room.winnerUid) === String(myUid) ? "🏆 VICTORY！！" : "⚔️ DEFEAT…"}
             </div>
-            <div style="font-size:11.5px; color:var(--muted); margin-bottom:10px;">
+            <div style="font-size:12px; color:#e2e8f0; margin-bottom:10px;">
               ${String(room.winnerUid) === String(myUid) ? `${esc(me.name)} の勝利！` : `${esc(foe.name)} の勝利`}
             </div>
-            <button class="btn-xs btn-primary" style="width:100%; padding:10px; font-size:12.5px;" onclick="pvpLeaveRoom()">オンライン対戦ロビーへ戻る</button>
+            <button class="pvp-commit-btn" style="width:100%;" onclick="pvpLeaveRoom()">
+              オンライン対戦ロビーへ戻る
+            </button>
           </div>
         ` : `
-          <div style="font-size:10px; color:var(--muted); margin-bottom:5px;">
-            選択中（${selectedQueueIndices.length}/3枚）※山札${me.deck.length}枚・24枚固定 ／ 防御→崩し(防壁2.4倍)→攻撃
-          </div>
-
-          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(96px, 1fr)); gap:5px; margin-bottom:8px;">
-            ${me.hand.map((c, idx) => {
-              const order = selectedQueueIndices.indexOf(idx);
-              const isSel = order >= 0;
-              const canPick = isSel || (selectedQueueIndices.length < 3 && c.cost <= remAp);
-              const col = typeColor(c.type);
-              return `
-                <button style="text-align:left; padding:7px 6px; border-radius:9px; border:2px solid ${isSel ? "#ffd13b" : col}; background:${isSel ? "rgba(255,209,59,0.22)" : "var(--surface)"}; color:var(--ink); opacity:${canPick || isSel ? 1 : 0.45}; cursor:pointer; position:relative;" ${waitingOpp ? "disabled" : ""} onclick="pvpToggleHandCard(${idx})">
-                  ${isSel ? `<span style="position:absolute; top:-6px; right:-5px; background:#ffd13b; color:#111; border-radius:999px; font-size:9.5px; font-weight:900; padding:1px 6px;">${order + 1}</span>` : ""}
-                  <div style="display:flex; justify-content:space-between; align-items:center; font-size:9.5px; font-weight:900; margin-bottom:2px;">
-                    <span style="color:${col};">${typeBadge(c.type)}</span>
-                    <span style="background:var(--surface-sub); border-radius:99px; padding:0 5px;">${c.cost}</span>
-                  </div>
-                  <div style="font-size:11px; font-weight:900; line-height:1.25; margin-bottom:2px;">${c.icon} ${esc(c.name)}</div>
-                  <div style="font-size:9px; color:var(--muted);">${ELEM_META[c.element]?.icon || ""}${ELEM_META[c.element]?.name || ""} ${c.power ? `×${c.power}` : (c.shield ? `防壁${c.shield}` : (c.heal ? `回復${c.heal}` : ""))}</div>
-                </button>
-              `;
-            }).join("")}
-          </div>
-
+          <!-- 7. EX必殺予約（EX100%時）＆ 決定・やり直すボタン -->
           ${me.ex >= 100 ? `
-            <button class="btn-xs ${useExThisTurn ? "btn-accent2" : ""}" style="width:100%; padding:7px; margin-bottom:6px; border:1.5px solid #f59e0b; font-size:11.5px;" ${waitingOpp ? "disabled" : ""} onclick="pvpToggleExUlt()">
-              ${useExThisTurn ? "🌟 EX必殺技：このターン発動する（ON）" : "🌟 EX必殺技を発動予約する（EX 100%）"}
+            <button class="pvp-top-btn" style="width:100%; padding:7px; margin-bottom:7px; background:${useExThisTurn ? "linear-gradient(90deg,#f59e0b,#ef4444)" : "#1c1930"}; color:#fff; font-size:11.5px;" ${waitingOpp ? "disabled" : ""} onclick="pvpToggleExUlt()">
+              ${useExThisTurn ? "🌟 EX必殺技：このターン全力解放する！（ON）" : "🌟 EX必殺技を発動予約する（EX 100% READY）"}
             </button>
           ` : ""}
 
-          <div style="display:grid; grid-template-columns:1.8fr 1fr; gap:6px;">
-            <button class="btn-xs btn-accent2" style="padding:10px; font-size:12.5px;" ${waitingOpp ? "disabled" : ""} onclick="pvpCommitTurn()">
-              ${waitingOpp ? "⏳ 相手の行動を待機中……" : "🔥 行動を確定！"}
+          <div class="pvp-action-row">
+            <button class="pvp-commit-btn" ${waitingOpp ? "disabled" : ""} onclick="pvpCommitTurn()">
+              ${waitingOpp ? "⏳ 相手の行動を待機中……" : "🔥 決定してチェイン発動！"}
             </button>
-            <button class="btn-xs" style="padding:10px; font-size:11.5px;" ${waitingOpp ? "disabled" : ""} onclick="pvpClearQueue()">やり直す</button>
+            <button class="pvp-reset-btn" ${waitingOpp ? "disabled" : ""} onclick="pvpClearQueue()">
+              ↩ やり直す
+            </button>
+          </div>
+
+          <!-- 8. 小隊HP ＆ 防壁 ＆ APドット ＆ EXゲージ -->
+          <div style="margin-bottom:8px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:11px; font-weight:900; margin-bottom:3px;">
+              <span>小隊HP ${me.hp.toLocaleString()} / ${me.maxHp.toLocaleString()} ${myAuraMeta ? myAuraMeta.icon : ""}</span>
+              <span style="color:#7dd3fc;">
+                ${me.shield > 0 ? `🛡️防壁展開中 (${me.shield.toLocaleString()})` : `戦力補正 ${Number(me.scalePct || 100)}%`}
+              </span>
+            </div>
+            <div class="pvp-hp-bar-track" style="margin-bottom:6px;">
+              <div class="pvp-hp-bar-me" style="width:${myHpPct}%;"></div>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <div style="display:flex; align-items:center; font-size:11px; font-weight:900;">
+                <span style="margin-right:5px; color:#7dd3fc;">AP</span>
+                ${apDotsHtml}
+                <span style="margin-left:3px;">${remAp}/${me.ap}</span>
+              </div>
+              <div style="width:128px;">
+                <div style="font-size:10.5px; font-weight:900; color:#fde047; text-align:right; margin-bottom:2px;">🌟 EX ${me.ex}%</div>
+                <div class="pvp-hp-bar-track" style="height:7px;">
+                  <div class="pvp-ex-bar-fill" style="width:${Math.min(100, me.ex)}%;"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 9. 手札トレイ（ソロ統一TCGカード） -->
+          <div class="pvp-hand-tray">
+            ${handCardsHtml}
           </div>
         `}
       </div>
@@ -2722,7 +3248,6 @@
 
     return `
       <div style="text-align:left;">
-        <!-- 発動中の元素共鳴＆相性パネル -->
         <div class="card" style="padding:8px 10px; margin-bottom:7px; border:1.5px solid ${res.color}; background:linear-gradient(135deg, ${res.color}22, rgba(15,23,42,0.06));">
           <div class="top-row" style="margin-bottom:3px;">
             <strong style="font-size:12px;">${res.icon} 発動中：${res.name}</strong>
@@ -2865,8 +3390,6 @@
           </div>
           <button class="btn-xs btn-primary" style="width:100%; padding:7px; font-size:11.5px;" onclick="openRankingHubPage('pvp')">🏆 オンライン対戦ランキングを見る</button>
         </div>
-        <button class="btn-xs btn-primary" style="width:100%; padding:7px; font-size:11.5px;" onclick="openRankingHubPage('pvp')">🏆 オンライン対戦ランキングを見る</button>
-        </div>
 
         ${window.MF_PVP_CAREER?.buildArenaCareerPanelHtml?.() || ""}
 
@@ -2910,7 +3433,7 @@
           </div>
         </div>
 
-        <button class="btn-xs" style="width:100%; padding:9px; font-size:11.5px; font-weight:900;" onclick="pvpStartAiPractice()">🤖 戦術シミュレーターで模擬戦（VS演出・共鳴相性テスト）</button>
+        <button class="btn-xs" style="width:100%; padding:9px; font-size:11.5px; font-weight:900;" onclick="pvpStartAiPractice()">🤖 戦術シミュレーターで模擬戦（新バトル画面テスト）</button>
       `;
     }
 
@@ -3070,6 +3593,7 @@
   window.openOnlinePvpPage = openOnlinePvpPage;
   window.pvpOpenCardDetail = openPvpCardDetail;
   window.pvpOpenCharDetail = openPvpCharDetail;
+  window.pvpInspectBattleHandCard = openBattleHandCardInspect;
   window.pvpSwitchLobbyTab = (t) => { pvpLobbyTab = t; playSfx?.("tap"); if (t === "friends") pollSocialData(); renderPvpPage(); };
   window.pvpSetRoomRule = (m) => { roomRuleChoice = m; playSfx?.("tap"); renderPvpPage(); };
   window.pvpOnCodeInput = (v) => { joinRoomInput = v; };
@@ -3134,6 +3658,14 @@
     }
     playSfx?.("tap");
     renderPvpPage();
+  };
+  window.pvpRemoveQueueAt = (slotPos) => {
+    if (!activeRoomData || activeRoomData.phase !== "select" || hasSubmittedTurn === activeRoomData.turn) return;
+    if (slotPos >= 0 && slotPos < selectedQueueIndices.length) {
+      selectedQueueIndices.splice(slotPos, 1);
+      playSfx?.("tap");
+      renderPvpPage();
+    }
   };
   window.pvpClearQueue = () => { selectedQueueIndices = []; useExThisTurn = false; playSfx?.("tap"); renderPvpPage(); };
   window.pvpToggleExUlt = () => { useExThisTurn = !useExThisTurn; playSfx?.("tap"); renderPvpPage(); };
