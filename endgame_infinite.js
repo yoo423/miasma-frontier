@@ -1,17 +1,12 @@
 // =========================================================
 // ♾️ 極限作戦・無限拡張パック（endgame_infinite.js）
-//   ※既存エンドコンテンツ到達者のみへ段階表示（未到達者には完全非表示）
 //   1. 極限レイド：青天井・超越スコア評価（Tier 1〜∞）
 //   2. 新モード：🌀 終焉アビス・エンドレスラッシュ（無限ボス連戦）
 // =========================================================
 (function installEndgameInfinitePack() {
-  // ▼ 解放条件
-  const UNLOCK_REQ_RAID_DMG = 11000000; // 極限レイド最終隠しランク到達
-  const UNLOCK_REQ_TOWER_FLOOR = 100;   // 無限の瘴霧タワー 100F 踏破
+  const UNLOCK_REQ_RAID_DMG = 11000000;
+  const UNLOCK_REQ_TOWER_FLOOR = 100;
 
-  // =========================================================
-  // PART 1: 🌌 極限レイド 青天井・超越スコアランク（Tier 1〜∞）
-  // =========================================================
   const BEYOND_BASE_DMG = 20000000;
   const BEYOND_STEP_RATIO = 1.55;
 
@@ -30,6 +25,40 @@
     return v.toLocaleString();
   }
 
+  function ensureAbyssStyle() {
+    if (document.getElementById("eg-abyss-style")) return;
+    const st = document.createElement("style");
+    st.id = "eg-abyss-style";
+    st.textContent = `
+      body.eg-abyss-suppress-result #modal-battle-result,
+      body.eg-abyss-suppress-result .battle-result-modal {
+        display: none !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  function setSuppressBattleResult(on) {
+    ensureAbyssStyle();
+    if (on) document.body.classList.add("eg-abyss-suppress-result");
+    else document.body.classList.remove("eg-abyss-suppress-result");
+  }
+
+  function closeVanillaBattleResultModals() {
+    document.querySelectorAll("#modal-battle-result, .modal-overlay.active").forEach(m => {
+      if (m.id === "modal-abyss-boost") return;
+      const txt = m.textContent || "";
+      if (m.id === "modal-battle-result" || /討伐完了|戦闘勝利|戦利品|撤退|敗北|報酬/.test(txt)) {
+        m.classList.remove("active");
+      }
+    });
+  }
+
+  // =========================================================
+  // PART 1: 🌌 極限レイド 青天井・超越スコアランク（Tier 1〜∞）
+  // =========================================================
   function getBeyondThreshold(tier) {
     if (tier <= 0) return 0;
     return Math.round(BEYOND_BASE_DMG * Math.pow(BEYOND_STEP_RATIO, tier - 1));
@@ -216,15 +245,14 @@
   const ABYSS_BOOST_POOL = [
     { id: "atk_up",    icon: "⚔️", name: "殲滅オーバークロック", desc: "この挑戦中、小隊攻撃力 +28%", apply: (r) => { r.atkMult = Number((r.atkMult + 0.28).toFixed(2)); } },
     { id: "heal_hp",   icon: "💚", name: "極限ナノ修復",         desc: "小隊HPを55%回復 ＆ 最大HP +15%", apply: (r) => { r.hpMult = Number((r.hpMult + 0.15).toFixed(2)); r.hpRatio = Math.min(1, r.hpRatio + 0.55); } },
-    { id: "full_heal", icon: "✨", name: "聖晶フルリカバリー",   desc: "小隊HPを全回復 ＆ 開幕防壁付与", apply: (r) => { r.hpRatio = 1.0; r.startShield += 0.35; } },
-    { id: "ex_charge", icon: "🌟", name: "星晶リアクター開放",   desc: "毎WAVE開幕EXゲージ +45% ＆ 攻撃+15%", apply: (r) => { r.startEx = Math.min(100, r.startEx + 45); r.atkMult = Number((r.atkMult + 0.15).toFixed(2)); } },
+    { id: "full_heal", icon: "✨", name: "聖晶フルリカバリー",   desc: "小隊HPを全回復 ＆ 開幕防壁+35%", apply: (r) => { r.hpRatio = 1.0; r.startShield = Number((r.startShield + 0.35).toFixed(2)); } },
+    { id: "ex_charge", icon: "🌟", name: "星晶リアクター開放",   desc: "毎WAVE開幕EXゲージ +45% ＆ 攻撃 +15%", apply: (r) => { r.startEx = Math.min(100, r.startEx + 45); r.atkMult = Number((r.atkMult + 0.15).toFixed(2)); } },
     { id: "def_fort",  icon: "🛡️", name: "絶対防壁プロトコル",   desc: "小隊防御力 +30% ＆ HPを30%回復", apply: (r) => { r.defMult = Number((r.defMult + 0.30).toFixed(2)); r.hpRatio = Math.min(1, r.hpRatio + 0.30); } },
     { id: "ap_boost",  icon: "⚡", name: "戦術加速ドライブ",     desc: "毎WAVE開幕AP +1 ＆ 攻撃力 +18%", apply: (r) => { r.startApBonus += 1; r.atkMult = Number((r.atkMult + 0.18).toFixed(2)); } }
   ];
 
   let abyssRun = null;
 
-  // MF_DATA.ENEMIES が配列でもオブジェクトでも安全に一覧化
   function getAllEnemiesSafe() {
     const raw = window.MF_DATA?.ENEMIES;
     if (Array.isArray(raw)) return raw.filter(Boolean);
@@ -286,6 +314,7 @@
       pickedBoosts: []
     };
 
+    setSuppressBattleResult(true);
     if (typeof playSfx === "function") playSfx("switch");
     launchAbyssWaveBattle();
   }
@@ -297,12 +326,9 @@
     const spec = calcAbyssWaveSpec(w);
     const waveTitle = `🌀 無限アビス WAVE ${w}${spec.isMajor ? "【深淵主】" : ""}`;
 
-    // 1. 開いているモーダルをすべて閉じて黒背景の残留を防止
-    document.querySelectorAll(".modal-overlay.active, .modal.active").forEach(m => {
-      m.classList.remove("active");
-    });
+    setSuppressBattleResult(true);
+    document.querySelectorAll(".modal-overlay.active, .modal.active").forEach(m => m.classList.remove("active"));
 
-    // 2. 先に討伐・バトル画面（#view-battle）へ切り替えてから startBattle を呼ぶ（通常討伐と同一手順）
     if (typeof window.switchView === "function") {
       try { window.switchView("battle"); } catch (_) {}
     } else {
@@ -310,7 +336,6 @@
       document.getElementById("view-battle")?.classList.add("active");
     }
 
-    // 3. EN消費0を確実に通すため全オプション名を併記して出撃
     try {
       window.startBattle(boss.id, {
         isAbyssEndless: true,
@@ -328,14 +353,14 @@
       });
     } catch (err) {
       abyssRun = null;
+      setSuppressBattleResult(false);
       if (typeof showToast === "function") showToast("⚠️ アビス出撃の初期化に失敗しました");
       if (typeof window.switchView === "function") window.switchView("endgame");
       return;
     }
 
-    // 4. バトル画面の表示保証＆アビス仕様（敵強化・HP/EX引継・ブースト）の安全適用
+    // startBattle 完了後に正しいプロパティへアビス仕様・小隊バフを適用
     setTimeout(() => {
-      // 万一 #view-battle が非表示になっていたら強制アクティブ化
       const battleView = document.getElementById("view-battle");
       if (battleView && !battleView.classList.contains("active")) {
         document.querySelectorAll("[id^='view-']").forEach(v => v.classList.remove("active"));
@@ -346,32 +371,33 @@
       btl.isAbyssEndless = true;
       btl.abyssWave = w;
 
-      const baseEnemy = getAllEnemiesSafe().find(e => e.id === boss.id) || {};
-      const baseHp = Number(baseEnemy.maxHp || baseEnemy.hp || btl.enemyMaxHp || 20000);
-      const baseAtk = Number(baseEnemy.atk || btl.enemyAtk || 500);
-      const targetMaxHp = Math.round(baseHp * spec.hpMult);
-      const targetAtk = Math.round(baseAtk * spec.atkMult);
-
-      // startBattle 側で倍率が未反映だった場合のみ補正（二重掛け防止）
-      if (Number(btl.enemyMaxHp || 0) < targetMaxHp * 0.95) {
-        btl.enemyMaxHp = targetMaxHp;
-        btl.enemyHp = targetMaxHp;
-      }
-      if (Number(btl.enemyAtk || 0) < targetAtk * 0.95) {
-        btl.enemyAtk = targetAtk;
+      // 1. 敵HP（btl.hp / btl.maxHp）は必ず満タンで開始（絶対に小隊HPと混同しない）
+      const actualEnemyMaxHp = Number(btl.maxHp || btl.enemy?.maxHp || 0);
+      if (actualEnemyMaxHp > 0) {
+        btl.maxHp = actualEnemyMaxHp;
+        btl.hp = actualEnemyMaxHp;
+        if (btl.enemy) {
+          btl.enemy.maxHp = actualEnemyMaxHp;
+          btl.enemy.hp = actualEnemyMaxHp;
+        }
       }
 
       const displayBossName = `[W.${w}] ${boss.name}`;
       if (btl.enemy) btl.enemy.name = displayBossName;
       btl.enemyName = displayBossName;
 
-      // 小隊ブースト＆HP/EX引き継ぎ
-      if (typeof btl.maxHp === "number" && btl.maxHp > 0) {
-        btl.maxHp = Math.round(btl.maxHp * abyssRun.hpMult);
-        btl.hp = Math.max(1, Math.min(btl.maxHp, Math.round(btl.maxHp * abyssRun.hpRatio)));
+      // 2. 小隊HP（btl.teamHp / btl.teamMaxHp）へバフ＆残HP引き継ぎを適用
+      if (typeof btl.teamMaxHp === "number" && btl.teamMaxHp > 0) {
+        btl.teamMaxHp = Math.round(btl.teamMaxHp * abyssRun.hpMult);
+        btl.teamHp = Math.max(1, Math.min(btl.teamMaxHp, Math.round(btl.teamMaxHp * abyssRun.hpRatio)));
       }
-      if (typeof btl.atk === "number") btl.atk = Math.round(btl.atk * abyssRun.atkMult);
-      if (typeof btl.def === "number") btl.def = Math.round(btl.def * abyssRun.defMult);
+
+      // 3. 小隊防御力（btl.teamDef）へ防御バフを適用
+      if (typeof btl.teamDef === "number" && btl.teamDef > 0) {
+        btl.teamDef = Math.round(btl.teamDef * abyssRun.defMult);
+      }
+
+      // 4. 各隊員の実ステータス（btl.members[].atk / def / maxHp）へバフを適用
       if (Array.isArray(btl.members)) {
         btl.members.forEach(m => {
           if (typeof m.atk === "number") m.atk = Math.round(m.atk * abyssRun.atkMult);
@@ -379,19 +405,38 @@
           if (typeof m.maxHp === "number") m.maxHp = Math.round(m.maxHp * abyssRun.hpMult);
         });
       }
-      if (typeof btl.ex === "number") {
-        btl.ex = Math.min(100, Math.max(btl.ex, abyssRun.ex + abyssRun.startEx));
-      }
+
+      // 5. EXゲージ（btl.exGauge）・開幕AP（btl.ap）・開幕防壁（btl.shield）を適用
+      const nextEx = Math.min(100, Math.max(Number(btl.exGauge || btl.ex || 0), Math.round(abyssRun.ex + abyssRun.startEx)));
+      if (typeof btl.exGauge === "number") btl.exGauge = nextEx;
+      if (typeof btl.ex === "number") btl.ex = nextEx;
+
       if (abyssRun.startApBonus > 0 && typeof btl.ap === "number") {
         btl.ap = Math.min(10, btl.ap + abyssRun.startApBonus);
       }
-      if (abyssRun.startShield > 0 && typeof btl.maxHp === "number") {
-        btl.shield = Math.round((btl.shield || 0) + btl.maxHp * abyssRun.startShield);
+
+      if (abyssRun.startShield > 0 && typeof btl.teamMaxHp === "number" && btl.teamMaxHp > 0) {
+        btl.shield = Math.round(Number(btl.shield || 0) + btl.teamMaxHp * abyssRun.startShield);
       }
 
+      // 6. 実際の敵最大HPと発動中バフをバトルログへ正確に出力
       if (typeof pushBattleLog === "function") {
-        try { pushBattleLog(`🌀 【終焉アビス WAVE ${w}】${boss.name} 出現！（HP ${formatBigNum(btl.enemyMaxHp)}）`); } catch (_) {}
+        try {
+          const hpDisp = actualEnemyMaxHp > 0 ? formatBigNum(actualEnemyMaxHp) : "???";
+          pushBattleLog(`🌀 【終焉アビス WAVE ${w}】${boss.name} 出現！（HP ${hpDisp}）`);
+          const buffParts = [];
+          if (abyssRun.atkMult > 1) buffParts.push(`攻撃×${abyssRun.atkMult.toFixed(2)}`);
+          if (abyssRun.defMult > 1) buffParts.push(`防御×${abyssRun.defMult.toFixed(2)}`);
+          if (abyssRun.hpMult > 1)  buffParts.push(`最大HP×${abyssRun.hpMult.toFixed(2)}`);
+          if (abyssRun.startEx > 0) buffParts.push(`開幕EX+${abyssRun.startEx}%`);
+          if (abyssRun.startApBonus > 0) buffParts.push(`開幕AP+${abyssRun.startApBonus}`);
+          if (abyssRun.startShield > 0) buffParts.push(`開幕防壁+${Math.round(abyssRun.startShield * 100)}%`);
+          if (buffParts.length > 0) {
+            pushBattleLog(`✨ アビス戦術ブースト発動中：${buffParts.join(" / ")}`);
+          }
+        } catch (_) {}
       }
+
       ["renderBattleHUD", "renderBattleUI", "updateBattleUI", "renderBattleArena"].forEach(fn => {
         if (typeof window[fn] === "function") {
           try { window[fn](); } catch (_) {}
@@ -404,10 +449,15 @@
     if (!abyssRun || !abyssRun.active) return;
     const inf = ensureInfiniteSave();
 
+    // 通常の報酬確認モーダルを徹底的に閉じてバフ画面だけにする
+    closeVanillaBattleResultModals();
+    setTimeout(closeVanillaBattleResultModals, 60);
+    setTimeout(closeVanillaBattleResultModals, 180);
+
     if (isWin) {
       const clearedW = abyssRun.wave;
       abyssRun.clearedWaves += 1;
-      abyssRun.hpRatio = Math.max(0.15, Math.min(1.0, Number(snapHpRatio || 0.7)));
+      abyssRun.hpRatio = Math.max(0.05, Math.min(1.0, Number(snapHpRatio || 1.0)));
       abyssRun.ex = Math.min(100, Math.max(0, Number(snapEx || 0)));
 
       let milestoneMsg = "";
@@ -433,14 +483,22 @@
         if (typeof saveGame === "function") saveGame();
       }
 
-      setTimeout(() => openAbyssBoostModal(clearedW, milestoneMsg), 350);
+      setTimeout(() => {
+        closeVanillaBattleResultModals();
+        openAbyssBoostModal(clearedW, milestoneMsg);
+      }, 220);
     } else {
-      setTimeout(() => finishAbyssRunAndReward(false), 350);
+      setTimeout(() => {
+        closeVanillaBattleResultModals();
+        finishAbyssRunAndReward(false);
+      }, 240);
     }
   }
 
   function openAbyssBoostModal(clearedWave, milestoneMsg) {
     if (!abyssRun || !abyssRun.active) return;
+    closeVanillaBattleResultModals();
+
     const shuffled = [...ABYSS_BOOST_POOL].sort(() => Math.random() - 0.5).slice(0, 3);
     abyssRun.pendingChoices = shuffled;
 
@@ -456,11 +514,24 @@
     const nextW = clearedWave + 1;
     const nextBoss = getAbyssBossForWave(nextW);
 
+    const activeBuffList = [
+      `⚔️攻撃×${abyssRun.atkMult.toFixed(2)}`,
+      `🛡️防御×${abyssRun.defMult.toFixed(2)}`,
+      `💚HP×${abyssRun.hpMult.toFixed(2)}`,
+      abyssRun.startEx > 0 ? `🌟開幕EX+${abyssRun.startEx}%` : "",
+      abyssRun.startApBonus > 0 ? `⚡AP+${abyssRun.startApBonus}` : "",
+      abyssRun.startShield > 0 ? `✨防壁+${Math.round(abyssRun.startShield * 100)}%` : ""
+    ].filter(Boolean).join(" / ");
+
     modal.innerHTML = `
       <div class="modal-box" onclick="event.stopPropagation()" style="border:2px solid #a855f7; background:linear-gradient(160deg,#161129,#1f1638); color:#fff; text-align:left;">
         <div class="top-row" style="margin-bottom:6px;">
           <strong style="font-size:15px; color:#e9d5ff;">🌀 WAVE ${clearedWave} 撃破！！</strong>
           <span class="tag" style="background:#9333ea; color:#fff;">残HP ${Math.round(abyssRun.hpRatio * 100)}%</span>
+        </div>
+
+        <div style="font-size:10px; color:#c4b5fd; background:rgba(139,92,246,0.18); border:1px solid rgba(192,132,252,0.4); border-radius:7px; padding:5px 7px; margin-bottom:7px;">
+          現在バフ：${activeBuffList}
         </div>
 
         ${milestoneMsg ? `
@@ -501,14 +572,15 @@
     }
     abyssRun.wave += 1;
     document.getElementById("modal-abyss-boost")?.classList.remove("active");
-    document.querySelectorAll(".modal-overlay.active").forEach(m => {
-      if (m.id !== "modal-abyss-boost") m.classList.remove("active");
-    });
+    closeVanillaBattleResultModals();
     launchAbyssWaveBattle();
   }
 
   function finishAbyssRunAndReward(isRetreat) {
     document.getElementById("modal-abyss-boost")?.classList.remove("active");
+    closeVanillaBattleResultModals();
+    setSuppressBattleResult(false);
+
     if (!abyssRun) return;
     const cleared = abyssRun.clearedWaves;
     const maxW = isRetreat ? abyssRun.wave : Math.max(0, abyssRun.wave - 1);
@@ -550,7 +622,7 @@
   }
 
   // =========================================================
-  // PART 3: 🖥️ 到達者のみへ極限作戦UIを表示（未到達者には完全非表示）
+  // PART 3: 🖥️ 到達者のみへ極限作戦UIを表示
   // =========================================================
   function injectInfiniteEndgameUI() {
     const view =
@@ -684,10 +756,17 @@
       const origFin = window.finishBattle;
       window.finishBattle = function(isWin) {
         const isAbyss = !!(abyssRun && abyssRun.active && typeof btl !== "undefined" && btl && btl.isAbyssEndless);
-        const hpRatio = isAbyss && btl.maxHp > 0 ? (btl.hp / btl.maxHp) : 0.7;
-        const exVal = isAbyss ? Number(btl.ex || 0) : 0;
+        // ★小隊HP（teamHp / teamMaxHp）とEXゲージ（exGauge）を正しく取得
+        const hpRatio = (isAbyss && typeof btl.teamMaxHp === "number" && btl.teamMaxHp > 0)
+          ? (btl.teamHp / btl.teamMaxHp)
+          : 1.0;
+        const exVal = isAbyss ? Number(btl.exGauge ?? btl.ex ?? 0) : 0;
+
+        if (isAbyss) setSuppressBattleResult(true);
         const r = origFin.apply(this, arguments);
+
         if (isAbyss) {
+          closeVanillaBattleResultModals();
           handleAbyssBattleEnd(!!isWin, hpRatio, exVal);
         } else if (isWin) {
           setTimeout(() => evaluateRaidBeyondScore(0, true), 300);
@@ -697,7 +776,6 @@
       window.finishBattle._egInfHooked = true;
     }
 
-    // 拠点へ強制帰還・バトル離脱された場合は進行中フラグをクリーンアップ
     ["exitBattleArena", "hfGoHomeSafely"].forEach(fnName => {
       if (typeof window[fnName] === "function" && !window[fnName]._egInfCleanup) {
         const orig = window[fnName];
@@ -705,7 +783,10 @@
           const r = orig.apply(this, arguments);
           const modalActive = document.getElementById("modal-abyss-boost")?.classList.contains("active");
           if (abyssRun && abyssRun.active && !modalActive) {
-            if (typeof btl === "undefined" || !btl || btl.finished) abyssRun = null;
+            if (typeof btl === "undefined" || !btl || btl.finished) {
+              abyssRun = null;
+              setSuppressBattleResult(false);
+            }
           }
           return r;
         };
@@ -717,6 +798,9 @@
       if (typeof window[fnName] === "function" && !window[fnName]._egInfHooked) {
         const orig = window[fnName];
         window[fnName] = function(arg) {
+          if (fnName === "switchView" && arg !== "battle" && !(abyssRun && abyssRun.active)) {
+            setSuppressBattleResult(false);
+          }
           const r = orig.apply(this, arguments);
           if (fnName !== "switchView" || arg === "endgame") {
             setTimeout(() => {
