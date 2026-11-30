@@ -2802,3 +2802,218 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();
+
+// ---------------------------------------------------------
+// [FIX #018] ソロバトル：選んだカードを手札のその場に残し 1st/2nd/3rd バッジ表示＆再タップ解除
+// ---------------------------------------------------------
+(function fix018_SoloKeepSelectedInHand() {
+  let orderSeq = 1;
+  const SLOT_LABELS = ["1st", "2nd", "3rd"];
+
+  function ensureSoloSelectStyle() {
+    if (document.getElementById("hf018-solo-hand-style")) return;
+    const st = document.createElement("style");
+    st.id = "hf018-solo-hand-style";
+    st.textContent = `
+      .hf018-hand-tray-pad {
+        padding-top: 10px !important;
+      }
+      .hf018-card-selected {
+        position: relative !important;
+        overflow: visible !important;
+        transform: translateY(-4px) !important;
+        border-color: #fde047 !important;
+        box-shadow: 0 0 14px rgba(250, 204, 21, 0.78) !important;
+        opacity: 1 !important;
+        filter: none !important;
+        pointer-events: auto !important;
+        cursor: pointer !important;
+      }
+      .hf018-order-badge {
+        position: absolute;
+        top: -8px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: #fde047;
+        color: #111827;
+        border: 1.5px solid #111827;
+        border-radius: 999px;
+        font-size: 9.5px;
+        font-weight: 900;
+        line-height: 1.15;
+        padding: 1px 8px;
+        z-index: 25;
+        pointer-events: none;
+        white-space: nowrap;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.55);
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  function assignHandOrderIds() {
+    if (typeof btl === "undefined" || !btl) return;
+    const all = [...(btl.hand || []), ...(btl.queue || [])];
+    all.forEach(c => {
+      if (c && c._hfSoloOrder == null) {
+        c._hfSoloOrder = orderSeq++;
+      }
+    });
+  }
+
+  function extractCardUidFromEl(el) {
+    if (!el) return null;
+    const html = (el.getAttribute("onclick") || "") + " " + (el.innerHTML || "");
+    const m1 = html.match(/selectHandCard\(\s*['"]?(\d+)['"]?\s*\)/);
+    if (m1) return Number(m1[1]);
+    const m2 = html.match(/openBattleCardDetail\(\s*['"]?(\d+)['"]?\s*\)/);
+    if (m2) return Number(m2[1]);
+    return null;
+  }
+
+  function decorateSelectedCardsInHandDom() {
+    if (typeof btl === "undefined" || !btl || !Array.isArray(btl.queue) || btl.queue.length === 0) return;
+    const bv = document.getElementById("view-battle");
+    if (!bv) return;
+
+    const queueMap = new Map();
+    btl.queue.forEach((c, qIdx) => {
+      if (c && c.uid != null) queueMap.set(Number(c.uid), qIdx);
+    });
+    if (queueMap.size === 0) return;
+
+    // 手札エリアの候補カード要素を走査して選択中カードにバッジ＆再タップ解除を付与
+    const handRoot =
+      document.getElementById("btl-hand") ||
+      document.getElementById("btl-hand-list") ||
+      document.getElementById("btl-hand-tray") ||
+      bv.querySelector("[id*='hand']") ||
+      bv;
+
+    // プレイマット枠（removeQueueCard）ではなく手札カード側だけを対象にする
+    const candidates = Array.from(handRoot.children).length > 0 && handRoot !== bv
+      ? Array.from(handRoot.children)
+      : Array.from(bv.querySelectorAll("[onclick*='selectHandCard'], [class*='hand-card'], [class*='tcg-card']"));
+
+    if (handRoot !== bv) {
+      handRoot.classList.add("hf018-hand-tray-pad");
+    }
+
+    candidates.forEach(el => {
+      if (!el || el.closest("[onclick*='removeQueueCard']")) return;
+      const uid = extractCardUidFromEl(el);
+      if (uid == null || !queueMap.has(uid)) return;
+
+      const qIdx = queueMap.get(uid);
+      if (el.parentElement) el.parentElement.classList.add("hf018-hand-tray-pad");
+
+      el.classList.add("hf018-card-selected");
+      el.classList.remove("disabled", "unusable", "dim", "is-dim", "cant-play");
+      el.removeAttribute("disabled");
+      try { el.disabled = false; } catch (_) {}
+
+      // AP不足で無効化されていても再タップで確実に解除できるよう設定
+      el.setAttribute("onclick", `removeQueueCard(${qIdx})`);
+
+      let badge = el.querySelector(":scope > .hf018-order-badge");
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.className = "hf018-order-badge";
+        el.appendChild(badge);
+      }
+      badge.textContent = SLOT_LABELS[qIdx] || `${qIdx + 1}`;
+    });
+  }
+
+  function installFix018() {
+    ensureSoloSelectStyle();
+
+    // 1. selectHandCard：既に選択済みなら再タップで解除
+    if (typeof window.selectHandCard === "function" && !window.selectHandCard._hf018Hooked) {
+      const origSelect = window.selectHandCard;
+      const wrappedSelect = function(uid) {
+        assignHandOrderIds();
+        if (typeof btl !== "undefined" && btl && !btl.resolving && !btl.finished) {
+          const qIdx = (btl.queue || []).findIndex(c => c && String(c.uid) === String(uid));
+          if (qIdx >= 0) {
+            if (typeof window.removeQueueCard === "function") window.removeQueueCard(qIdx);
+            return;
+          }
+        }
+        return origSelect.apply(this, arguments);
+      };
+      wrappedSelect._hf018Hooked = true;
+      window.selectHandCard = wrappedSelect;
+      try { selectHandCard = wrappedSelect; } catch (_) {}
+    }
+
+    // 2. removeQueueCard / clearQueueCards：戻した手札を元の並び順へ復元
+    ["removeQueueCard", "clearQueueCards"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._hf018Hooked) {
+        const origFn = window[fnName];
+        const wrappedFn = function() {
+          assignHandOrderIds();
+          const r = origFn.apply(this, arguments);
+          if (typeof btl !== "undefined" && btl && Array.isArray(btl.hand)) {
+            btl.hand.sort((a, b) => (a._hfSoloOrder || 0) - (b._hfSoloOrder || 0));
+            if (typeof window.renderBattleHUD === "function") window.renderBattleHUD();
+          }
+          return r;
+        };
+        wrappedFn._hf018Hooked = true;
+        window[fnName] = wrappedFn;
+        try {
+          if (fnName === "removeQueueCard") removeQueueCard = wrappedFn;
+          if (fnName === "clearQueueCards") clearQueueCards = wrappedFn;
+        } catch (_) {}
+      }
+    });
+
+    // 3. renderBattleHUD：描画中だけ選択中カードを手札の元の位置へ表示してバッジ付与
+    if (typeof window.renderBattleHUD === "function" && !window.renderBattleHUD._hf018Hooked) {
+      const origHud = window.renderBattleHUD;
+      let inHud = false;
+      const wrappedHud = function() {
+        if (inHud) return origHud.apply(this, arguments);
+        inHud = true;
+        try {
+          assignHandOrderIds();
+          const canMirror =
+            typeof btl !== "undefined" && btl &&
+            !btl.resolving && !btl.finished &&
+            Array.isArray(btl.hand) && Array.isArray(btl.queue) && btl.queue.length > 0;
+
+          if (!canMirror) {
+            return origHud.apply(this, arguments);
+          }
+
+          const origHand = btl.hand;
+          const displayHand = [...origHand, ...btl.queue].sort(
+            (a, b) => (a._hfSoloOrder || 0) - (b._hfSoloOrder || 0)
+          );
+          let res;
+          try {
+            btl.hand = displayHand;
+            res = origHud.apply(this, arguments);
+          } finally {
+            btl.hand = origHand;
+          }
+          decorateSelectedCardsInHandDom();
+          return res;
+        } finally {
+          inHud = false;
+        }
+      };
+      wrappedHud._hf018Hooked = true;
+      window.renderBattleHUD = wrappedHud;
+      try { renderBattleHUD = wrappedHud; } catch (_) {}
+    }
+  }
+
+  const boot = () => {
+    installFix018();
+    setTimeout(installFix018, 350);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
