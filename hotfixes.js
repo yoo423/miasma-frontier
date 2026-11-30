@@ -185,3 +185,118 @@
 // ---------------------------------------------------------
 // 👇 今後のバグ修正はここより下に [FIX #002] として追加
 // ---------------------------------------------------------
+// ---------------------------------------------------------
+// [FIX #002] カード未所持/バトル項目欠落・部位破壊任務・絆人数集計の一括修正
+// ---------------------------------------------------------
+(function fix002_CoreLogicIntegrity() {
+  // 1. 戦術カード：未所持なら0を返し、バトル用の cardLv / charId / ownerName を補完
+  function patchCardFunctions() {
+    if (!window.MF_CARDS) return;
+
+    if (typeof window.MF_CARDS.getCardLevel === "function" && !window.MF_CARDS.getCardLevel._hf002Hooked) {
+      const prevGetLv = window.MF_CARDS.getCardLevel;
+      const wrappedGetLv = function(cardId) {
+        if (!cardId || typeof state === "undefined" || !state) return 0;
+        const owned =
+          Number(state.ownedCards?.[cardId] || 0) > 0 ||
+          Number(state.cardCopies?.[cardId] || 0) > 0 ||
+          Number(state.cardLevels?.[cardId] || 0) > 0 ||
+          Number(state.uncapped?.cardLevels?.[cardId] || 0) > 0;
+        if (!owned) return 0;
+        return Math.max(1, Number(prevGetLv.apply(this, arguments) || 1));
+      };
+      wrappedGetLv._orig = prevGetLv._orig || prevGetLv;
+      wrappedGetLv._hf002Hooked = true;
+      window.MF_CARDS.getCardLevel = wrappedGetLv;
+    }
+
+    if (typeof window.MF_CARDS.getLeveledTacticCard === "function" && !window.MF_CARDS.getLeveledTacticCard._hf002Hooked) {
+      const prevLeveled = window.MF_CARDS.getLeveledTacticCard;
+      const wrappedLeveled = function(cardId, overrideLv) {
+        const res = prevLeveled.apply(this, arguments);
+        if (!res) return res;
+        const lv = Math.max(1, Number(res.level || res.cardLv || overrideLv || 1));
+        if (!res.cardLv) res.cardLv = lv;
+        if (!res.level) res.level = lv;
+        if (!res.charId) res.charId = (typeof state !== "undefined" && state?.party?.[0]) || "protagonist";
+        if (!res.ownerName) res.ownerName = `戦術札 Lv.${lv}`;
+        return res;
+      };
+      wrappedLeveled._hf002Hooked = true;
+      window.MF_CARDS.getLeveledTacticCard = wrappedLeveled;
+    }
+  }
+
+  // 2. 部位破壊ミッション（part と part_break）のズレを二重加算なしで自動同期
+  function patchPartBreakMissionSync() {
+    if (typeof window.addMissionProgress !== "function" || window.addMissionProgress._hf002Hooked) return;
+    const origAdd = window.addMissionProgress;
+    const wrappedAdd = function(type, amount = 1) {
+      const r = origAdd.apply(this, arguments);
+      if ((type === "part" || type === "part_break") && typeof state !== "undefined" && state?.missions) {
+        const dp = state.missions.dailyProg || {};
+        const wp = state.missions.weeklyProg || {};
+        const dMax = Math.max(Number(dp.part || 0), Number(dp.part_break || 0));
+        const wMax = Math.max(Number(wp.part || 0), Number(wp.part_break || 0));
+        dp.part = dMax;
+        dp.part_break = dMax;
+        wp.part = wMax;
+        wp.part_break = wMax;
+        if (typeof updateMissionBadges === "function") updateMissionBadges();
+      }
+      return r;
+    };
+    wrappedAdd._hf002Hooked = true;
+    window.addMissionProgress = wrappedAdd;
+    try { addMissionProgress = wrappedAdd; } catch (_) {}
+  }
+
+  // 3. ロードマップ＆地上奪還率の「絆Lv.5以上人数」を boGetLevel 基準で正確に集計
+  function patchGoalBondCount() {
+    if (typeof window.gsGetMiscStats !== "function" || window.gsGetMiscStats._hf002Hooked) return;
+    const origStats = window.gsGetMiscStats;
+    const wrappedStats = function() {
+      const res = origStats.apply(this, arguments);
+      if (!res || typeof state === "undefined" || !state) return res;
+      const charIds = new Set([
+        ...(state.ownedChars || []),
+        ...Object.keys(state.bonds || {}),
+        ...Object.keys(state.bondPoints || {}),
+        ...Object.keys(state.charBonds || {})
+      ]);
+      let realMaxCount = 0;
+      charIds.forEach(id => {
+        if (!id || id === "protagonist") return;
+        let lv = 1;
+        if (typeof window.boGetLevel === "function") {
+          lv = Number(window.boGetLevel(id) || 1);
+        } else if (typeof window.getBondLevel === "function") {
+          lv = Number(window.getBondLevel(id) || 1);
+        } else {
+          const pts = Math.max(
+            Number(state.bonds?.[id] || 0),
+            Number(state.bondPoints?.[id] || 0),
+            Number(state.charBonds?.[id] || 0)
+          );
+          if (pts >= 100) lv = 5;
+        }
+        if (lv >= 5) realMaxCount += 1;
+      });
+      res.bondMaxCount = Math.max(Number(res.bondMaxCount || 0), realMaxCount);
+      return res;
+    };
+    wrappedStats._hf002Hooked = true;
+    window.gsGetMiscStats = wrappedStats;
+    try { gsGetMiscStats = wrappedStats; } catch (_) {}
+  }
+
+  function applyAllFix002() {
+    patchCardFunctions();
+    patchPartBreakMissionSync();
+    patchGoalBondCount();
+  }
+
+  applyAllFix002();
+  window.addEventListener("DOMContentLoaded", () => setTimeout(applyAllFix002, 220));
+  window.addEventListener("load", () => setTimeout(applyAllFix002, 450));
+})();
