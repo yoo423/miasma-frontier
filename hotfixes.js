@@ -1615,3 +1615,691 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();
+
+// ---------------------------------------------------------
+// [FIX #011] 極・覚醒／超極・覚醒の試練を「そのキャラ1人（単騎）で」限定に変更
+// ---------------------------------------------------------
+(function fix011_SoloOnlyAwakeningTrials() {
+  let _obsTimer = null;
+  let _isRewriting = false;
+
+  // 試練データを保持している可能性のある state キーを安全にスナップショット
+  function isTrialStorageKey(key) {
+    if (!key) return false;
+    // すでに解放済みの覚醒ステータス本体は保護する
+    if (/^(?:awakenedChars|ultraAwakenedChars|claimedAchievements|unlockedTitles)$/i.test(key)) return false;
+    return /^(?:extremeTrials|kiwamiTrials|ultraTrials|awakenTrials|charTrials|extremeTrialClears|ultraTrialBosses|superTrials)$/i.test(key) ||
+      /(?:extreme|kiwami|ultra|awaken).*trial|trial.*(?:extreme|kiwami|ultra|awaken)/i.test(key);
+  }
+
+  function snapshotTrialState() {
+    if (typeof state === "undefined" || !state) return {};
+    const snap = {};
+    Object.keys(state).forEach(k => {
+      if (!isTrialStorageKey(k)) return;
+      try { snap[k] = JSON.parse(JSON.stringify(state[k])); } catch (_) {}
+    });
+    return snap;
+  }
+
+  function restoreTrialState(snap) {
+    if (typeof state === "undefined" || !state || !snap) return false;
+    let reverted = false;
+    Object.keys(state).forEach(k => {
+      if (!isTrialStorageKey(k)) return;
+      const before = Object.prototype.hasOwnProperty.call(snap, k) ? JSON.stringify(snap[k]) : "__UNDEF__";
+      const after = JSON.stringify(state[k]);
+      if (before !== after) {
+        if (before === "__UNDEF__") delete state[k];
+        else state[k] = JSON.parse(before);
+        reverted = true;
+      }
+    });
+    return reverted;
+  }
+
+  function isCurrentBattleSolo() {
+    const party = Array.isArray(state?.party) ? state.party.filter(Boolean) : [];
+    if (party.length !== 1) return false;
+    if (typeof btl !== "undefined" && btl && Array.isArray(btl.members) && btl.members.length > 1) {
+      return false;
+    }
+    return true;
+  }
+
+  // 隊員詳細の覚醒条件テキストを「単騎（1人）」表記へ統一
+  function rewriteAwakeningTrialLabels() {
+    if (_isRewriting) return;
+    _isRewriting = true;
+    try {
+      const cards = Array.from(document.querySelectorAll(".card, section, div")).filter(el => {
+        if (el.offsetParent === null) return false;
+        const t = el.textContent || "";
+        return (t.includes("極の試練") || t.includes("超極の試練") || t.includes("超絶試練")) && t.length < 1800;
+      });
+
+      cards.forEach(box => {
+        const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT, null);
+        let node;
+        while ((node = walker.nextNode())) {
+          const v = node.nodeValue || "";
+          let next = v;
+          if (next.includes("この隊員を編成して")) {
+            next = next.replace(/この隊員を編成して/g, "この隊員1人（単騎）で");
+          }
+          if (next.includes("異なる3体の★★★★終焉ボスを『手動・12T以内・部位破壊あり』で撃破") && !next.includes("単騎")) {
+            next = next.replace(
+              "異なる3体の★★★★終焉ボスを『手動・12T以内・部位破壊あり』で撃破",
+              "この隊員1人（単騎）で異なる3体の★★★★終焉ボスを『手動・12T以内・部位破壊あり』で撃破"
+            );
+          }
+          if (next !== v) node.nodeValue = next;
+        }
+      });
+    } finally {
+      _isRewriting = false;
+    }
+  }
+
+  function installFix011() {
+    if (typeof window.finishBattle === "function" && !window.finishBattle._hf011SoloTrialHooked) {
+      const origFinish = window.finishBattle;
+      const wrappedFinish = function(isWin) {
+        const solo = isCurrentBattleSolo();
+        const trialSnap = (!solo && isWin) ? snapshotTrialState() : null;
+
+        const res = origFinish.apply(this, arguments);
+
+        // 2人以上編成での勝利だった場合、極・超極の試練進捗だけロールバックして単騎限定を徹底
+        if (isWin && !solo && trialSnap) {
+          const reverted = restoreTrialState(trialSnap);
+          if (reverted && typeof saveGame === "function") {
+            try { saveGame(); } catch (_) {}
+          }
+        }
+        return res;
+      };
+      wrappedFinish._hf011SoloTrialHooked = true;
+      window.finishBattle = wrappedFinish;
+      try { finishBattle = wrappedFinish; } catch (_) {}
+    }
+
+    if (!document._hf011Obs && typeof MutationObserver !== "undefined") {
+      const obs = new MutationObserver(() => {
+        if (_isRewriting) return;
+        if (_obsTimer) clearTimeout(_obsTimer);
+        _obsTimer = setTimeout(rewriteAwakeningTrialLabels, 60);
+      });
+      obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style"] });
+      document._hf011Obs = obs;
+    }
+    rewriteAwakeningTrialLabels();
+  }
+
+  const boot = () => {
+    installFix011();
+    setTimeout(installFix011, 350);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
+
+// ---------------------------------------------------------
+// [FIX #012] 実績に「キャラ1人（単騎）で」（R / SR / SSR / UR レア度別）を10種追加
+// ---------------------------------------------------------
+(function fix012_SoloRarityAchievements() {
+  let _obsTimer = null;
+
+  function ensureSoloStats() {
+    if (typeof state === "undefined" || !state) return null;
+    state.soloAchStats = state.soloAchStats || {
+      totalWins: 0,
+      rBossWins: 0,
+      rCalamityManualWins: 0,
+      srCalamityManualWins: 0,
+      srEndManualWins: 0,
+      ssrCalamityManualWins: 0,
+      ssrEndManualWins: 0,
+      urEndManualWins: 0,
+      urRadiantManualWins: 0,
+      anyHighEndManualWins: 0
+    };
+    return state.soloAchStats;
+  }
+
+  function getTrueCharRarity(charId) {
+    const ch = window.MF_DATA?.CHARACTERS?.[charId];
+    if (!ch) return "R";
+    if (typeof window.isUrChar === "function" && window.isUrChar(ch)) return "UR";
+    if (typeof window.isUrCharacter === "function" && window.isUrCharacter(charId)) return "UR";
+    const r = String(ch.rarity || "R").toUpperCase();
+    if (r === "UR") return "UR";
+    if (r === "SSR" && ch.isLimited) return "UR";
+    if (["SSR", "SR", "R"].includes(r)) return r;
+    return "R";
+  }
+
+  const SOLO_ACHIEVEMENTS = [
+    {
+      id: "solo_any_first",
+      rarityTag: "全レア",
+      title: "⚔️ 孤高の初陣（単騎勝利）",
+      desc: "任意の隊員1人（単騎）でバトルに勝利する",
+      target: 1,
+      get: () => Number(ensureSoloStats()?.totalWins || 0),
+      reward: { gems: 100 },
+      rewardText: "💎100"
+    },
+    {
+      id: "solo_r_boss",
+      rarityTag: "R限定",
+      title: "🛡️ 【R単騎】下克上の証",
+      desc: "R隊員1人（単騎）でボス戦に勝利する",
+      target: 1,
+      get: () => Number(ensureSoloStats()?.rBossWins || 0),
+      reward: { gems: 150, crests: 20 },
+      rewardText: "💎150 / 💠クレスト×20"
+    },
+    {
+      id: "solo_r_calamity",
+      rarityTag: "R限定",
+      title: "🔥 【R単騎】凡骨の奇蹟",
+      desc: "R隊員1人（単騎）で★★★災厄以上を手動撃破する",
+      target: 1,
+      get: () => Number(ensureSoloStats()?.rCalamityManualWins || 0),
+      reward: { gems: 300, crests: 40, title: "🔥 R単騎の奇蹟" },
+      rewardText: "💎300 / 💠クレスト×40 / 称号"
+    },
+    {
+      id: "solo_sr_calamity",
+      rarityTag: "SR限定",
+      title: "⚡ 【SR単騎】精鋭の証明",
+      desc: "SR隊員1人（単騎）で★★★災厄以上を手動撃破する",
+      target: 1,
+      get: () => Number(ensureSoloStats()?.srCalamityManualWins || 0),
+      reward: { gems: 250, crests: 30 },
+      rewardText: "💎250 / 💠クレスト×30"
+    },
+    {
+      id: "solo_sr_end",
+      rarityTag: "SR限定",
+      title: "🌟 【SR単騎】限界突破の極み",
+      desc: "SR隊員1人（単騎）で★★★★終焉を手動撃破する",
+      target: 1,
+      get: () => Number(ensureSoloStats()?.srEndManualWins || 0),
+      reward: { gems: 400, rainbow: 1, title: "⚡ SR単騎の極み" },
+      rewardText: "💎400 / 🌈虹コア×1 / 称号"
+    },
+    {
+      id: "solo_ssr_calamity",
+      rarityTag: "SSR限定",
+      title: "💠 【SSR単騎】孤高のエース",
+      desc: "SSR隊員1人（単騎）で★★★災厄以上を手動撃破する",
+      target: 1,
+      get: () => Number(ensureSoloStats()?.ssrCalamityManualWins || 0),
+      reward: { gems: 200, crests: 25 },
+      rewardText: "💎200 / 💠クレスト×25"
+    },
+    {
+      id: "solo_ssr_end",
+      rarityTag: "SSR限定",
+      title: "👑 【SSR単騎】終焉を征す者",
+      desc: "SSR隊員1人（単騎）で★★★★終焉を手動撃破する",
+      target: 1,
+      get: () => Number(ensureSoloStats()?.ssrEndManualWins || 0),
+      reward: { gems: 350, crests: 50, title: "👑 SSR単騎の覇者" },
+      rewardText: "💎350 / 💠クレスト×50 / 称号"
+    },
+    {
+      id: "solo_ur_end",
+      rarityTag: "UR限定",
+      title: "🌌 【UR単騎】絶対強者の降臨",
+      desc: "UR隊員1人（単騎）で★★★★終焉を手動撃破する",
+      target: 1,
+      get: () => Number(ensureSoloStats()?.urEndManualWins || 0),
+      reward: { gems: 300, crests: 40 },
+      rewardText: "💎300 / 💠クレスト×40"
+    },
+    {
+      id: "solo_ur_radiant",
+      rarityTag: "UR限定",
+      title: "✨ 【UR単騎】融光種・単騎討伐",
+      desc: "UR隊員1人（単騎）で融光種ボスを手動撃破する",
+      target: 1,
+      get: () => Number(ensureSoloStats()?.urRadiantManualWins || 0),
+      reward: { gems: 450, rainbow: 1, title: "🌌 UR単騎・融光斬り" },
+      rewardText: "💎450 / 🌈虹コア×1 / 称号"
+    },
+    {
+      id: "solo_legend_5",
+      rarityTag: "全レア",
+      title: "♾️ 孤高の単騎伝説",
+      desc: "任意の隊員1人（単騎）で★★★★終焉または融光種を通算5回手動撃破する",
+      target: 5,
+      get: () => Number(ensureSoloStats()?.anyHighEndManualWins || 0),
+      reward: { gems: 500, rainbow: 2, title: "♾️ 孤高の単騎伝説" },
+      rewardText: "💎500 / 🌈虹コア×2 / 称号"
+    }
+  ];
+
+  function analyzeCurrentEnemyInfo() {
+    const enemyObj =
+      (typeof btl !== "undefined" && btl?.enemy) ||
+      (window.MF_DATA?.ENEMIES || []).find(e => e && e.id === btl?.enemyId) ||
+      {};
+    const ctx = (typeof btl !== "undefined" && (btl?.ctx || btl?.opts)) || {};
+    const labelText = [
+      enemyObj.name, enemyObj.tierName, enemyObj.difficulty, enemyObj.rank, enemyObj.tag,
+      btl?.enemyName, btl?.title, ctx.title, ctx.difficulty, ctx.tier
+    ].filter(Boolean).join(" ");
+
+    const starNum = Math.max(
+      Number(enemyObj.stars || 0),
+      Number(enemyObj.tier || 0),
+      Number(ctx.stars || 0),
+      Number(ctx.tier || 0)
+    );
+    const isRadiant = !!(enemyObj.isRadiant || /融光/.test(labelText));
+    const isEnd = isRadiant || starNum >= 4 || /終焉|★★★★/.test(labelText);
+    const isCalamity = isEnd || starNum >= 3 || /災厄|★★★/.test(labelText);
+    const isBoss = isCalamity || !!(enemyObj.isBoss || (Array.isArray(enemyObj.parts) && enemyObj.parts.length > 0) || /主霧獣|ボス/.test(labelText));
+    const isManual = !(typeof btl !== "undefined" && btl && (btl.isAuto || btl.auto || btl.autoUsed || btl.usedAuto));
+
+    return { isBoss, isCalamity, isEnd, isRadiant, isManual };
+  }
+
+  function recordSoloVictory(snapInfo) {
+    const party = Array.isArray(state?.party) ? state.party.filter(Boolean) : [];
+    if (party.length !== 1) return;
+    const stats = ensureSoloStats();
+    if (!stats) return;
+
+    const charId = party[0];
+    const rarity = getTrueCharRarity(charId);
+    const { isBoss, isCalamity, isEnd, isRadiant, isManual } = snapInfo;
+
+    stats.totalWins += 1;
+    if (rarity === "R" && isBoss) stats.rBossWins += 1;
+
+    if (isManual) {
+      if (rarity === "R" && isCalamity) stats.rCalamityManualWins += 1;
+      if (rarity === "SR" && isCalamity) stats.srCalamityManualWins += 1;
+      if (rarity === "SR" && isEnd) stats.srEndManualWins += 1;
+      if (rarity === "SSR" && isCalamity) stats.ssrCalamityManualWins += 1;
+      if (rarity === "SSR" && isEnd) stats.ssrEndManualWins += 1;
+      if (rarity === "UR" && isEnd) stats.urEndManualWins += 1;
+      if (rarity === "UR" && isRadiant) stats.urRadiantManualWins += 1;
+      if (isEnd || isRadiant) stats.anyHighEndManualWins += 1;
+    }
+
+    if (typeof saveGame === "function") saveGame();
+    updateSoloAchHomeBadge();
+
+    const chName = window.MF_DATA?.CHARACTERS?.[charId]?.name || charId;
+    if (isCalamity && isManual && typeof showToast === "function") {
+      showToast(`⚔️ 【${rarity}単騎】${chName} 1人で撃破達成！`);
+    }
+  }
+
+  function isSoloAchClaimed(id) {
+    const claimed = state?.claimedAchievements;
+    if (Array.isArray(claimed)) return claimed.includes(id);
+    if (claimed && typeof claimed === "object") return !!claimed[id];
+    return false;
+  }
+
+  function markSoloAchClaimed(id) {
+    if (!state.claimedAchievements) state.claimedAchievements = [];
+    if (Array.isArray(state.claimedAchievements)) {
+      if (!state.claimedAchievements.includes(id)) state.claimedAchievements.push(id);
+    } else if (typeof state.claimedAchievements === "object") {
+      state.claimedAchievements[id] = true;
+    }
+  }
+
+  function getUnclaimedSoloAchCount() {
+    if (typeof state === "undefined" || !state) return 0;
+    return SOLO_ACHIEVEMENTS.filter(a => !isSoloAchClaimed(a.id) && a.get() >= a.target).length;
+  }
+
+  function hfClaimSoloAchievement(id) {
+    const ach = SOLO_ACHIEVEMENTS.find(a => a.id === id);
+    if (!ach || typeof state === "undefined" || !state) return;
+    if (isSoloAchClaimed(id)) return;
+    if (ach.get() < ach.target) {
+      showToast?.("まだ達成条件を満たしていません");
+      return;
+    }
+
+    markSoloAchClaimed(id);
+    const rw = ach.reward || {};
+    if (rw.gems) state.gems = Number(state.gems || 0) + rw.gems;
+    if (rw.crests) state.arcCrests = Number(state.arcCrests || 0) + rw.crests;
+    if (rw.rainbow) state.rainbowCores = Number(state.rainbowCores || 0) + rw.rainbow;
+    if (rw.title) {
+      state.unlockedTitles = Array.isArray(state.unlockedTitles) ? state.unlockedTitles : ["第7小隊・新任隊長"];
+      if (!state.unlockedTitles.includes(rw.title)) state.unlockedTitles.push(rw.title);
+      if (Array.isArray(state.titles) && !state.titles.includes(rw.title)) state.titles.push(rw.title);
+    }
+
+    if (typeof saveGame === "function") saveGame();
+    if (typeof playSfx === "function") playSfx("win");
+    if (typeof renderTopBar === "function") renderTopBar();
+    showToast?.(`🏆 実績達成『${ach.title}』！ ${ach.rewardText} を獲得！`);
+
+    injectSoloAchievementsIntoModal(true);
+    updateSoloAchHomeBadge();
+  }
+
+  function getRarityBadgeColor(tag) {
+    if (tag.includes("UR"))  return "linear-gradient(135deg,#9333ea,#ec4899)";
+    if (tag.includes("SSR")) return "linear-gradient(135deg,#f59e0b,#ef4444)";
+    if (tag.includes("SR"))  return "linear-gradient(135deg,#3b82f6,#06b6d4)";
+    if (tag.includes("R限定")) return "linear-gradient(135deg,#10b981,#14b8a6)";
+    return "#64748b";
+  }
+
+  function injectSoloAchievementsIntoModal(forceRedraw = false) {
+    const modal = document.querySelector(".modal-overlay.active");
+    if (!modal || typeof state === "undefined" || !state) return;
+    const box = modal.querySelector(".modal-box");
+    if (!box) return;
+
+    const txt = box.textContent || "";
+    // 実績モーダル（reward_hub の実績画面）かどうかを判定
+    const isAchModal = /実績|アチーブメント/.test(txt) && (/受取|達成|報酬|バトル|育成|収集/.test(txt));
+    if (!isAchModal) return;
+
+    // 実績以外のタブ（デイリー任務やショップ等）が開いている場合は除外
+    if (txt.includes("オンライン総合ランキング") || txt.includes("戦術ブースト")) return;
+
+    let container = box.querySelector("#hf-solo-ach-section");
+    if (container && !forceRedraw) return;
+
+    // スクロール可能な一覧コンテナがあればそこへ、なければ modal-box 末尾へ差し込む
+    const scrollTarget = Array.from(box.querySelectorAll("div")).find(d => {
+      const st = window.getComputedStyle(d);
+      return (st.overflowY === "auto" || st.overflowY === "scroll") && d.clientHeight > 120 && !d.closest("#hf-solo-ach-section");
+    }) || box;
+
+    if (!container) {
+      container = document.createElement("div");
+      container.id = "hf-solo-ach-section";
+      container.style.cssText = "margin-top:10px; padding-top:8px; border-top:2px dashed rgba(157,78,221,0.45); text-align:left;";
+      scrollTarget.appendChild(container);
+    }
+
+    const doneCount = SOLO_ACHIEVEMENTS.filter(a => a.get() >= a.target).length;
+    const rowsHtml = SOLO_ACHIEVEMENTS.map(a => {
+      const cur = Math.min(a.target, a.get());
+      const done = cur >= a.target;
+      const claimed = isSoloAchClaimed(a.id);
+      const pct = Math.round((cur / a.target) * 100);
+      return `
+        <div class="card" style="padding:8px 9px; margin-bottom:6px; border:1.5px solid ${done && !claimed ? "#f59e0b" : "var(--border)"}; opacity:${claimed ? 0.65 : 1};">
+          <div class="top-row" style="gap:5px; margin-bottom:3px;">
+            <strong style="font-size:11.5px;">${a.title}</strong>
+            <span class="tag" style="background:${getRarityBadgeColor(a.rarityTag)}; color:#fff; font-weight:900; font-size:9.5px; flex-shrink:0;">${a.rarityTag}</span>
+          </div>
+          <div style="font-size:10px; color:var(--muted); margin-bottom:5px;">${a.desc}</div>
+          <div class="gauge-bar" style="height:5px; margin-bottom:5px;">
+            <div style="width:${pct}%; background:${done ? "#10b981" : "#8b5cf6"};"></div>
+          </div>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:10px;">
+            <span>進捗：<strong>${cur}/${a.target}</strong> ｜ 報酬：<strong>${a.rewardText}</strong></span>
+            ${claimed
+              ? `<span class="tag" style="flex-shrink:0;">受取済</span>`
+              : (done
+                ? `<button class="btn-xs btn-accent2" style="flex-shrink:0; padding:4px 8px;" onclick="hfClaimSoloAchievement('${a.id}')">🎁 受取</button>`
+                : `<span style="color:var(--muted); flex-shrink:0;">未達成</span>`)}
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    container.innerHTML = `
+      <div class="top-row" style="margin-bottom:6px;">
+        <strong style="font-size:12.5px; color:#7c3aed;">⚔️ 単騎（キャラ1人）制覇実績（レア度別）</strong>
+        <span class="tag" style="background:#7c3aed; color:#fff; font-weight:900;">${doneCount} / ${SOLO_ACHIEVEMENTS.length}</span>
+      </div>
+      ${rowsHtml}
+    `;
+  }
+
+  function updateSoloAchHomeBadge() {
+    const cnt = getUnclaimedSoloAchCount();
+    const btns = Array.from(document.querySelectorAll("button")).filter(b => (b.textContent || "").trim().includes("実績"));
+    btns.forEach(btn => {
+      const old = btn.querySelector(":scope > .hf-solo-ach-dot");
+      if (cnt <= 0) { if (old) old.remove(); return; }
+      if (window.getComputedStyle(btn).position === "static") btn.style.position = "relative";
+      if (!old) {
+        const dot = document.createElement("span");
+        dot.className = "hf-solo-ach-dot";
+        dot.style.cssText = "position:absolute; top:2px; right:3px; width:9px; height:9px; border-radius:50%; background:#ff2e4c; border:1.5px solid #fff; pointer-events:none; z-index:20;";
+        btn.appendChild(dot);
+      }
+    });
+  }
+
+  function installFix012() {
+    if (typeof window.finishBattle === "function" && !window.finishBattle._hf012SoloAchHooked) {
+      const origFin = window.finishBattle;
+      const wrappedFin = function(isWin) {
+        const isSolo = Array.isArray(state?.party) && state.party.filter(Boolean).length === 1;
+        const snapInfo = (isWin && isSolo) ? analyzeCurrentEnemyInfo() : null;
+        const res = origFin.apply(this, arguments);
+        if (isWin && isSolo && snapInfo) {
+          recordSoloVictory(snapInfo);
+        }
+        return res;
+      };
+      wrappedFin._hf012SoloAchHooked = true;
+      window.finishBattle = wrappedFin;
+      try { finishBattle = wrappedFin; } catch (_) {}
+    }
+
+    ["rhRenderModal", "openRewardHub", "openAchievementsModal"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._hf012Hooked) {
+        const orig = window[fnName];
+        window[fnName] = function() {
+          const r = orig.apply(this, arguments);
+          setTimeout(() => injectSoloAchievementsIntoModal(true), 40);
+          return r;
+        };
+        window[fnName]._hf012Hooked = true;
+      }
+    });
+
+    if (!document._hf012Obs && typeof MutationObserver !== "undefined") {
+      const obs = new MutationObserver(() => {
+        if (_obsTimer) clearTimeout(_obsTimer);
+        _obsTimer = setTimeout(() => {
+          injectSoloAchievementsIntoModal(false);
+          updateSoloAchHomeBadge();
+        }, 70);
+      });
+      obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+      document._hf012Obs = obs;
+    }
+
+    updateSoloAchHomeBadge();
+  }
+
+  window.hfClaimSoloAchievement = hfClaimSoloAchievement;
+
+  const boot = () => {
+    installFix012();
+    setTimeout(installFix012, 380);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
+
+// ---------------------------------------------------------
+// [FIX #013] カード編成ページの固有カード枚数・合計枚数を編成人数へ完全連動
+// ---------------------------------------------------------
+(function fix013_DynamicDeckUniqueCardCount() {
+  let _deckObsTimer = null;
+  let _isSyncingDeck = false;
+
+  function getSelectedTacticCardCount() {
+    if (typeof state === "undefined" || !state) return 0;
+    // アクティブデッキ（配列 or マップ）から戦術カード枚数を算出
+    let deckObj = null;
+    if (Array.isArray(state.decks) && state.decks.length > 0) {
+      const idx = Math.max(0, Number(state.activeDeckIdx ?? state.currentDeckIdx ?? 0));
+      const slot = state.decks[idx] || state.decks[0];
+      deckObj = slot?.cards || slot?.deck || slot;
+    } else {
+      deckObj = state.activeDeck || state.deck || state.tacticDeck;
+    }
+
+    if (Array.isArray(deckObj)) return deckObj.filter(Boolean).length;
+    if (deckObj && typeof deckObj === "object") {
+      return Object.values(deckObj).reduce((sum, n) => sum + Math.max(0, Number(n || 0)), 0);
+    }
+    return 0;
+  }
+
+  function calcDynamicDeckCounts() {
+    const party = Array.isArray(state?.party) ? state.party.filter(Boolean) : [];
+    const partyCount = Math.max(1, party.length);
+    const tacticCount = getSelectedTacticCardCount();
+
+    // 1人あたり3枚の固有カードを基準とし、buildActiveDeck() からも実測で照合
+    let uniqueCount = partyCount * 3;
+    if (typeof window.buildActiveDeck === "function") {
+      try {
+        const built = window.buildActiveDeck();
+        if (Array.isArray(built) && built.length > 0) {
+          const diff = built.length - tacticCount;
+          if (diff > 0 && diff <= partyCount * 6) uniqueCount = diff;
+        }
+      } catch (_) {}
+    }
+
+    const totalCount = uniqueCount + tacticCount;
+    const minTotal = uniqueCount + 8;
+    const maxTotal = uniqueCount + 28;
+    return { partyCount, uniqueCount, tacticCount, totalCount, minTotal, maxTotal };
+  }
+
+  function findActiveDeckView() {
+    const byId = document.getElementById("view-deck") || document.getElementById("view-cards");
+    if (byId && byId.offsetParent !== null) return byId;
+    return Array.from(document.querySelectorAll("[id^='view-']")).find(el => {
+      if (el.offsetParent === null) return false;
+      const t = el.textContent || "";
+      return /デッキ編成|戦術カード編成/.test(t) && /固有|戦術カード/.test(t);
+    }) || null;
+  }
+
+  function syncDeckUniqueCardDisplay() {
+    if (_isSyncingDeck || typeof state === "undefined" || !state) return;
+    const deckView = findActiveDeckView();
+    if (!deckView) return;
+
+    _isSyncingDeck = true;
+    try {
+      const info = calcDynamicDeckCounts();
+      const { partyCount, uniqueCount, tacticCount, totalCount, minTotal, maxTotal } = info;
+      const oldWrongTotal = 12 + tacticCount;
+
+      // 1. 画面内にハードコードされている「12枚」前提の表記を編成人数に合わせて自動修正
+      if (uniqueCount !== 12) {
+        const walker = document.createTreeWalker(deckView, NodeFilter.SHOW_TEXT, null);
+        let node;
+        while ((node = walker.nextNode())) {
+          if (node.parentElement?.closest("#hf-deck-dynamic-summary")) continue;
+          const v = node.nodeValue || "";
+          let next = v;
+
+          // 「固有カード12枚」「隊員固有 12枚」「固有12枚」「キャラカード12枚」等
+          next = next.replace(/(固有(?:カード|戦術札|札)?|隊員(?:固有)?(?:カード|札)?|キャラ(?:固有)?(?:カード|札)?)\s*[:：]?\s*12\s*枚/g, `$1 ${uniqueCount}枚`);
+          // 「(固有12 + 戦術X)」や「12 + 8 = 20」など
+          next = next.replace(/(固有\s*)12(\s*[＋+])/g, `$1${uniqueCount}$2`);
+          // 「合計 20〜40枚」「20〜40枚」
+          next = next.replace(/20\s*[〜~～-]\s*40\s*枚/g, `${minTotal}〜${maxTotal}枚`);
+          // 「計 XX枚」「合計 XX枚」が12枚前提でズレている場合を補正
+          const wrongRe = new RegExp(`(合計|計|総枚数)\\s*[:：]?\\s*${oldWrongTotal}\\s*枚`, "g");
+          next = next.replace(wrongRe, `$1 ${totalCount}枚`);
+
+          if (next !== v) node.nodeValue = next;
+        }
+      }
+
+      // 2. 常に正確な編成人数・固有枚数・合計枚数がひと目で分かるリアルタイムバーを表示
+      let bar = document.getElementById("hf-deck-dynamic-summary");
+      if (!bar) {
+        bar = document.createElement("div");
+        bar.id = "hf-deck-dynamic-summary";
+        bar.className = "card";
+        bar.style.cssText = "padding:8px 10px; margin-bottom:8px; text-align:left; border:1.5px solid #38bdf8; background:linear-gradient(135deg, rgba(56,189,248,0.14), rgba(139,70,232,0.12));";
+        const firstChild = deckView.firstElementChild;
+        if (firstChild && firstChild.nextSibling) deckView.insertBefore(bar, firstChild.nextSibling);
+        else deckView.prepend(bar);
+      }
+
+      const sig = `${partyCount}:${uniqueCount}:${tacticCount}:${totalCount}`;
+      if (bar.dataset.sig !== sig) {
+        bar.dataset.sig = sig;
+        const modeTag = partyCount === 1
+          ? `<span class="tag" style="background:#f43f5e; color:#fff; font-weight:900;">⚔️ 単騎編成（1人）</span>`
+          : `<span class="tag" style="background:#0284c7; color:#fff; font-weight:900;">👥 ${partyCount}人編成</span>`;
+
+        bar.innerHTML = `
+          <div class="top-row" style="margin-bottom:4px;">
+            <strong style="font-size:11.5px;">🃏 現在のバトルデッキ構成（人数連動）</strong>
+            ${modeTag}
+          </div>
+          <div style="font-size:11px; line-height:1.45;">
+            固有カード <strong>${uniqueCount}枚</strong>（${partyCount}人×${Math.round(uniqueCount / partyCount)}枚）
+            ＋ 戦術カード <strong>${tacticCount}枚</strong>
+            ＝ <strong style="color:#0284c7; font-size:12.5px;">合計 ${totalCount}枚</strong>
+            <span style="font-size:10px; color:var(--muted);">（構成範囲：${minTotal}〜${maxTotal}枚）</span>
+          </div>
+        `;
+      }
+    } finally {
+      _isSyncingDeck = false;
+    }
+  }
+
+  function installFix013() {
+    [
+      "renderDeckView", "renderCardDeckView", "switchView",
+      "toggleDeckCard", "addCardToDeck", "removeCardFromDeck",
+      "selectDeckSlot", "ppLoadPreset", "togglePartyMember"
+    ].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._hf013DeckHooked) {
+        const orig = window[fnName];
+        window[fnName] = function() {
+          const r = orig.apply(this, arguments);
+          setTimeout(syncDeckUniqueCardDisplay, 35);
+          return r;
+        };
+        window[fnName]._hf013DeckHooked = true;
+      }
+    });
+
+    if (!document._hf013DeckObs && typeof MutationObserver !== "undefined") {
+      const obs = new MutationObserver(() => {
+        if (_isSyncingDeck) return;
+        if (_deckObsTimer) clearTimeout(_deckObsTimer);
+        _deckObsTimer = setTimeout(syncDeckUniqueCardDisplay, 60);
+      });
+      obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+      document._hf013DeckObs = obs;
+    }
+
+    syncDeckUniqueCardDisplay();
+  }
+
+  const boot = () => {
+    installFix013();
+    setTimeout(installFix013, 350);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
