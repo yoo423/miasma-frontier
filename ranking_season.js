@@ -1,8 +1,7 @@
 // =========================================================
 // 🏆 全ランキング統合ページ ＆ トップバー「🏆」ボタン
-//   ・今シーズン総合ランキング（月次リセット・全員0スタート）
-//   ・イベントオンラインランキング（累計Pt / 極限深度）
-//   ・これまでのランキング（従来通算 / 過去シーズン / 過去イベント）
+//   ・今シーズン総合 / イベント / オンライン対戦 / これまでの記録
+//   ・プレイヤー名タップでIDカード表示＆フレンド申請対応
 // =========================================================
 (function installUnifiedRankingHub() {
   const LS_CACHED_URL = "mf_dot_firebase_url_v1";
@@ -15,30 +14,38 @@
     { id: "power", label: "⚔️ 総戦力", title: "主力小隊 今季最高戦力" }
   ];
 
-  // ページ表示状態
-  let mainCat = "season";        // "season" | "event" | "archive"
-  let seasonSubTab = "tower";    // "tower" | "raid" | "abyss" | "power"
-  let eventSubTab = "points";    // "points" | "depth"
-  let archiveKind = "season";    // "season" | "event"
+  let mainCat = "season";        // "season" | "event" | "pvp" | "archive"
+  let seasonSubTab = "tower";
+  let eventSubTab = "points";
+  let archiveKind = "season";    // "season" | "event" | "pvp"
   let selectedArchiveKey = "legacy";
   let selectedEvArchiveId = "";
+  let selectedPvpArchiveId = "";
 
-  // キャッシュ・通信状態
   let currentSeasonRows = [];
   let archiveMap = { legacy: [] };
   let archiveSeasonKeys = [];
   let evArchiveMap = {};
   let evArchiveKeys = [];
+  let pvpArchiveMap = {};
+  let pvpArchiveKeys = [];
   let isLoading = false;
   let seasonUnread = false;
   let seasonLatestSig = "";
   let lastStartedTowerFloor = 0;
+
+  // タップ時に相手のランキング情報をIDカードへ渡す一時マップ
+  let rowLookupMap = {};
 
   function esc(s) {
     if (typeof escapeHtml === "function") return escapeHtml(s);
     return String(s || "").replace(/[&<>"']/g, c => ({
       "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
     }[c]));
+  }
+
+  function escAttr(s) {
+    return String(s || "").replace(/['"\\<>]/g, "");
   }
 
   function formatBig(n) {
@@ -193,9 +200,7 @@
   }
 
   function buildMyEventRecordSafe() {
-    if (window.MF_EVENT_RANKING?.buildMyEventRankRecord) {
-      return window.MF_EVENT_RANKING.buildMyEventRankRecord();
-    }
+    if (window.MF_EVENT_RANKING?.buildMyEventRankRecord) return window.MF_EVENT_RANKING.buildMyEventRankRecord();
     return {
       uid: getOrCreateUid(),
       name: getPlayerName(),
@@ -210,7 +215,7 @@
   }
 
   // =========================================================
-  // Firebase 通信（今シーズン総合・イベント・過去アーカイブ）
+  // Firebase 通信
   // =========================================================
   async function fetchCurrentSeasonRanking(silent = false) {
     const baseUrl = getFirebaseBaseUrl();
@@ -239,12 +244,9 @@
 
       const lsKey = LS_SEASON_SEEN_PREFIX + season.id;
       const seenSig = localStorage.getItem(lsKey);
-      if (seenSig === null) {
-        localStorage.setItem(lsKey, sig);
-        seasonUnread = false;
-      } else if (sig && sig !== seenSig) {
-        seasonUnread = true;
-      }
+      if (seenSig === null) { localStorage.setItem(lsKey, sig); seasonUnread = false; }
+      else if (sig && sig !== seenSig) seasonUnread = true;
+
       refreshAllRankingDots();
       return currentSeasonRows;
     } catch (_) {
@@ -270,6 +272,7 @@
         body: JSON.stringify(rec)
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      window.MF_PVP_SOCIAL?.publishMyProfile?.();
       if (!silent) {
         if (typeof playSfx === "function") playSfx("gift");
         showToast?.(`🏆 ${season.label}のランキングへ記録を登録しました！`);
@@ -278,9 +281,7 @@
       renderRankingHubIfVisible();
       return true;
     } catch (_) {
-      if (!silent) {
-        showToast?.("⚠️ 登録に失敗しました（Firebaseのルールに seasonalRanking が追加されているか確認してください）");
-      }
+      if (!silent) showToast?.("⚠️ 登録に失敗しました（Firebaseのルールに seasonalRanking が追加されているか確認してください）");
       return false;
     }
   }
@@ -294,22 +295,20 @@
     archiveSeasonKeys = [];
     evArchiveMap = {};
     evArchiveKeys = [];
+    pvpArchiveMap = {};
+    pvpArchiveKeys = [];
 
     if (!baseUrl) return;
     isLoading = true;
     try {
-      // 1. 従来のランキング（/ranking.json）
       try {
         const resLegacy = await fetch(`${baseUrl}/ranking.json?t=${Date.now()}`, { cache: "no-store" });
         if (resLegacy.ok) {
           const data = await resLegacy.json();
-          if (data && typeof data === "object") {
-            archiveMap.legacy = Object.values(data).filter(r => r && r.uid);
-          }
+          if (data && typeof data === "object") archiveMap.legacy = Object.values(data).filter(r => r && r.uid);
         }
       } catch (_) {}
 
-      // 2. 過去シーズン（/seasonalRanking.json）
       try {
         const resSeasons = await fetch(`${baseUrl}/seasonalRanking.json?t=${Date.now()}`, { cache: "no-store" });
         if (resSeasons.ok) {
@@ -317,20 +316,15 @@
           if (allData && typeof allData === "object") {
             Object.keys(allData)
               .filter(k => k !== curSid && allData[k] && typeof allData[k] === "object")
-              .sort()
-              .reverse()
+              .sort().reverse()
               .forEach(sid => {
                 const rows = Object.values(allData[sid]).filter(r => r && r.uid);
-                if (rows.length > 0) {
-                  archiveMap[sid] = rows;
-                  archiveSeasonKeys.push(sid);
-                }
+                if (rows.length > 0) { archiveMap[sid] = rows; archiveSeasonKeys.push(sid); }
               });
           }
         }
       } catch (_) {}
 
-      // 3. 過去イベント（/eventRanking.json）
       try {
         const resEv = await fetch(`${baseUrl}/eventRanking.json?t=${Date.now()}`, { cache: "no-store" });
         if (resEv.ok) {
@@ -338,18 +332,20 @@
           if (allEv && typeof allEv === "object") {
             Object.keys(allEv)
               .filter(k => k !== curEvId && allEv[k] && typeof allEv[k] === "object")
-              .sort()
-              .reverse()
+              .sort().reverse()
               .forEach(evId => {
                 const rows = Object.values(allEv[evId]).filter(r => r && r.uid);
-                if (rows.length > 0) {
-                  evArchiveMap[evId] = rows;
-                  evArchiveKeys.push(evId);
-                }
+                if (rows.length > 0) { evArchiveMap[evId] = rows; evArchiveKeys.push(evId); }
               });
           }
         }
       } catch (_) {}
+
+      if (window.MF_PVP_SOCIAL?.fetchPvpArchives) {
+        const pvpArc = await window.MF_PVP_SOCIAL.fetchPvpArchives();
+        pvpArchiveMap = pvpArc.map || {};
+        pvpArchiveKeys = pvpArc.keys || [];
+      }
 
       if (!archiveMap[selectedArchiveKey]) {
         selectedArchiveKey = archiveSeasonKeys.length > 0 ? archiveSeasonKeys[0] : "legacy";
@@ -357,13 +353,16 @@
       if (!selectedEvArchiveId || !evArchiveMap[selectedEvArchiveId]) {
         selectedEvArchiveId = evArchiveKeys[0] || "";
       }
+      if (!selectedPvpArchiveId || !pvpArchiveMap[selectedPvpArchiveId]) {
+        selectedPvpArchiveId = pvpArchiveKeys[0] || "";
+      }
     } finally {
       isLoading = false;
     }
   }
 
   // =========================================================
-  // 全ランキング統合ページ（#view-ranking-hub）の生成＆描画
+  // 全ランキング統合ページ描画（プレイヤー名タップでIDカード＆申請）
   // =========================================================
   function ensureRankingHubView() {
     let view = document.getElementById("view-ranking-hub");
@@ -384,14 +383,17 @@
       return `<div style="padding:22px; text-align:center; font-size:11.5px; color:var(--muted);">まだ登録されている記録がありません</div>`;
     }
     return sorted.slice(0, 50).map((r, i) => {
-      const isMe = String(r.uid) === String(myUid);
+      const uid = String(r.uid || "");
+      rowLookupMap[uid] = r;
+      const isMe = uid === String(myUid);
       return `
-        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 9px; margin-bottom:6px; border-radius:10px; border:1.5px solid ${isMe ? "#10b981" : "var(--border)"}; background:${isMe ? "rgba(16,185,129,0.12)" : "var(--surface-sub)"}; text-align:left;">
+        <div onclick="rhubOpenPlayerCard('${escAttr(uid)}')" style="cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 9px; margin-bottom:6px; border-radius:10px; border:1.5px solid ${isMe ? "#10b981" : "var(--border)"}; background:${isMe ? "rgba(16,185,129,0.12)" : "var(--surface-sub)"}; text-align:left;">
           <div style="display:flex; align-items:center; gap:8px; min-width:0;">
             <span style="font-size:${i < 3 ? "16px" : "12px"}; font-weight:900; width:26px; text-align:center; flex-shrink:0;">${medalIcon(i)}</span>
             <div style="min-width:0;">
               <div style="font-size:12px; font-weight:900; display:flex; align-items:center; gap:4px; flex-wrap:wrap;">
-                <span>${esc(r.name || "隊長")}</span>
+                <span style="text-decoration:underline; text-underline-offset:2px;">${esc(r.name || "隊長")}</span>
+                <span style="font-size:10px; opacity:0.75;">🪪</span>
                 ${isMe ? `<span class="tag" style="background:#10b981; color:#fff; font-size:9px;">YOU</span>` : ""}
               </div>
               <div style="font-size:9.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
@@ -414,17 +416,21 @@
     const ev = getActiveEventSafe();
     const connected = !!getFirebaseBaseUrl();
     const myUid = getOrCreateUid();
+    rowLookupMap = {};
 
     const mainTabsHtml = `
-      <div style="display:grid; grid-template-columns:1.1fr 1fr 1fr; gap:5px; margin-bottom:8px;">
-        <button class="btn-xs ${mainCat === "season" ? "btn-primary" : ""}" style="padding:8px 3px; font-size:11px;" onclick="rhubSwitchMain('season')">
-          🏆 今季総合
+      <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:4px; margin-bottom:8px;">
+        <button class="btn-xs ${mainCat === "season" ? "btn-primary" : ""}" style="padding:8px 2px; font-size:10.5px;" onclick="rhubSwitchMain('season')">
+          🏆 総合
         </button>
-        <button class="btn-xs ${mainCat === "event" ? "btn-primary" : ""}" style="padding:8px 3px; font-size:11px;" onclick="rhubSwitchMain('event')">
+        <button class="btn-xs ${mainCat === "event" ? "btn-primary" : ""}" style="padding:8px 2px; font-size:10.5px;" onclick="rhubSwitchMain('event')">
           ❄️ イベント
         </button>
-        <button class="btn-xs ${mainCat === "archive" ? "btn-primary" : ""}" style="padding:8px 3px; font-size:11px;" onclick="rhubSwitchMain('archive')">
-          📜 これまでの記録
+        <button class="btn-xs ${mainCat === "pvp" ? "btn-primary" : ""}" style="padding:8px 2px; font-size:10.5px;" onclick="rhubSwitchMain('pvp')">
+          ⚔️ 対戦
+        </button>
+        <button class="btn-xs ${mainCat === "archive" ? "btn-primary" : ""}" style="padding:8px 2px; font-size:10.5px;" onclick="rhubSwitchMain('archive')">
+          📜 過去記録
         </button>
       </div>
     `;
@@ -432,7 +438,6 @@
     let bodyHtml = "";
 
     if (mainCat === "season") {
-      // --- 🏆 今シーズン総合ランキング ---
       const myRec = buildMySeasonRecord(false);
       const tabMeta = SEASON_TABS.find(t => t.id === seasonSubTab) || SEASON_TABS[0];
       const listWithMe = [...currentSeasonRows];
@@ -465,13 +470,13 @@
             ${!myRegistered ? `<span style="font-size:9.5px; color:var(--muted); margin-left:4px;">未登録</span>` : ""}
           </div>
           <div style="display:grid; grid-template-columns:1.25fr 1fr; gap:6px;">
-            <button class="btn-xs btn-accent2" style="padding:7px;" onclick="rhubSubmitSeason()">
-              🚀 自分の記録を登録・更新
-            </button>
-            <button class="btn-xs btn-primary" style="padding:7px;" onclick="rhubRefreshCurrent()">
-              🔄 最新を取得
-            </button>
+            <button class="btn-xs btn-accent2" style="padding:7px;" onclick="rhubSubmitSeason()">🚀 自分の記録を登録・更新</button>
+            <button class="btn-xs btn-primary" style="padding:7px;" onclick="rhubRefreshCurrent()">🔄 最新を取得</button>
           </div>
+        </div>
+
+        <div style="font-size:10px; color:var(--muted); text-align:left; margin-bottom:5px;">
+          ※プレイヤー名をタップするとIDカードの確認＆フレンド申請ができます
         </div>
 
         <div>
@@ -487,7 +492,6 @@
         </div>
       `;
     } else if (mainCat === "event") {
-      // --- ❄️ イベントランキング ---
       const myEvRec = buildMyEventRecordSafe();
       const rawCache = window.MF_EVENT_RANKING?.getCache?.() || [];
       const listWithMe = [...rawCache];
@@ -538,13 +542,13 @@
             ${!myRegistered ? `<span style="font-size:9.5px; color:var(--muted); margin-left:4px;">未登録</span>` : ""}
           </div>
           <div style="display:grid; grid-template-columns:1.25fr 1fr; gap:6px;">
-            <button class="btn-xs btn-accent2" style="padding:7px;" onclick="rhubSubmitEvent()">
-              🚀 自分の記録を登録・更新
-            </button>
-            <button class="btn-xs btn-primary" style="padding:7px;" onclick="rhubRefreshCurrent()">
-              🔄 最新を取得
-            </button>
+            <button class="btn-xs btn-accent2" style="padding:7px;" onclick="rhubSubmitEvent()">🚀 自分の記録を登録・更新</button>
+            <button class="btn-xs btn-primary" style="padding:7px;" onclick="rhubRefreshCurrent()">🔄 最新を取得</button>
           </div>
+        </div>
+
+        <div style="font-size:10px; color:var(--muted); text-align:left; margin-bottom:5px;">
+          ※プレイヤー名をタップするとIDカードの確認＆フレンド申請ができます
         </div>
 
         <div>
@@ -561,15 +565,74 @@
           </button>
         </div>
       `;
-    } else {
-      // --- 📜 これまでの記録（従来ランキング・過去シーズン・過去イベント） ---
-      const archiveSwitchHtml = `
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:8px;">
-          <button class="btn-xs ${archiveKind === "season" ? "btn-accent2" : ""}" style="padding:7px 4px; font-size:11px;" onclick="rhubSwitchArchiveKind('season')">
-            🏆 総合・過去シーズン
+    } else if (mainCat === "pvp") {
+      // --- ⚔️ オンライン対戦ランキング ---
+      const myPvpRec = window.MF_PVP_SOCIAL?.getMyPvpRecord?.() || { uid: myUid, name: getPlayerName(), rp: 1000, wins: 0, losses: 0 };
+      const rawCache = window.MF_PVP_SOCIAL?.getCache?.() || [];
+      const listWithMe = [...rawCache];
+      if (!listWithMe.some(r => String(r.uid) === String(myPvpRec.uid))) listWithMe.push(myPvpRec);
+
+      const sorted = listWithMe.sort((a, b) => {
+        const dr = Number(b.rp || 0) - Number(a.rp || 0);
+        if (dr !== 0) return dr;
+        return Number(b.wins || 0) - Number(a.wins || 0);
+      });
+      const myRankNum = sorted.findIndex(r => String(r.uid) === String(myPvpRec.uid)) + 1;
+      const myTier = window.MF_PVP_SOCIAL?.getPvpRankTier?.(myPvpRec.rp) || { icon: "🥈", name: "シルバー", color: "#94a3b8" };
+      const pvpLoading = isLoading || !!window.MF_PVP_SOCIAL?.isLoading?.();
+
+      bodyHtml = `
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:10.5px; color:var(--muted); margin-bottom:7px; text-align:left;">
+          <span>開催中：<strong>${esc(season.label)} 対戦ランク</strong></span>
+          <button class="btn-xs btn-accent2" style="padding:4px 9px;" onclick="openOnlinePvpPage('match')">⚔️ 対戦ページへ</button>
+        </div>
+
+        <div class="card" style="padding:9px; margin-bottom:9px; border:1.5px solid ${myTier.color}; background:rgba(139,92,246,0.08); text-align:left;">
+          <div class="top-row" style="margin-bottom:4px;">
+            <strong style="font-size:11.5px;">${myTier.icon} ${myTier.name}</strong>
+            <span class="tag" style="background:${myTier.color}; color:#fff; font-weight:900;">現在：${myRankNum}位 / ${sorted.length}人</span>
+          </div>
+          <div style="font-size:12px; font-weight:900; margin-bottom:7px;">
+            あなた（${esc(myPvpRec.name)}）：<span style="color:#7c3aed;">RP ${Number(myPvpRec.rp || 1000).toLocaleString()}</span>
+            <span style="font-size:10px; color:var(--muted); margin-left:4px;">(${myPvpRec.wins}勝${myPvpRec.losses}敗)</span>
+          </div>
+          <div style="display:grid; grid-template-columns:1.25fr 1fr; gap:6px;">
+            <button class="btn-xs btn-accent2" style="padding:7px;" onclick="rhubSubmitPvp()">🚀 自分の戦績を登録・更新</button>
+            <button class="btn-xs btn-primary" style="padding:7px;" onclick="rhubRefreshCurrent()">🔄 最新を取得</button>
+          </div>
+        </div>
+
+        <div style="font-size:10px; color:var(--muted); text-align:left; margin-bottom:5px;">
+          ※プレイヤー名をタップするとIDカードの確認＆フレンド申請ができます
+        </div>
+
+        <div>
+          ${pvpLoading
+            ? `<div style="padding:20px; text-align:center; font-size:11.5px; color:var(--muted);">ランキングを読み込み中……</div>`
+            : renderRankingRowsHtml(sorted, myUid, r => {
+                const t = window.MF_PVP_SOCIAL?.getPvpRankTier?.(r.rp) || { icon: "⚔️" };
+                return `${t.icon} RP ${Number(r.rp || 1000).toLocaleString()}<div style="font-size:9px; color:var(--muted);">${Number(r.wins || 0)}勝${Number(r.losses || 0)}敗</div>`;
+              })}
+        </div>
+
+        <div style="margin-top:10px; padding-top:8px; border-top:1.5px dashed var(--border);">
+          <button class="btn-xs" style="width:100%; padding:9px; font-size:11.5px; font-weight:900;" onclick="rhubOpenArchive('pvp')">
+            📜 過去の対戦ランキングを見る
           </button>
-          <button class="btn-xs ${archiveKind === "event" ? "btn-accent2" : ""}" style="padding:7px 4px; font-size:11px;" onclick="rhubSwitchArchiveKind('event')">
-            ❄️ 過去のイベント
+        </div>
+      `;
+    } else {
+      // --- 📜 これまでの記録 ---
+      const archiveSwitchHtml = `
+        <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:5px; margin-bottom:8px;">
+          <button class="btn-xs ${archiveKind === "season" ? "btn-accent2" : ""}" style="padding:7px 2px; font-size:10.5px;" onclick="rhubSwitchArchiveKind('season')">
+            🏆 総合・過去
+          </button>
+          <button class="btn-xs ${archiveKind === "event" ? "btn-accent2" : ""}" style="padding:7px 2px; font-size:10.5px;" onclick="rhubSwitchArchiveKind('event')">
+            ❄️ イベント
+          </button>
+          <button class="btn-xs ${archiveKind === "pvp" ? "btn-accent2" : ""}" style="padding:7px 2px; font-size:10.5px;" onclick="rhubSwitchArchiveKind('pvp')">
+            ⚔️ 対戦
           </button>
         </div>
       `;
@@ -595,16 +658,13 @@
               </button>
             `).join("")}
           </div>
-          <div style="font-size:10.5px; color:var(--muted); text-align:left; margin-bottom:6px; font-weight:800;">
-            表示中：${formatSeasonLabel(selectedArchiveKey)}（${sorted.length}名）
-          </div>
           <div>
             ${isLoading
               ? `<div style="padding:20px; text-align:center; font-size:11.5px; color:var(--muted);">過去データを読み込み中……</div>`
               : renderRankingRowsHtml(sorted, myUid, r => formatTabScore(getScoreValue(r, seasonSubTab), seasonSubTab))}
           </div>
         `;
-      } else {
+      } else if (archiveKind === "event") {
         const rawRows = selectedEvArchiveId ? (evArchiveMap[selectedEvArchiveId] || []) : [];
         const sorted = [...rawRows].sort((a, b) => {
           if (eventSubTab === "depth") {
@@ -627,12 +687,8 @@
             </div>
           ` : ""}
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:8px;">
-            <button class="btn-xs ${eventSubTab === "points" ? "btn-accent2" : ""}" style="padding:7px 4px; font-size:11px;" onclick="rhubSwitchEventSub('points')">
-              ✨ 累計イベントPt
-            </button>
-            <button class="btn-xs ${eventSubTab === "depth" ? "btn-accent2" : ""}" style="padding:7px 4px; font-size:11px;" onclick="rhubSwitchEventSub('depth')">
-              🔥 極限深度
-            </button>
+            <button class="btn-xs ${eventSubTab === "points" ? "btn-accent2" : ""}" style="padding:7px 4px; font-size:11px;" onclick="rhubSwitchEventSub('points')">✨ 累計イベントPt</button>
+            <button class="btn-xs ${eventSubTab === "depth" ? "btn-accent2" : ""}" style="padding:7px 4px; font-size:11px;" onclick="rhubSwitchEventSub('depth')">🔥 極限深度</button>
           </div>
           <div>
             ${isLoading
@@ -640,8 +696,31 @@
               : (evArchiveKeys.length === 0
                   ? `<div style="padding:22px; text-align:center; font-size:11.5px; color:var(--muted);">過去のイベントランキング記録はまだありません</div>`
                   : renderRankingRowsHtml(sorted, myUid, r => eventSubTab === "depth"
-                      ? `DEPTH ${Number(r.bestDepth || 0)}${Number(r.bestTurns || 0) > 0 ? `<span style="font-size:9.5px; color:var(--muted);"> (${r.bestTurns}T)</span>` : ""}`
+                      ? `DEPTH ${Number(r.bestDepth || 0)}`
                       : `${Number(r.eventPoints || 0).toLocaleString()} Pt`))}
+          </div>
+        `;
+      } else {
+        const rawRows = selectedPvpArchiveId ? (pvpArchiveMap[selectedPvpArchiveId] || []) : [];
+        const sorted = [...rawRows].sort((a, b) => Number(b.rp || 0) - Number(a.rp || 0));
+
+        bodyHtml = `
+          ${archiveSwitchHtml}
+          ${pvpArchiveKeys.length > 0 ? `
+            <div style="display:flex; gap:5px; overflow-x:auto; padding-bottom:4px; margin-bottom:7px;">
+              ${pvpArchiveKeys.map(k => `
+                <button class="btn-xs ${selectedPvpArchiveId === k ? "btn-primary" : ""}" style="flex-shrink:0; padding:6px 9px; font-size:10.5px;" onclick="rhubSelectPvpArchive('${k}')">
+                  ${formatSeasonLabel(k)}
+                </button>
+              `).join("")}
+            </div>
+          ` : ""}
+          <div>
+            ${isLoading
+              ? `<div style="padding:20px; text-align:center; font-size:11.5px; color:var(--muted);">過去データを読み込み中……</div>`
+              : (pvpArchiveKeys.length === 0
+                  ? `<div style="padding:22px; text-align:center; font-size:11.5px; color:var(--muted);">過去の対戦ランキング記録はまだありません</div>`
+                  : renderRankingRowsHtml(sorted, myUid, r => `RP ${Number(r.rp || 1000).toLocaleString()}`))}
           </div>
         `;
       }
@@ -651,7 +730,10 @@
       <div class="card" style="padding:11px;">
         <div class="top-row" style="margin-bottom:8px;">
           <strong style="font-size:15px;">🏆 オンラインランキング</strong>
-          <button class="btn-xs" onclick="switchView('home')">← 拠点へ</button>
+          <div style="display:flex; gap:5px;">
+            <button class="btn-xs" onclick="openOnlinePvpPage('friends')">🤝 フレンド</button>
+            <button class="btn-xs" onclick="switchView('home')">← 拠点</button>
+          </div>
         </div>
 
         ${!connected ? `
@@ -668,13 +750,10 @@
 
   function renderRankingHubIfVisible() {
     const view = document.getElementById("view-ranking-hub");
-    if (view && view.classList.contains("active")) {
-      renderRankingHubPage();
-    }
+    if (view && view.classList.contains("active")) renderRankingHubPage();
   }
 
   async function openRankingHubPage(cat = "season", sub = null) {
-    // バトル進行中の誤タップ防止
     const battleView = document.getElementById("view-battle");
     const inBattle =
       (battleView && battleView.classList.contains("active")) ||
@@ -684,47 +763,39 @@
       if (typeof btl !== "undefined" && btl) { btl.finished = true; btl.resolving = false; }
     }
 
-    if (["season", "event", "archive"].includes(cat)) mainCat = cat;
+    if (["season", "event", "pvp", "archive"].includes(cat)) mainCat = cat;
     if (mainCat === "season" && sub && SEASON_TABS.some(t => t.id === sub)) seasonSubTab = sub;
     if (mainCat === "event" && (sub === "points" || sub === "depth")) eventSubTab = sub;
 
-    // 開いているモーダルを閉じる
     document.querySelectorAll(".modal-overlay.active, .modal.active").forEach(m => m.classList.remove("active"));
 
-    // 既読化
     if (mainCat === "season") {
       seasonUnread = false;
-      const season = getCurrentSeasonMeta();
-      if (seasonLatestSig !== "") localStorage.setItem(LS_SEASON_SEEN_PREFIX + season.id, seasonLatestSig);
+      if (seasonLatestSig !== "") localStorage.setItem(LS_SEASON_SEEN_PREFIX + getCurrentSeasonMeta().id, seasonLatestSig);
     } else if (mainCat === "event") {
       window.MF_EVENT_RANKING?.markEventRankingSeen?.();
+    } else if (mainCat === "pvp") {
+      window.MF_PVP_SOCIAL?.markPvpRankingSeen?.();
     }
     refreshAllRankingDots();
 
     ensureRankingHubView();
     if (typeof playSfx === "function") playSfx("switch");
 
-    // ページ切り替え
     document.querySelectorAll("[id^='view-']").forEach(v => v.classList.remove("active"));
     document.getElementById("view-ranking-hub")?.classList.add("active");
     try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (_) {}
 
     renderRankingHubPage();
 
-    // 該当データを取得して再描画
-    if (mainCat === "season") {
-      await fetchCurrentSeasonRanking(false);
-    } else if (mainCat === "event") {
-      await window.MF_EVENT_RANKING?.fetchEventRankingList?.(getActiveEventSafe().id, false);
-    } else {
-      await fetchAllArchives();
-    }
+    if (mainCat === "season") await fetchCurrentSeasonRanking(false);
+    else if (mainCat === "event") await window.MF_EVENT_RANKING?.fetchEventRankingList?.(getActiveEventSafe().id, false);
+    else if (mainCat === "pvp") await window.MF_PVP_SOCIAL?.fetchPvpRankingList?.(getCurrentSeasonMeta().id, false);
+    else await fetchAllArchives();
+
     renderRankingHubIfVisible();
   }
 
-  // =========================================================
-  // 画面上部のトップバーへ「🏆」ボタンを常時配置
-  // =========================================================
   function injectTopbarRankingButton() {
     if (document.getElementById("btn-topbar-all-rankings")) {
       refreshAllRankingDots();
@@ -755,11 +826,8 @@
       openRankingHubPage("season");
     };
 
-    if (homeBtn && homeBtn.parentElement === barGroup) {
-      homeBtn.after(rankBtn);
-    } else {
-      barGroup.prepend(rankBtn);
-    }
+    if (homeBtn && homeBtn.parentElement === barGroup) homeBtn.after(rankBtn);
+    else barGroup.prepend(rankBtn);
     refreshAllRankingDots();
   }
 
@@ -777,9 +845,8 @@
   }
 
   function refreshAllRankingDots() {
-    const anyUnread = seasonUnread || !!window.MF_EVENT_RANKING?.isUnread?.();
-    const topBtn = document.getElementById("btn-topbar-all-rankings");
-    setDotOnBtn(topBtn, anyUnread, "sr-red-dot");
+    const anyUnread = seasonUnread || !!window.MF_EVENT_RANKING?.isUnread?.() || !!window.MF_PVP_SOCIAL?.isUnread?.();
+    setDotOnBtn(document.getElementById("btn-topbar-all-rankings"), anyUnread, "sr-red-dot");
 
     Array.from(document.querySelectorAll("button")).forEach(btn => {
       const oc = btn.getAttribute("onclick") || "";
@@ -793,46 +860,33 @@
     });
   }
 
-  // =========================================================
-  // 今季スコア自動計測＆各種フック
-  // =========================================================
   function recordSeasonProgress(updates) {
     const sc = ensureSeasonScoreObj();
     if (!sc) return;
     let changed = false;
     if (updates.towerFloor && Number(updates.towerFloor) > Number(sc.towerFloor || 0)) {
-      sc.towerFloor = Math.floor(Number(updates.towerFloor));
-      changed = true;
+      sc.towerFloor = Math.floor(Number(updates.towerFloor)); changed = true;
     }
     if (updates.raidDamage && Number(updates.raidDamage) > Number(sc.raidDamage || 0)) {
-      sc.raidDamage = Math.floor(Number(updates.raidDamage));
-      changed = true;
+      sc.raidDamage = Math.floor(Number(updates.raidDamage)); changed = true;
     }
     if (updates.abyssWave && Number(updates.abyssWave) > Number(sc.abyssWave || 0)) {
-      sc.abyssWave = Math.floor(Number(updates.abyssWave));
-      changed = true;
+      sc.abyssWave = Math.floor(Number(updates.abyssWave)); changed = true;
     }
     if (updates.updatePower) {
       const pwr = calcCurrentPartyPower();
-      if (pwr > Number(sc.partyPower || 0)) {
-        sc.partyPower = pwr;
-        changed = true;
-      }
+      if (pwr > Number(sc.partyPower || 0)) { sc.partyPower = pwr; changed = true; }
     }
     if (changed && typeof saveGame === "function") try { saveGame(); } catch (_) {}
   }
 
   function installHooks() {
-    // 極限作戦側のボタンからも統合ページの今季総合を開く
     window.openOnlineRankingModal = (tab) => openRankingHubPage("season", tab || seasonSubTab);
 
     if (typeof window.switchView === "function" && !window.switchView._rhubHooked) {
       const origSw = window.switchView;
       window.switchView = function(viewName) {
-        if (viewName === "ranking-hub") {
-          openRankingHubPage(mainCat);
-          return;
-        }
+        if (viewName === "ranking-hub") { openRankingHubPage(mainCat); return; }
         document.getElementById("view-ranking-hub")?.classList.remove("active");
         const r = origSw.apply(this, arguments);
         setTimeout(injectTopbarRankingButton, 35);
@@ -909,9 +963,7 @@
     if (!window._srPollingStarted) {
       window._srPollingStarted = true;
       setTimeout(() => fetchCurrentSeasonRanking(true), 2000);
-      setInterval(() => {
-        if (!document.hidden) fetchCurrentSeasonRanking(true);
-      }, 90000);
+      setInterval(() => { if (!document.hidden) fetchCurrentSeasonRanking(true); }, 90000);
     }
 
     ensureSeasonScoreObj();
@@ -919,8 +971,12 @@
     injectTopbarRankingButton();
   }
 
-  // UIハンドラ公開
   window.openRankingHubPage = openRankingHubPage;
+  window.rhubOpenPlayerCard = (uid) => {
+    if (typeof window.openPlayerIdCard === "function") {
+      window.openPlayerIdCard(uid, rowLookupMap[uid] || { uid });
+    }
+  };
   window.rhubSwitchMain = async (cat) => {
     mainCat = cat;
     if (typeof playSfx === "function") playSfx("tap");
@@ -934,6 +990,10 @@
       window.MF_EVENT_RANKING?.markEventRankingSeen?.();
       renderRankingHubPage();
       await window.MF_EVENT_RANKING?.fetchEventRankingList?.(getActiveEventSafe().id, false);
+    } else if (cat === "pvp") {
+      window.MF_PVP_SOCIAL?.markPvpRankingSeen?.();
+      renderRankingHubPage();
+      await window.MF_PVP_SOCIAL?.fetchPvpRankingList?.(getCurrentSeasonMeta().id, false);
     } else {
       renderRankingHubPage();
       await fetchAllArchives();
@@ -945,9 +1005,10 @@
   window.rhubSwitchArchiveKind = (kind) => { archiveKind = kind; playSfx?.("tap"); renderRankingHubPage(); };
   window.rhubSelectSeasonArchive = (k) => { selectedArchiveKey = k; playSfx?.("tap"); renderRankingHubPage(); };
   window.rhubSelectEventArchive = (id) => { selectedEvArchiveId = id; playSfx?.("tap"); renderRankingHubPage(); };
+  window.rhubSelectPvpArchive = (id) => { selectedPvpArchiveId = id; playSfx?.("tap"); renderRankingHubPage(); };
   window.rhubOpenArchive = async (kind) => {
     mainCat = "archive";
-    archiveKind = kind === "event" ? "event" : "season";
+    archiveKind = ["event", "pvp"].includes(kind) ? kind : "season";
     playSfx?.("switch");
     renderRankingHubPage();
     await fetchAllArchives();
@@ -955,10 +1016,12 @@
   };
   window.rhubSubmitSeason = () => submitSeasonRankingScore(false);
   window.rhubSubmitEvent = () => window.MF_EVENT_RANKING?.submitEventRankingScore?.(false);
+  window.rhubSubmitPvp = () => window.MF_PVP_SOCIAL?.submitPvpRanking?.(false);
   window.rhubRefreshCurrent = async () => {
     playSfx?.("tap");
     if (mainCat === "season") await fetchCurrentSeasonRanking(false);
     else if (mainCat === "event") await window.MF_EVENT_RANKING?.fetchEventRankingList?.(getActiveEventSafe().id, false);
+    else if (mainCat === "pvp") await window.MF_PVP_SOCIAL?.fetchPvpRankingList?.(getCurrentSeasonMeta().id, false);
     else await fetchAllArchives();
     renderRankingHubIfVisible();
     showToast?.("🔄 最新のランキングを取得しました");
@@ -977,3 +1040,5 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();
+
+       
