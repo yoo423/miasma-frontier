@@ -2021,3 +2021,393 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => setTimeout(boot, 260));
   else setTimeout(boot, 260);
 })();
+
+// ---------------------------------------------------------
+// [FIX #011] ランキング・掲示板・お知らせの更新通知（赤いちょぼ）システム
+// ---------------------------------------------------------
+(function fix011_UpdateRedDotBadges() {
+  const LS_RANK_SIG   = "mf_dot_seen_rank_sig_v1";
+  const LS_BOARD_TS   = "mf_dot_seen_board_ts_v1";
+  const LS_NOTICE_ID  = "mf_dot_seen_notice_id_v1";
+  const LS_CACHED_URL = "mf_dot_firebase_url_v1";
+
+  let unreadState = { ranking: false, board: false, notice: false };
+  let latestRemote = { rankSig: "", boardTs: 0, boardBy: "", noticeId: "" };
+  let lastPingSentAt = 0;
+
+  // 赤いちょぼ用のCSSを1回だけ注入
+  function ensureDotStyle() {
+    if (document.getElementById("hf-red-dot-style")) return;
+    const style = document.createElement("style");
+    style.id = "hf-red-dot-style";
+    style.textContent = `
+      .hf-red-dot {
+        position: absolute !important;
+        top: 2px;
+        right: 2px;
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: #ff2e4c;
+        border: 1.5px solid #ffffff;
+        box-shadow: 0 0 6px rgba(255, 46, 76, 0.85);
+        pointer-events: none;
+        z-index: 30;
+        animation: hfRedDotPulse 1.5s infinite;
+      }
+      @keyframes hfRedDotPulse {
+        0%, 100% { transform: scale(1); opacity: 1; }
+        50% { transform: scale(1.22); opacity: 0.82; }
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function getFirebaseBaseUrl() {
+    const raw = window.MF_FIREBASE_DB_URL || localStorage.getItem(LS_CACHED_URL) || "";
+    const clean = String(raw).trim().replace(/\/+$/, "");
+    if (clean.startsWith("https://") && (clean.includes("firebasedatabase.app") || clean.includes("firebaseio.com"))) {
+      return clean;
+    }
+    return "";
+  }
+
+  function getMyUid() {
+    return (typeof state !== "undefined" && state?.onlineRankingUid) ? String(state.onlineRankingUid) : "";
+  }
+
+  function getMyName() {
+    if (typeof state !== "undefined" && state) {
+      const n = state.playerName || state.captainName || state.commanderName || state.userName || state.name || state.profile?.name;
+      if (n && String(n).trim()) return String(n).trim().slice(0, 16);
+    }
+    return "第7小隊隊長";
+  }
+
+  // 指定した要素へ赤いちょぼを付け外しする
+  function setRedDot(el, show, key) {
+    if (!el) return;
+    const dotClass = `hf-red-dot-${key}`;
+    const existing = el.querySelector(`:scope > .${dotClass}`);
+    if (!show) {
+      if (existing) existing.remove();
+      return;
+    }
+    ensureDotStyle();
+    const pos = window.getComputedStyle(el).position;
+    if (pos === "static") el.style.position = "relative";
+    if (!existing) {
+      const dot = document.createElement("span");
+      dot.className = `hf-red-dot ${dotClass}`;
+      el.appendChild(dot);
+    }
+  }
+
+  // 画面上の対象ボタンを探して赤いちょぼを反映
+  function applyAllRedDots() {
+    const allButtons = Array.from(document.querySelectorAll("button"));
+
+    // 1. ランキング用：極限作戦ボタン ＆ 極限作戦内のランキングボタン
+    allButtons.forEach(btn => {
+      const oc = btn.getAttribute("onclick") || "";
+      const txt = (btn.textContent || "").trim();
+      const isEndgameBtn = /switchView\(\s*['"]endgame['"]\s*\)/.test(oc) || (txt.includes("極限作戦") && !btn.closest("#view-endgame"));
+      const isRankBtn = /openOnlineRankingModal/.test(oc) || !!btn.closest("#btn-endgame-online-ranking");
+      if (isEndgameBtn || isRankBtn) {
+        setRedDot(btn, unreadState.ranking, "ranking");
+      }
+    });
+
+    // 2. 掲示板用：トップバーの 💬 ボタン ＆ 掲示板遷移ボタン
+    allButtons.forEach(btn => {
+      const oc = btn.getAttribute("onclick") || "";
+      const txt = (btn.textContent || "").trim();
+      const isBoardBtn =
+        /switchView\(\s*['"]board['"]\s*\)/.test(oc) ||
+        (txt === "💬" && btn.getBoundingClientRect().top < 120);
+      if (isBoardBtn) {
+        setRedDot(btn, unreadState.board, "board");
+      }
+    });
+
+    // 3. お知らせ用：トップバーの 📢 ボタン
+    allButtons.forEach(btn => {
+      const oc = btn.getAttribute("onclick") || "";
+      const txt = (btn.textContent || "").trim();
+      const isNoticeBtn =
+        /openNotice|showNotice|renderNotice/i.test(oc) ||
+        ((txt === "📢" || txt === "📣") && btn.getBoundingClientRect().top < 120);
+      if (isNoticeBtn) {
+        setRedDot(btn, unreadState.notice, "notice");
+      }
+    });
+  }
+
+  // お知らせの新着チェック（notices.js の最新IDと既読IDを比較）
+  function checkNoticeUpdates() {
+    let list = null;
+    try {
+      if (typeof ADMIN_NOTICES !== "undefined" && Array.isArray(ADMIN_NOTICES)) list = ADMIN_NOTICES;
+      else if (Array.isArray(window.ADMIN_NOTICES)) list = window.ADMIN_NOTICES;
+    } catch (_) {}
+    if (!list || list.length === 0) return;
+
+    const latestId = String(list[0]?.id || list[0]?.title || "");
+    if (!latestId) return;
+    latestRemote.noticeId = latestId;
+
+    const seenId = localStorage.getItem(LS_NOTICE_ID) || "";
+    unreadState.notice = seenId !== latestId;
+    applyAllRedDots();
+  }
+
+  // ランキング＆掲示板の新着をFirebaseから軽量チェック
+  async function checkOnlineUpdates() {
+    checkNoticeUpdates();
+    const baseUrl = getFirebaseBaseUrl();
+    if (!baseUrl) return;
+    const myUid = getMyUid();
+
+    // 1. ランキング更新チェック（自分以外の誰かが新規登録／記録更新したか）
+    try {
+      const res = await fetch(`${baseUrl}/ranking.json?t=${Date.now()}`, { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        const rows = (data && typeof data === "object") ? Object.values(data).filter(r => r && r.uid) : [];
+        const others = rows
+          .filter(r => String(r.uid) !== myUid)
+          .map(r => `${r.uid}:${r.towerFloor || 0}:${r.raidDamage || 0}:${r.abyssWave || 0}:${r.partyPower || 0}:${r.updatedAt || ""}`)
+          .sort();
+        const sig = others.join("|");
+        latestRemote.rankSig = sig;
+
+        const seenSig = localStorage.getItem(LS_RANK_SIG);
+        if (seenSig === null) {
+          // 初回は現在の状態を基準として保存（他の人の記録が増えていれば次回から確実に通知）
+          localStorage.setItem(LS_RANK_SIG, sig);
+          unreadState.ranking = false;
+        } else if (sig && sig !== seenSig) {
+          unreadState.ranking = true;
+        }
+      }
+    } catch (_) {}
+
+    // 2. 掲示板の新着通知チェック（/boardPing.json）
+    try {
+      const res = await fetch(`${baseUrl}/boardPing.json?t=${Date.now()}`, { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && typeof data === "object" && Number(data.ts || 0) > 0) {
+          latestRemote.boardTs = Number(data.ts);
+          latestRemote.boardBy = String(data.by || "");
+          const seenTs = Number(localStorage.getItem(LS_BOARD_TS) || 0);
+          if (latestRemote.boardTs > seenTs && String(data.uid || "") !== myUid) {
+            unreadState.board = true;
+          }
+        }
+      }
+    } catch (_) {}
+
+    applyAllRedDots();
+    renderBoardNotifyBar();
+  }
+
+  function markRankingSeen() {
+    unreadState.ranking = false;
+    if (latestRemote.rankSig !== "") {
+      localStorage.setItem(LS_RANK_SIG, latestRemote.rankSig);
+    }
+    applyAllRedDots();
+  }
+
+  function markBoardSeen() {
+    unreadState.board = false;
+    const ts = Math.max(Date.now(), Number(latestRemote.boardTs || 0));
+    localStorage.setItem(LS_BOARD_TS, String(ts));
+    applyAllRedDots();
+  }
+
+  function markNoticeSeen() {
+    unreadState.notice = false;
+    if (latestRemote.noticeId) {
+      localStorage.setItem(LS_NOTICE_ID, latestRemote.noticeId);
+    }
+    applyAllRedDots();
+  }
+
+  // 掲示板画面に「🔔 書き込みをみんなに知らせる」バーを配置
+  function renderBoardNotifyBar() {
+    const boardView = document.getElementById("view-board");
+    if (!boardView) return;
+
+    let bar = document.getElementById("hf-board-notify-bar");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "hf-board-notify-bar";
+      bar.className = "card";
+      bar.style.cssText = "padding:8px 10px; margin-bottom:8px; display:flex; align-items:center; justify-content:space-between; gap:8px; background:linear-gradient(135deg, rgba(255,46,76,0.10), rgba(56,163,255,0.10)); border:1.5px solid #ff5c77;";
+      // ヘッダー行の直下（なければ先頭）に挿入
+      const firstChild = boardView.firstElementChild;
+      if (firstChild && firstChild.nextSibling) {
+        boardView.insertBefore(bar, firstChild.nextSibling);
+      } else {
+        boardView.prepend(bar);
+      }
+    }
+
+    const lastStr = latestRemote.boardTs > 0
+      ? (() => {
+          const d = new Date(latestRemote.boardTs);
+          return `最終通知：${latestRemote.boardBy || "誰か"} (${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")})`;
+        })()
+      : "書き込んだ後に押すと全員の💬に🔴通知が届きます";
+
+    bar.innerHTML = `
+      <div style="font-size:10px; color:var(--muted); text-align:left; line-height:1.35;">
+        <strong style="color:var(--ink); font-size:11px;">🔴 掲示板の新着お知らせ</strong><br>
+        ${lastStr}
+      </div>
+      <button class="btn-xs btn-accent2" style="flex-shrink:0; padding:6px 9px; font-size:10.5px;" onclick="hfNotifyBoardUpdate()">
+        🔔 新着を通知
+      </button>
+    `;
+  }
+
+  async function hfNotifyBoardUpdate() {
+    const baseUrl = getFirebaseBaseUrl();
+    if (!baseUrl) {
+      showToast?.("⚙️ 先にランキングを1回開くか ranking.js の設定を確認してください");
+      return;
+    }
+    if (Date.now() - lastPingSentAt < 30000) {
+      showToast?.("⏳ 連打防止のため、30秒後にまた通知できます");
+      return;
+    }
+    lastPingSentAt = Date.now();
+    const payload = {
+      ts: Date.now(),
+      by: getMyName(),
+      uid: getMyUid() || "anon"
+    };
+    try {
+      const res = await fetch(`${baseUrl}/boardPing.json`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      latestRemote.boardTs = payload.ts;
+      latestRemote.boardBy = payload.by;
+      localStorage.setItem(LS_BOARD_TS, String(payload.ts));
+      if (typeof playSfx === "function") playSfx("gift");
+      showToast?.("🔔 全プレイヤーの掲示板アイコンへ新着（🔴）を通知しました！");
+      renderBoardNotifyBar();
+    } catch (_) {
+      lastPingSentAt = 0;
+      showToast?.("⚠️ 通知に失敗しました（Firebaseのルールに boardPing が追加されているか確認してください）");
+    }
+  }
+
+  function installFix011Hooks() {
+    // 1. fetch を軽く監視して Firebase URL を自動記憶（1行追加を忘れても動作する保険）
+    if (typeof window.fetch === "function" && !window.fetch._hf011Hooked) {
+      const origFetch = window.fetch;
+      const wrappedFetch = function(input) {
+        try {
+          const urlStr = typeof input === "string" ? input : (input?.url || "");
+          const m = urlStr.match(/^(https:\/\/[^/]+(?:firebasedatabase\.app|firebaseio\.com))/i);
+          if (m && m[1]) localStorage.setItem(LS_CACHED_URL, m[1]);
+        } catch (_) {}
+        return origFetch.apply(this, arguments);
+      };
+      wrappedFetch._hf011Hooked = true;
+      window.fetch = wrappedFetch;
+    }
+
+    // 2. ランキングを開いたら既読にする
+    if (typeof window.openOnlineRankingModal === "function" && !window.openOnlineRankingModal._hf011Hooked) {
+      const origOpen = window.openOnlineRankingModal;
+      window.openOnlineRankingModal = function() {
+        markRankingSeen();
+        return origOpen.apply(this, arguments);
+      };
+      window.openOnlineRankingModal._hf011Hooked = true;
+    }
+
+    // 3. 画面切替時：掲示板を開いたら既読＆通知バー表示、他画面ではドット再描画
+    if (typeof window.switchView === "function" && !window.switchView._hf011Hooked) {
+      const origSw = window.switchView;
+      window.switchView = function(viewName) {
+        const r = origSw.apply(this, arguments);
+        if (viewName === "board") {
+          markBoardSeen();
+          setTimeout(renderBoardNotifyBar, 40);
+        }
+        setTimeout(applyAllRedDots, 40);
+        return r;
+      };
+      window.switchView._hf011Hooked = true;
+    }
+
+    // 4. お知らせを開いたら既読にする
+    ["openNoticeModal", "openNoticesModal", "showNotices", "renderNotices"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._hf011Hooked) {
+        const orig = window[fnName];
+        window[fnName] = function() {
+          markNoticeSeen();
+          return orig.apply(this, arguments);
+        };
+        window[fnName]._hf011Hooked = true;
+      }
+    });
+
+    if (!document._hf011NoticeClickBound) {
+      document._hf011NoticeClickBound = true;
+      document.addEventListener("click", (e) => {
+        const btn = e.target?.closest?.("button");
+        if (!btn) return;
+        const oc = btn.getAttribute("onclick") || "";
+        const txt = (btn.textContent || "").trim();
+        if (/notice/i.test(oc) || txt === "📢" || txt === "📣") markNoticeSeen();
+        if (/switchView\(\s*['"]board['"]\s*\)/.test(oc) || txt === "💬") {
+          markBoardSeen();
+          setTimeout(renderBoardNotifyBar, 50);
+        }
+      }, true);
+    }
+
+    if (typeof window.renderTopBar === "function" && !window.renderTopBar._hf011Hooked) {
+      const origTop = window.renderTopBar;
+      window.renderTopBar = function() {
+        const r = origTop.apply(this, arguments);
+        setTimeout(applyAllRedDots, 30);
+        return r;
+      };
+      window.renderTopBar._hf011Hooked = true;
+    }
+
+    // 起動直後＋90秒ごと＋タブ復帰時に自動チェック
+    if (!window._hf011PollingStarted) {
+      window._hf011PollingStarted = true;
+      setTimeout(checkOnlineUpdates, 1800);
+      setInterval(() => {
+        if (!document.hidden) checkOnlineUpdates();
+      }, 90000);
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) checkOnlineUpdates();
+      });
+    }
+
+    applyAllRedDots();
+  }
+
+  window.hfNotifyBoardUpdate = hfNotifyBoardUpdate;
+  window.hfCheckOnlineUpdatesNow = checkOnlineUpdates;
+
+  const boot = () => {
+    installFix011Hooks();
+    setTimeout(installFix011Hooks, 400);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
