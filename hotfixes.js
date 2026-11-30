@@ -2661,3 +2661,144 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();
+
+// ---------------------------------------------------------
+// [FIX #017] バトル手札のスワイプ／ドラッグ配置を無効化（タップ専用化）
+// ---------------------------------------------------------
+(function fix017_DisableBattleCardSwipe() {
+  let activeSwipeGuard = null;
+  let _cleanTimer = null;
+
+  function ensureNoSwipeStyle() {
+    if (document.getElementById("hf017-no-swipe-style")) return;
+    const st = document.createElement("style");
+    st.id = "hf017-no-swipe-style";
+    st.textContent = `
+      #view-battle [draggable="true"],
+      #view-battle [class*="hand"] *,
+      #view-battle [id*="hand"] *,
+      #view-battle [class*="card"] {
+        touch-action: pan-x pan-y !important;
+        -webkit-user-drag: none !important;
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  function isBattleCardEl(target) {
+    if (!target || !target.closest) return false;
+    const bv = target.closest("#view-battle");
+    if (!bv) return false;
+    return !!target.closest("[draggable], [class*='hand'], [id*='hand'], [class*='card'], [class*='slot']");
+  }
+
+  function stripDragAttrsAndSwipeTexts() {
+    const bv = document.getElementById("view-battle");
+    if (!bv) return;
+
+    bv.querySelectorAll("[draggable='true'], [ondragstart], [ontouchmove]").forEach(el => {
+      if (el.getAttribute("draggable") === "true") el.setAttribute("draggable", "false");
+      if (el.hasAttribute("ondragstart")) el.removeAttribute("ondragstart");
+      if (el.hasAttribute("ontouchmove")) el.removeAttribute("ontouchmove");
+    });
+
+    // バトル画面内のガイド文言から「スワイプ」「ドラッグ」表記を整理
+    const walker = document.createTreeWalker(bv, NodeFilter.SHOW_TEXT, null);
+    let node;
+    while ((node = walker.nextNode())) {
+      const v = node.nodeValue || "";
+      if (!/スワイプ|ドラッグ/.test(v)) continue;
+      let next = v
+        .replace(/タップ(?:・|／|\/|または|or)上へ?スワイプ/gi, "タップ")
+        .replace(/上へ?スワイプ(?:・|／|\/|または|or)タップ/gi, "タップ")
+        .replace(/タップ(?:・|／|\/|または|or)(?:スワイプ|ドラッグ)/gi, "タップ")
+        .replace(/(?:スワイプ|ドラッグ)(?:・|／|\/|または|or)タップ/gi, "タップ")
+        .replace(/上へ?スワイプ(?:して|で)/g, "タップで")
+        .replace(/ドラッグ(?:＆ドロップ)?(?:して|で)/g, "タップで");
+      if (next !== v) node.nodeValue = next;
+    }
+  }
+
+  function getPoint(e) {
+    if (e.touches && e.touches[0]) return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    if (e.changedTouches && e.changedTouches[0]) return { x: e.changedTouches[0].clientX, y: e.changedTouches[0].clientY };
+    return { x: Number(e.clientX || 0), y: Number(e.clientY || 0) };
+  }
+
+  function installSwipeBlocker() {
+    ensureNoSwipeStyle();
+    if (window._hf017SwipeBlockerInstalled) return;
+    window._hf017SwipeBlockerInstalled = true;
+
+    // 1. HTML5 ドラッグ＆ドロップを完全遮断
+    ["dragstart", "dragover", "drop"].forEach(evName => {
+      window.addEventListener(evName, e => {
+        if (!isBattleCardEl(e.target)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }, true);
+    });
+
+    // 2. タッチ／ポインター開始（onclick付きカードはスワイプ初期化ごと遮断、それ以外は移動監視）
+    ["touchstart", "pointerdown"].forEach(evName => {
+      window.addEventListener(evName, e => {
+        if (!isBattleCardEl(e.target)) {
+          activeSwipeGuard = null;
+          return;
+        }
+        const pt = getPoint(e);
+        const hasInlineClick = !!e.target.closest("#view-battle [onclick]");
+        activeSwipeGuard = { x: pt.x, y: pt.y, moved: false, hasInlineClick };
+        if (hasInlineClick) {
+          e.stopImmediatePropagation();
+        }
+      }, { capture: true, passive: true });
+    });
+
+    // 3. 指・マウス移動中のスワイプ処理＆カード追従を遮断（ブラウザの通常スクロールは維持）
+    ["touchmove", "pointermove"].forEach(evName => {
+      window.addEventListener(evName, e => {
+        if (!activeSwipeGuard && !isBattleCardEl(e.target)) return;
+        if (activeSwipeGuard) {
+          const pt = getPoint(e);
+          if (Math.hypot(pt.x - activeSwipeGuard.x, pt.y - activeSwipeGuard.y) > 10) {
+            activeSwipeGuard.moved = true;
+          }
+        }
+        e.stopImmediatePropagation();
+      }, { capture: true, passive: true });
+    });
+
+    // 4. 終了時：スワイプ移動していた場合、またはonclick付きカードの場合はスワイプ判定を遮断
+    ["touchend", "pointerup"].forEach(evName => {
+      window.addEventListener(evName, e => {
+        const g = activeSwipeGuard;
+        if (!g) return;
+        if (g.hasInlineClick || g.moved) {
+          e.stopImmediatePropagation();
+        }
+        if (evName === "touchend" || evName === "pointerup") {
+          activeSwipeGuard = null;
+        }
+      }, { capture: true, passive: true });
+    });
+
+    const obs = new MutationObserver(() => {
+      const bv = document.getElementById("view-battle");
+      if (!bv || bv.offsetParent === null) return;
+      if (_cleanTimer) clearTimeout(_cleanTimer);
+      _cleanTimer = setTimeout(stripDragAttrsAndSwipeTexts, 40);
+    });
+    if (document.body) {
+      obs.observe(document.body, { childList: true, subtree: true });
+      stripDragAttrsAndSwipeTexts();
+    }
+  }
+
+  const boot = () => {
+    installSwipeBlocker();
+    setTimeout(stripDragAttrsAndSwipeTexts, 300);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
