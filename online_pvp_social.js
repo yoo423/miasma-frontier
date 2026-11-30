@@ -798,7 +798,7 @@
     return null;
   }
 
-    let _lastSocialSig = "";
+  let _lastSocialSig = "";
   async function pollSocialData() {
     const baseUrl = getFirebaseBaseUrl();
     const myUid = getOrCreateUid();
@@ -843,8 +843,7 @@
         if (!focused) renderPvpPageIfVisible();
       }
     } catch (_) {}
-  }
-
+  }    
 
   async function sendFriendRequest(targetUid, targetName) {
     const baseUrl = getFirebaseBaseUrl();
