@@ -2807,8 +2807,16 @@
 // [FIX #018] ソロバトル：選んだカードを手札のその場に残し 1st/2nd/3rd バッジ表示＆再タップ解除
 // ---------------------------------------------------------
 (function fix018_SoloKeepSelectedInHand() {
-  let orderSeq = 1;
+  if (window._hf018Loaded) return;
+  window._hf018Loaded = true;
+
   const SLOT_LABELS = ["1st", "2nd", "3rd"];
+  const hookState = (window._hf018State = window._hf018State || {
+    orderSeq: 1,
+    inHud: false,
+    hookedSelect: false,
+    hookedHud: false
+  });
 
   function ensureSoloSelectStyle() {
     if (document.getElementById("hf018-solo-hand-style")) return;
@@ -2853,10 +2861,9 @@
 
   function assignHandOrderIds() {
     if (typeof btl === "undefined" || !btl) return;
-    const all = [...(btl.hand || []), ...(btl.queue || [])];
-    all.forEach(c => {
+    [...(btl.hand || []), ...(btl.queue || [])].forEach(c => {
       if (c && c._hfSoloOrder == null) {
-        c._hfSoloOrder = orderSeq++;
+        c._hfSoloOrder = hookState.orderSeq++;
       }
     });
   }
@@ -2882,7 +2889,6 @@
     });
     if (queueMap.size === 0) return;
 
-    // 手札エリアの候補カード要素を走査して選択中カードにバッジ＆再タップ解除を付与
     const handRoot =
       document.getElementById("btl-hand") ||
       document.getElementById("btl-hand-list") ||
@@ -2890,14 +2896,11 @@
       bv.querySelector("[id*='hand']") ||
       bv;
 
-    // プレイマット枠（removeQueueCard）ではなく手札カード側だけを対象にする
     const candidates = Array.from(handRoot.children).length > 0 && handRoot !== bv
       ? Array.from(handRoot.children)
       : Array.from(bv.querySelectorAll("[onclick*='selectHandCard'], [class*='hand-card'], [class*='tcg-card']"));
 
-    if (handRoot !== bv) {
-      handRoot.classList.add("hf018-hand-tray-pad");
-    }
+    if (handRoot !== bv) handRoot.classList.add("hf018-hand-tray-pad");
 
     candidates.forEach(el => {
       if (!el || el.closest("[onclick*='removeQueueCard']")) return;
@@ -2911,8 +2914,6 @@
       el.classList.remove("disabled", "unusable", "dim", "is-dim", "cant-play");
       el.removeAttribute("disabled");
       try { el.disabled = false; } catch (_) {}
-
-      // AP不足で無効化されていても再タップで確実に解除できるよう設定
       el.setAttribute("onclick", `removeQueueCard(${qIdx})`);
 
       let badge = el.querySelector(":scope > .hf018-order-badge");
@@ -2928,8 +2929,8 @@
   function installFix018() {
     ensureSoloSelectStyle();
 
-    // 1. selectHandCard：既に選択済みなら再タップで解除
-    if (typeof window.selectHandCard === "function" && !window.selectHandCard._hf018Hooked) {
+    if (!hookState.hookedSelect && typeof window.selectHandCard === "function") {
+      hookState.hookedSelect = true;
       const origSelect = window.selectHandCard;
       const wrappedSelect = function(uid) {
         assignHandOrderIds();
@@ -2942,42 +2943,22 @@
         }
         return origSelect.apply(this, arguments);
       };
-      wrappedSelect._hf018Hooked = true;
       window.selectHandCard = wrappedSelect;
       try { selectHandCard = wrappedSelect; } catch (_) {}
     }
 
-    // 2. removeQueueCard / clearQueueCards：戻した手札を元の並び順へ復元
-    ["removeQueueCard", "clearQueueCards"].forEach(fnName => {
-      if (typeof window[fnName] === "function" && !window[fnName]._hf018Hooked) {
-        const origFn = window[fnName];
-        const wrappedFn = function() {
+    if (!hookState.hookedHud && typeof window.renderBattleHUD === "function") {
+      hookState.hookedHud = true;
+      const origHud = window.renderBattleHUD;
+      const wrappedHud = function() {
+        if (hookState.inHud) return origHud.apply(this, arguments);
+        hookState.inHud = true;
+        try {
           assignHandOrderIds();
-          const r = origFn.apply(this, arguments);
           if (typeof btl !== "undefined" && btl && Array.isArray(btl.hand)) {
             btl.hand.sort((a, b) => (a._hfSoloOrder || 0) - (b._hfSoloOrder || 0));
-            if (typeof window.renderBattleHUD === "function") window.renderBattleHUD();
           }
-          return r;
-        };
-        wrappedFn._hf018Hooked = true;
-        window[fnName] = wrappedFn;
-        try {
-          if (fnName === "removeQueueCard") removeQueueCard = wrappedFn;
-          if (fnName === "clearQueueCards") clearQueueCards = wrappedFn;
-        } catch (_) {}
-      }
-    });
 
-    // 3. renderBattleHUD：描画中だけ選択中カードを手札の元の位置へ表示してバッジ付与
-    if (typeof window.renderBattleHUD === "function" && !window.renderBattleHUD._hf018Hooked) {
-      const origHud = window.renderBattleHUD;
-      let inHud = false;
-      const wrappedHud = function() {
-        if (inHud) return origHud.apply(this, arguments);
-        inHud = true;
-        try {
-          assignHandOrderIds();
           const canMirror =
             typeof btl !== "undefined" && btl &&
             !btl.resolving && !btl.finished &&
@@ -2988,9 +2969,17 @@
           }
 
           const origHand = btl.hand;
-          const displayHand = [...origHand, ...btl.queue].sort(
-            (a, b) => (a._hfSoloOrder || 0) - (b._hfSoloOrder || 0)
-          );
+          const seenUids = new Set();
+          const displayHand = [];
+          [...origHand, ...btl.queue].forEach(c => {
+            if (!c) return;
+            const key = c.uid != null ? String(c.uid) : null;
+            if (key && seenUids.has(key)) return;
+            if (key) seenUids.add(key);
+            displayHand.push(c);
+          });
+          displayHand.sort((a, b) => (a._hfSoloOrder || 0) - (b._hfSoloOrder || 0));
+
           let res;
           try {
             btl.hand = displayHand;
@@ -3001,10 +2990,9 @@
           decorateSelectedCardsInHandDom();
           return res;
         } finally {
-          inHud = false;
+          hookState.inHud = false;
         }
       };
-      wrappedHud._hf018Hooked = true;
       window.renderBattleHUD = wrappedHud;
       try { renderBattleHUD = wrappedHud; } catch (_) {}
     }
