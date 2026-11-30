@@ -2002,3 +2002,95 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => setTimeout(boot, 260));
   else setTimeout(boot, 260);
 })();
+
+// ---------------------------------------------------------
+// [FIX #010] 画面上部にどこからでもメイン画面へ戻れる「🏠」ボタンを追加
+// ---------------------------------------------------------
+(function fix010_TopbarHomeButton() {
+  function goHomeSafely(e) {
+    if (e) e.stopPropagation();
+
+    // バトル進行中の誤タップ防止
+    const battleView = document.getElementById("view-battle");
+    const inBattle =
+      (battleView && battleView.classList.contains("active")) ||
+      (typeof btl !== "undefined" && btl && !btl.finished && battleView && battleView.offsetParent !== null);
+
+    if (inBattle) {
+      if (!confirm("バトルを中断してメイン画面（拠点）へ戻りますか？")) return;
+      if (typeof btl !== "undefined" && btl) {
+        btl.finished = true;
+        btl.resolving = false;
+      }
+    }
+
+    // 開いているモーダルをすべて閉じる
+    document.querySelectorAll(".modal-overlay.active, .modal.active").forEach(m => {
+      m.classList.remove("active");
+    });
+
+    if (typeof playSfx === "function") playSfx("switch");
+
+    if (typeof window.switchView === "function") {
+      window.switchView("home");
+    } else {
+      // switchView が見つからない場合のフォールバック
+      document.querySelectorAll("[id^='view-']").forEach(v => v.classList.remove("active"));
+      document.getElementById("view-home")?.classList.add("active");
+    }
+    try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (_) {}
+  }
+
+  function injectTopbarHomeButton() {
+    if (document.getElementById("btn-topbar-go-home")) return;
+
+    // トップバー右上のアイコンボタン群（💬 📢 🏕️ 🔊 等）を自動検出
+    const refBtn = Array.from(document.querySelectorAll("button")).find(b => {
+      if (b.id === "btn-topbar-go-home") return false;
+      const rect = b.getBoundingClientRect();
+      if (rect.width === 0 || rect.top > 120 || rect.width > 64) return false;
+      const txt = (b.textContent || "").trim();
+      const oc = b.getAttribute("onclick") || "";
+      return (
+        /sound|bgm|sfx|mute|notice|board|chat|bbs|camp/i.test(oc) ||
+        (txt.length > 0 && txt.length <= 3 && !/拠点|戻る|閉じる/.test(txt))
+      );
+    });
+
+    const barGroup = refBtn?.parentElement;
+    if (barGroup) {
+      const homeBtn = document.createElement("button");
+      homeBtn.id = "btn-topbar-go-home";
+      homeBtn.className = refBtn.className || "btn-xs";
+      homeBtn.title = "メイン画面（拠点）へ戻る";
+      homeBtn.textContent = "🏠";
+      homeBtn.style.cssText = "cursor:pointer;";
+      homeBtn.onclick = goHomeSafely;
+      barGroup.prepend(homeBtn);
+    }
+  }
+
+  function installFix010() {
+    ["renderTopBar", "switchView"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._hf010Hooked) {
+        const orig = window[fnName];
+        window[fnName] = function() {
+          const r = orig.apply(this, arguments);
+          setTimeout(injectTopbarHomeButton, 30);
+          return r;
+        };
+        window[fnName]._hf010Hooked = true;
+      }
+    });
+    injectTopbarHomeButton();
+  }
+
+  window.hfGoHomeSafely = goHomeSafely;
+
+  const boot = () => {
+    installFix010();
+    setTimeout(installFix010, 350);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
