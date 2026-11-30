@@ -345,9 +345,17 @@
       </div>
     `;
   }
+  
 
   function injectRankingButtons() {
-    const egView = document.getElementById("view-endgame");
+    // 以前トップバー・アリーナに追加したボタンが残っていれば削除
+    document.getElementById("btn-topbar-online-ranking")?.remove();
+    document.getElementById("btn-arena-online-ranking")?.remove();
+
+    // 極限作戦画面の上部だけに配置
+    const egView =
+      document.getElementById("view-endgame") ||
+      Array.from(document.querySelectorAll("[id^='view-']")).find(el => /極限作戦|無限の瘴霧タワー|極限レイド/.test(el.textContent || ""));
     if (egView && !document.getElementById("btn-endgame-online-ranking")) {
       const box = document.createElement("div");
       box.id = "btn-endgame-online-ranking";
@@ -358,24 +366,6 @@
         </button>
       `;
       egView.prepend(box);
-    }
-
-    if (!document.getElementById("btn-topbar-online-ranking")) {
-      const refBtn = document.querySelector("#top-bar button, .top-bar button, header button");
-      const barGroup = refBtn?.parentElement;
-      if (barGroup) {
-        const iconBtn = document.createElement("button");
-        iconBtn.id = "btn-topbar-online-ranking";
-        iconBtn.className = refBtn.className || "btn-xs";
-        iconBtn.title = "オンライン総合ランキング";
-        iconBtn.textContent = "🏆";
-        iconBtn.style.cssText = "font-size:14px; cursor:pointer;";
-        iconBtn.onclick = (e) => {
-          e.stopPropagation();
-          openOnlineRankingModal();
-        };
-        barGroup.prepend(iconBtn);
-      }
     }
   }
 
