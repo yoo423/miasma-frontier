@@ -1225,3 +1225,419 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => setTimeout(boot, 250));
   else setTimeout(boot, 250);
 })();
+
+// ---------------------------------------------------------
+// [FIX #006] ショップ「品揃え更新」ボタンの文字・最新費用を確実に同期
+// ---------------------------------------------------------
+(function fix006_ShopRefreshLabelSync() {
+  let _shopObsTimer = null;
+
+  function calcCurrentShopRefreshInfo() {
+    const today = typeof getLoginTodayStr === "function"
+      ? getLoginTodayStr()
+      : new Date().toISOString().slice(0, 10);
+    const sh = state?.shopState && state.shopState.dateKey === today
+      ? state.shopState
+      : { dateKey: today, refreshCount: 0 };
+    const cnt = Math.max(0, Number(sh.refreshCount || 0));
+    const cost = typeof window.getShopRefreshCost === "function"
+      ? Number(window.getShopRefreshCost(cnt))
+      : Math.round(3000 * Math.pow(2, cnt));
+    return { cnt, nextNum: cnt + 1, cost };
+  }
+
+  function syncShopRefreshButtonText() {
+    if (typeof state === "undefined" || !state) return;
+    const shopRoot =
+      document.getElementById("shop-header-info") ||
+      document.getElementById("view-shop") ||
+      document.querySelector(".view.active[id*='shop']");
+    if (!shopRoot) return;
+
+    const { cnt, nextNum, cost } = calcCurrentShopRefreshInfo();
+    const targetLabel = `🔄 品揃え更新（${nextNum}回目：🪙${cost.toLocaleString()}）`;
+
+    const btns = Array.from(shopRoot.querySelectorAll("button")).filter(b => {
+      const oc = b.getAttribute("onclick") || "";
+      const txt = (b.textContent || "").trim();
+      return /refreshShopLineup|refreshShop|shopRefresh/i.test(oc) || /品揃え更新|更新\(\d+回目/.test(txt);
+    });
+
+    btns.forEach(btn => {
+      if (btn.textContent !== targetLabel) {
+        btn.textContent = targetLabel;
+      }
+    });
+
+    // ヘッダー内の更新回数・クレジット表示も同期
+    const header = document.getElementById("shop-header-info");
+    if (header) {
+      let note = header.querySelector(".hf-shop-refresh-note");
+      if (!note && btns.length > 0) {
+        note = document.createElement("div");
+        note.className = "hf-shop-refresh-note";
+        note.style.cssText = "font-size:10px; color:var(--muted); margin-top:3px;";
+        header.appendChild(note);
+      }
+      if (note) {
+        const nextAfter = typeof window.getShopRefreshCost === "function"
+          ? Number(window.getShopRefreshCost(cnt + 1))
+          : Math.round(3000 * Math.pow(2, cnt + 1));
+        const txt = `本日の更新回数：${cnt}回 ／ 次回更新費用：🪙${cost.toLocaleString()}（その次は 🪙${nextAfter.toLocaleString()}）`;
+        if (note.textContent !== txt) note.textContent = txt;
+      }
+    }
+  }
+
+  function installFix006() {
+    ["renderShopView", "refreshShopLineup", "buyShopItem", "switchView"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._hf006Hooked) {
+        const orig = window[fnName];
+        window[fnName] = function() {
+          const r = orig.apply(this, arguments);
+          setTimeout(syncShopRefreshButtonText, 25);
+          return r;
+        };
+        window[fnName]._hf006Hooked = true;
+      }
+    });
+
+    if (!document._hf006ShopObs && typeof MutationObserver !== "undefined") {
+      const obs = new MutationObserver(() => {
+        if (_shopObsTimer) clearTimeout(_shopObsTimer);
+        _shopObsTimer = setTimeout(syncShopRefreshButtonText, 40);
+      });
+      obs.observe(document.body, { childList: true, subtree: true });
+      document._hf006ShopObs = obs;
+    }
+
+    syncShopRefreshButtonText();
+  }
+
+  const boot = () => {
+    installFix006();
+    setTimeout(installFix006, 350);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
+
+// ---------------------------------------------------------
+// [FIX #007] 究極鍛造（タワー到達階・レイド最高ダメージ）条件判定の完全同期
+// ---------------------------------------------------------
+(function fix007_UltimateForgeConditionSync() {
+  // あらゆる保存キーから実際のタワー最高階＆レイド最高ダメージを収集
+  function getTrueEndgameRecords() {
+    if (typeof state === "undefined" || !state) return { bestFloor: 0, bestRaid: 0 };
+
+    const eg = state.endgame || {};
+    const tw = (state.tower && typeof state.tower === "object") ? state.tower : {};
+    const rd = (state.raid && typeof state.raid === "object") ? state.raid : {};
+
+    const floorCandidates = [
+      eg.towerClearedFloor, eg.towerBest, eg.towerMaxFloor, eg.towerBestFloor, eg.maxFloor, eg.towerFloor,
+      tw.clearedFloor, tw.maxFloor, tw.bestFloor, tw.best, tw.highestFloor, tw.floor,
+      state.towerClearedFloor, state.towerMaxFloor, state.towerBestFloor, state.towerBest, state.towerFloor,
+      typeof window.getTowerMaxFloor === "function" ? window.getTowerMaxFloor() : 0,
+      typeof window.getTowerBestFloor === "function" ? window.getTowerBestFloor() : 0
+    ];
+
+    const raidCandidates = [
+      eg.raidBestScore, eg.raidBest, eg.raidBestDamage, eg.raidHighScore, eg.raidMaxDamage, eg.bestRaidDamage,
+      rd.bestScore, rd.bestDamage, rd.highScore, rd.best, rd.maxDamage, rd.topDamage, rd.maxScore,
+      state.raidBestScore, state.raidBestDamage, state.raidHighScore, state.raidBest, state.raidMaxDamage, state.bestRaidDamage,
+      typeof window.getRaidBestScore === "function" ? window.getRaidBestScore() : 0,
+      typeof window.getRaidBestDamage === "function" ? window.getRaidBestDamage() : 0
+    ];
+
+    // ボス別レイド記録オブジェクト等があればその最大値も拾う
+    [eg.raidRecords, eg.raidBestByBoss, rd.records, rd.bestByBoss, state.raidRecords].forEach(obj => {
+      if (!obj || typeof obj !== "object") return;
+      Object.values(obj).forEach(v => {
+        if (typeof v === "number") raidCandidates.push(v);
+        else if (v && typeof v === "object") {
+          raidCandidates.push(v.best, v.bestDamage, v.bestScore, v.score, v.damage, v.maxDamage);
+        }
+      });
+    });
+
+    // goals_system.js の統計値からも補完
+    if (typeof window.gsGetMiscStats === "function") {
+      try {
+        const ms = window.gsGetMiscStats();
+        if (ms) {
+          floorCandidates.push(ms.towerFloor, ms.towerBest, ms.maxTowerFloor);
+          raidCandidates.push(ms.raidBest, ms.raidBestScore, ms.raidBestDamage);
+        }
+      } catch (_) {}
+    }
+
+    const bestFloor = Math.max(0, ...floorCandidates.map(v => Number(v || 0)).filter(n => !Number.isNaN(n)));
+    const bestRaid = Math.max(0, ...raidCandidates.map(v => Number(v || 0)).filter(n => !Number.isNaN(n)));
+    return { bestFloor, bestRaid };
+  }
+
+  // 全保存キーへ最高記録を安全に同期（既存構造は壊さない）
+  function syncEndgameRecordKeys() {
+    if (typeof state === "undefined" || !state) return { bestFloor: 0, bestRaid: 0 };
+    const { bestFloor, bestRaid } = getTrueEndgameRecords();
+
+    if (bestFloor > 0) {
+      state.towerClearedFloor = Math.max(Number(state.towerClearedFloor || 0), bestFloor);
+      state.towerMaxFloor = Math.max(Number(state.towerMaxFloor || 0), bestFloor);
+      state.towerBestFloor = Math.max(Number(state.towerBestFloor || 0), bestFloor);
+      state.towerBest = Math.max(Number(state.towerBest || 0), bestFloor);
+      if (state.endgame && typeof state.endgame === "object") {
+        state.endgame.towerClearedFloor = Math.max(Number(state.endgame.towerClearedFloor || 0), bestFloor);
+        state.endgame.towerMaxFloor = Math.max(Number(state.endgame.towerMaxFloor || 0), bestFloor);
+        state.endgame.towerBest = Math.max(Number(state.endgame.towerBest || 0), bestFloor);
+      }
+      if (state.tower && typeof state.tower === "object") {
+        state.tower.clearedFloor = Math.max(Number(state.tower.clearedFloor || 0), bestFloor);
+        state.tower.maxFloor = Math.max(Number(state.tower.maxFloor || 0), bestFloor);
+        state.tower.bestFloor = Math.max(Number(state.tower.bestFloor || 0), bestFloor);
+      }
+    }
+
+    if (bestRaid > 0) {
+      state.raidBestScore = Math.max(Number(state.raidBestScore || 0), bestRaid);
+      state.raidBestDamage = Math.max(Number(state.raidBestDamage || 0), bestRaid);
+      state.raidHighScore = Math.max(Number(state.raidHighScore || 0), bestRaid);
+      state.raidBest = Math.max(Number(state.raidBest || 0), bestRaid);
+      if (state.endgame && typeof state.endgame === "object") {
+        state.endgame.raidBestScore = Math.max(Number(state.endgame.raidBestScore || 0), bestRaid);
+        state.endgame.raidBestDamage = Math.max(Number(state.endgame.raidBestDamage || 0), bestRaid);
+        state.endgame.raidBest = Math.max(Number(state.endgame.raidBest || 0), bestRaid);
+      }
+      if (state.raid && typeof state.raid === "object") {
+        state.raid.bestScore = Math.max(Number(state.raid.bestScore || 0), bestRaid);
+        state.raid.bestDamage = Math.max(Number(state.raid.bestDamage || 0), bestRaid);
+        state.raid.highScore = Math.max(Number(state.raid.highScore || 0), bestRaid);
+        state.raid.best = Math.max(Number(state.raid.best || 0), bestRaid);
+      }
+    }
+
+    return { bestFloor, bestRaid };
+  }
+
+  // gafForgeItem 実行中だけ state.tower / state.raid が未定義でも参照できるよう一時補完
+  function runWithEndgameBridge(fn) {
+    const { bestFloor, bestRaid } = syncEndgameRecordKeys();
+    const hadTower = Object.prototype.hasOwnProperty.call(state, "tower");
+    const hadRaid = Object.prototype.hasOwnProperty.call(state, "raid");
+
+    if (!hadTower && bestFloor > 0) {
+      state.tower = { clearedFloor: bestFloor, maxFloor: bestFloor, bestFloor, best: bestFloor, floor: bestFloor };
+    }
+    if (!hadRaid && bestRaid > 0) {
+      state.raid = { bestScore: bestRaid, bestDamage: bestRaid, highScore: bestRaid, best: bestRaid, maxDamage: bestRaid };
+    }
+
+    try {
+      return fn();
+    } finally {
+      if (!hadTower) delete state.tower;
+      if (!hadRaid) delete state.raid;
+    }
+  }
+
+  function installFix007() {
+    syncEndgameRecordKeys();
+
+    if (typeof window.gafForgeItem === "function" && !window.gafForgeItem._hf007Hooked) {
+      const origForge = window.gafForgeItem;
+      const wrappedForge = function() {
+        return runWithEndgameBridge(() => origForge.apply(this, arguments));
+      };
+      wrappedForge._hf007Hooked = true;
+      window.gafForgeItem = wrappedForge;
+      try { gafForgeItem = wrappedForge; } catch (_) {}
+    }
+
+    ["renderCraftView", "gafRenderForgeSection", "switchView"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._hf007Hooked) {
+        const orig = window[fnName];
+        window[fnName] = function() {
+          syncEndgameRecordKeys();
+          return orig.apply(this, arguments);
+        };
+        window[fnName]._hf007Hooked = true;
+      }
+    });
+  }
+
+  window.MF_HOTFIXES = window.MF_HOTFIXES || {};
+  window.MF_HOTFIXES.syncEndgameRecordKeys = syncEndgameRecordKeys;
+
+  const boot = () => {
+    installFix007();
+    setTimeout(installFix007, 350);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
+
+// ---------------------------------------------------------
+// [FIX #008] 戦術カード詳細モーダルの倍率二重計算バグ修正（バトル採用値へ完全統一）
+// ---------------------------------------------------------
+(function fix008_CardSummaryDoubleScaleFix() {
+  let _cardObsTimer = null;
+
+  function patchCardScalingDoubleGuard() {
+    if (!window.MF_CARDS) return;
+
+    // 1. computeScaledTacticCard：すでに計算済みのカードへ二度掛けされるのを完全防止
+    if (typeof window.MF_CARDS.computeScaledTacticCard === "function" && !window.MF_CARDS.computeScaledTacticCard._hf008Hooked) {
+      const origCompute = window.MF_CARDS.computeScaledTacticCard;
+      const wrappedCompute = function(baseCard, lvInput) {
+        if (!baseCard) return null;
+        const reqLv = Math.max(1, Number(lvInput || baseCard.level || baseCard.cardLv || 1));
+
+        // すでにスケーリング済みのオブジェクトが再度渡された場合
+        if (baseCard._hfScaled) {
+          if (reqLv <= Number(baseCard._hfScaledLv || 1)) {
+            return { ...baseCard };
+          }
+          // 次Lvプレビュー等（より高いLv指定）のときだけマスターデータから1回計算
+          const pool = window.MF_CARDS.TACTIC_CARDS || {};
+          const master = (baseCard.id && pool[baseCard.id]) ? pool[baseCard.id] : baseCard;
+          const res = origCompute.call(this, master, reqLv);
+          if (res) {
+            res._hfScaled = true;
+            res._hfScaledLv = reqLv;
+            res.cardLv = reqLv;
+            res.level = reqLv;
+          }
+          return res;
+        }
+
+        // マスターデータが存在する戦術カードは必ず素の定義から1回だけ計算
+        const pool = window.MF_CARDS.TACTIC_CARDS || {};
+        const master = (baseCard.id && pool[baseCard.id]) ? pool[baseCard.id] : baseCard;
+        const res = origCompute.call(this, master, reqLv);
+        if (res) {
+          res._hfScaled = true;
+          res._hfScaledLv = reqLv;
+          res.cardLv = reqLv;
+          res.level = reqLv;
+        }
+        return res;
+      };
+      wrappedCompute._hf008Hooked = true;
+      window.MF_CARDS.computeScaledTacticCard = wrappedCompute;
+    }
+
+    // 2. getLeveledTacticCard：戻り値に _hfScaled 印を確実に付与
+    if (typeof window.MF_CARDS.getLeveledTacticCard === "function" && !window.MF_CARDS.getLeveledTacticCard._hf008Hooked) {
+      const origLeveled = window.MF_CARDS.getLeveledTacticCard;
+      const wrappedLeveled = function(cardOrId, overrideLv) {
+        const pool = window.MF_CARDS.TACTIC_CARDS || {};
+        const id = typeof cardOrId === "object" ? cardOrId?.id : cardOrId;
+        const base = (id && pool[id]) ? pool[id] : cardOrId;
+        const res = origLeveled.call(this, base, overrideLv);
+        if (res) {
+          res._hfScaled = true;
+          res._hfScaledLv = Math.max(1, Number(res.level || res.cardLv || overrideLv || 1));
+          res.cardLv = res._hfScaledLv;
+          res.level = res._hfScaledLv;
+        }
+        return res;
+      };
+      wrappedLeveled._hf008Hooked = true;
+      window.MF_CARDS.getLeveledTacticCard = wrappedLeveled;
+    }
+  }
+
+  // カード詳細モーダル内の緑サマリー枠をバトル採用データへ強制同期（自前計算対策）
+  function syncCardDetailModalSummary(forcedCardOrId = null) {
+    const modal = document.querySelector(".modal-overlay.active");
+    if (!modal || !window.MF_CARDS?.TACTIC_CARDS) return;
+    const box = modal.querySelector(".modal-box");
+    if (!box) return;
+
+    const pool = window.MF_CARDS.TACTIC_CARDS;
+    let cardId = "";
+    if (forcedCardOrId) {
+      cardId = typeof forcedCardOrId === "object" ? (forcedCardOrId.id || "") : String(forcedCardOrId);
+    }
+    if (!cardId || !pool[cardId]) {
+      const upBtn = box.querySelector("button[onclick*='ucUpgradeCardLv'], button[onclick*='upgradeTacticCardLevel']");
+      const oc = upBtn?.getAttribute("onclick") || "";
+      const m = oc.match(/\(\s*['"]([^'"]+)['"]/);
+      if (m && pool[m[1]]) cardId = m[1];
+    }
+    if (!cardId || !pool[cardId]) {
+      const titleText = (box.querySelector("h2, h3, strong")?.textContent || "").trim();
+      const hit = Object.values(pool).find(c => c?.name && titleText.includes(c.name));
+      if (hit) cardId = hit.id;
+    }
+    if (!cardId || !pool[cardId]) return;
+
+    const realCard = window.MF_CARDS.getLeveledTacticCard(cardId);
+    if (!realCard || !realCard.summary) return;
+    const lv = Math.max(1, Number(realCard.level || realCard.cardLv || 1));
+
+    // 1. 緑のサマリー枠（現在攻撃倍率の括弧書きや効果サマリー）をバトル実数値へ一致させる
+    const summaryTargets = Array.from(box.querySelectorAll("div, p")).filter(el => {
+      if (el.closest(".uc-card-panel") || el.querySelector("button, .uc-card-panel")) return false;
+      const t = (el.textContent || "").trim();
+      if (!t || t.length > 180) return false;
+      if (realCard.desc && t.includes(realCard.desc)) return false;
+      if (t.includes("コツ：")) return false;
+      return t.includes("現在攻撃倍率") || (t.includes("/") && /(?:%|倍)/.test(t) && !t.includes("デッキ投入上限"));
+    });
+
+    if (summaryTargets.length > 0) {
+      // 一番内側の要素だけを更新
+      const inner = summaryTargets.find(el => !summaryTargets.some(other => other !== el && el.contains(other))) || summaryTargets[0];
+      if (inner && inner.textContent.trim() !== realCard.summary) {
+        inner.textContent = realCard.summary;
+      }
+    }
+
+    // 2. Lv.6以上なら「MAX強化済み (Lv.5 / 5)」を実際の超越レベル表記へ同期
+    if (lv > 5) {
+      const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT, null);
+      let node;
+      while ((node = walker.nextNode())) {
+        if (node.parentElement?.closest(".uc-card-panel")) continue;
+        const v = node.nodeValue || "";
+        if (/MAX強化済み\s*[（(]Lv\.?\s*5\s*\/\s*5[）)]/.test(v)) {
+          node.nodeValue = v.replace(/MAX強化済み\s*[（(]Lv\.?\s*5\s*\/\s*5[）)]/g, `🌌 限界超越強化中 (Lv.${lv} / ∞)`);
+        }
+      }
+    }
+  }
+
+  function installFix008() {
+    patchCardScalingDoubleGuard();
+
+    ["openTacticCardDetail", "openCardDetailModal"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._hf008Hooked) {
+        const orig = window[fnName];
+        window[fnName] = function(cardOrId) {
+          const r = orig.apply(this, arguments);
+          setTimeout(() => syncCardDetailModalSummary(cardOrId), 30);
+          return r;
+        };
+        window[fnName]._hf008Hooked = true;
+      }
+    });
+
+    if (!document._hf008CardObs && typeof MutationObserver !== "undefined") {
+      const obs = new MutationObserver(() => {
+        if (_cardObsTimer) clearTimeout(_cardObsTimer);
+        _cardObsTimer = setTimeout(() => syncCardDetailModalSummary(null), 40);
+      });
+      obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+      document._hf008CardObs = obs;
+    }
+  }
+
+  const boot = () => {
+    installFix008();
+    setTimeout(installFix008, 300);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
