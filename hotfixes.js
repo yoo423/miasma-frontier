@@ -2629,18 +2629,9 @@
 })();
 
 // ---------------------------------------------------------
-// [FIX #016] 限界突破（凸数）が毎回+1へ戻る／リセットされる不具合を完全修正
+// [FIX #016] 限界突破（凸数）の永続化（安全版：charDupesのみ同期・記憶への誤書込を完全防止）
 // ---------------------------------------------------------
-(function fix016_LimitBreakDupePersistence() {
-  const BASE_DUPE_KEYS = ["charDupes", "dupes", "charLimitBreaks", "limitBreaks", "charBreaks"];
-  const detectedExtraKeys = new Set();
-  const EXCLUDED_MAP_KEYS = new Set([
-    "charLevels", "charExp", "bonds", "bondPoints", "charBonds",
-    "charShards", "shards", "cardLevels", "ownedCards", "cardCopies",
-    "skillNodes", "charSkills", "awakenedChars", "ultraAwakenedChars",
-    "ascensions", "charAscensions", "charRanks", "protagBondDaily"
-  ]);
-
+(function fix016_LimitBreakDupePersistenceSafe() {
   let _inLbExec = false;
   let _inSaveSync = false;
 
@@ -2648,44 +2639,6 @@
     const n = Number(v);
     if (!Number.isFinite(n) || n < 0) return 0;
     return Math.floor(n);
-  }
-
-  // charCopies が存在する場合、1始まり（所持数）か0始まり（凸数）かを安全判定
-  function getCharCopiesOffset() {
-    if (typeof state === "undefined" || !state || !state.charCopies || typeof state.charCopies !== "object") {
-      return null;
-    }
-    const owned = Array.isArray(state.ownedChars) ? state.ownedChars : [];
-    let oneWithZeroOther = 0;
-    for (const id of owned) {
-      const cp = toSafeDupe(state.charCopies[id]);
-      if (cp === 1) {
-        const otherMax = Math.max(
-          0,
-          ...BASE_DUPE_KEYS.map(k => toSafeDupe(state[k]?.[id])),
-          toSafeDupe(state.uncapped?.charDupes?.[id])
-        );
-        if (otherMax === 0) oneWithZeroOther += 1;
-      }
-    }
-    return oneWithZeroOther >= 1 ? 1 : 0;
-  }
-
-  function getActiveDupeKeys() {
-    const keys = new Set(["charDupes"]);
-    if (typeof state !== "undefined" && state) {
-      BASE_DUPE_KEYS.forEach(k => {
-        if (state[k] && typeof state[k] === "object") keys.add(k);
-      });
-      Object.keys(state).forEach(k => {
-        if (EXCLUDED_MAP_KEYS.has(k)) return;
-        if (/(?:dupe|break|limit|lb)/i.test(k) && state[k] && typeof state[k] === "object" && !Array.isArray(state[k])) {
-          keys.add(k);
-        }
-      });
-    }
-    detectedExtraKeys.forEach(k => keys.add(k));
-    return Array.from(keys);
   }
 
   function getOrigDupeCount(charId) {
@@ -2696,24 +2649,20 @@
     return 0;
   }
 
-  // あらゆる保存先から該当キャラの真の凸数（最大値）を取得
+  // 凸数の保存先（charDupes / uncapped.charDupes）だけから正確な凸数を取得
   function getTrueDupeCount(charId, includeOrigFn = true) {
     if (!charId || typeof state === "undefined" || !state) return 0;
-    let best = toSafeDupe(state.uncapped?.charDupes?.[charId]);
-    for (const k of getActiveDupeKeys()) {
-      best = Math.max(best, toSafeDupe(state[k]?.[charId]));
-    }
-    const cpOffset = getCharCopiesOffset();
-    if (cpOffset !== null && state.charCopies && Object.prototype.hasOwnProperty.call(state.charCopies, charId)) {
-      best = Math.max(best, Math.max(0, toSafeDupe(state.charCopies[charId]) - cpOffset));
-    }
+    let best = Math.max(
+      toSafeDupe(state.charDupes?.[charId]),
+      toSafeDupe(state.uncapped?.charDupes?.[charId])
+    );
     if (includeOrigFn) {
       best = Math.max(best, getOrigDupeCount(charId));
     }
     return best;
   }
 
-  // 該当キャラの凸数をすべての関連キーへ完全同期
+  // 書き込むのは charDupes と uncapped.charDupes の2つだけに限定（記憶や他キーには一切触らない）
   function writeSyncedDupe(charId, dupeVal) {
     if (!charId || typeof state === "undefined" || !state) return;
     const val = toSafeDupe(dupeVal);
@@ -2728,84 +2677,53 @@
       ? state.uncapped.charDupes
       : {};
     state.uncapped.charDupes[charId] = val;
-
-    for (const k of getActiveDupeKeys()) {
-      if (!state[k] || typeof state[k] !== "object") state[k] = {};
-      state[k][charId] = val;
-    }
-
-    const cpOffset = getCharCopiesOffset();
-    if (cpOffset !== null && state.charCopies && typeof state.charCopies === "object") {
-      const targetCopies = val + cpOffset;
-      if (toSafeDupe(state.charCopies[charId]) < targetCopies) {
-        state.charCopies[charId] = targetCopies;
-      }
-    }
   }
 
-  // 全所持キャラの凸数を一括同期（セーブ／ロード／起動時の巻き戻り防止）
+  // 前回の誤書き込みで「完凸済み(+5以上)キャラ」に残った記憶だけを安全に掃除して無限完凸変換を止める
+  function cleanupMaxedCharMemories() {
+    if (typeof state === "undefined" || !state) return;
+    const memKeys = Object.keys(state).filter(k => {
+      if (!state[k] || typeof state[k] !== "object" || Array.isArray(state[k])) return false;
+      if (k === "charDupes" || k === "uncapped" || k === "charLevels") return false;
+      return /(?:memor|shard|token|piece|frag|lbmem|limitbreakmem)/i.test(k);
+    });
+
+    const ids = new Set([
+      ...(Array.isArray(state.ownedChars) ? state.ownedChars : []),
+      ...Object.keys(state.charDupes || {}),
+      ...Object.keys(state.uncapped?.charDupes || {})
+    ]);
+
+    let cleaned = false;
+    ids.forEach(id => {
+      if (!id) return;
+      const dupe = getTrueDupeCount(id, true);
+      if (dupe >= 5) {
+        memKeys.forEach(mk => {
+          if (Number(state[mk]?.[id] || 0) > 0) {
+            state[mk][id] = 0;
+            cleaned = true;
+          }
+        });
+      }
+    });
+    return cleaned;
+  }
+
   function syncAllCharDupes() {
     if (typeof state === "undefined" || !state) return;
-    const ids = new Set();
-    if (Array.isArray(state.ownedChars)) state.ownedChars.forEach(id => id && ids.add(id));
-    if (state.uncapped?.charDupes) Object.keys(state.uncapped.charDupes).forEach(id => ids.add(id));
-    for (const k of getActiveDupeKeys()) {
-      if (state[k] && typeof state[k] === "object") Object.keys(state[k]).forEach(id => ids.add(id));
-    }
+    const ids = new Set([
+      ...(Array.isArray(state.ownedChars) ? state.ownedChars : []),
+      ...Object.keys(state.charDupes || {}),
+      ...Object.keys(state.uncapped?.charDupes || {})
+    ]);
     ids.forEach(id => {
+      if (!id) return;
       const trueVal = getTrueDupeCount(id, true);
       if (trueVal > 0 || (state.charDupes && Object.prototype.hasOwnProperty.call(state.charDupes, id))) {
         writeSyncedDupe(id, trueVal);
       }
     });
-  }
-
-  // 限界突破実行前後の消費素材・変更キーを検知して「1へ巻き戻る」バグを強制補正
-  function snapshotResources(charId) {
-    const snap = { nums: {}, maps: {} };
-    if (typeof state === "undefined" || !state) return snap;
-    Object.keys(state).forEach(k => {
-      const v = state[k];
-      if (typeof v === "number") {
-        snap.nums[k] = v;
-      } else if (v && typeof v === "object" && !Array.isArray(v) && Object.prototype.hasOwnProperty.call(v, charId)) {
-        if (typeof v[charId] === "number") snap.maps[k] = v[charId];
-      }
-    });
-    return snap;
-  }
-
-  function detectLimitBreakExecution(charId, beforeSnap) {
-    let spentAny = false;
-    let touchedDupeKey = false;
-    if (typeof state === "undefined" || !state) return { spentAny, touchedDupeKey };
-
-    Object.keys(beforeSnap.nums).forEach(k => {
-      if (typeof state[k] === "number" && state[k] < beforeSnap.nums[k]) {
-        spentAny = true;
-      }
-    });
-
-    Object.keys(state).forEach(k => {
-      const v = state[k];
-      if (!v || typeof v !== "object" || Array.isArray(v)) return;
-      if (!Object.prototype.hasOwnProperty.call(v, charId) || typeof v[charId] !== "number") return;
-
-      const prev = Object.prototype.hasOwnProperty.call(beforeSnap.maps, k) ? beforeSnap.maps[k] : undefined;
-      const cur = v[charId];
-      if (prev === cur) return;
-
-      if (/shard|piece|frag|token|medal|stone/i.test(k)) {
-        if (prev !== undefined && cur < prev) spentAny = true;
-        return;
-      }
-      if (!EXCLUDED_MAP_KEYS.has(k) && /(?:dupe|break|limit|lb)/i.test(k)) {
-        detectedExtraKeys.add(k);
-        touchedDupeKey = true;
-      }
-    });
-
-    return { spentAny, touchedDupeKey };
   }
 
   function wrapLimitBreakFn(origFn, isTranscendent = false) {
@@ -2815,19 +2733,29 @@
       }
       _inLbExec = true;
       try {
-        // 実行前に全キーを真の凸数へ揃える（0誤認による「0+1=1」を防止）
         const beforeDupe = getTrueDupeCount(charId, true);
         writeSyncedDupe(charId, beforeDupe);
-        const resSnap = snapshotResources(charId);
+
+        // 実行前の資源・記憶スナップショット（実行されたかどうかだけ判定）
+        const beforeCredits = Number(state.credits || 0);
+        const beforeCrests = Number(state.arcCrests || 0);
+        const beforeRainbow = Number(state.rainbowCores || 0);
+        const memKey = Object.keys(state).find(k =>
+          /(?:memor|shard|token)/i.test(k) && state[k] && typeof state[k] === "object" && typeof state[k][charId] === "number"
+        );
+        const beforeMem = memKey ? Number(state[memKey][charId] || 0) : null;
 
         const ret = origFn.apply(this, arguments);
 
-        const { spentAny, touchedDupeKey } = detectLimitBreakExecution(charId, resSnap);
         const afterRaw = getTrueDupeCount(charId, false);
         const origAfter = getOrigDupeCount(charId);
+        const spent =
+          Number(state.credits || 0) < beforeCredits ||
+          Number(state.arcCrests || 0) < beforeCrests ||
+          Number(state.rainbowCores || 0) < beforeRainbow ||
+          (memKey && beforeMem !== null && Number(state[memKey][charId] || 0) < beforeMem);
 
-        if (spentAny || touchedDupeKey || afterRaw > beforeDupe || origAfter > beforeDupe) {
-          // 通常限界突破は+5まで、超越限界突破は上限なしで +1 を確実に積み上げる
+        if (spent || afterRaw > beforeDupe || origAfter > beforeDupe) {
           const targetNext = isTranscendent ? (beforeDupe + 1) : Math.min(5, beforeDupe + 1);
           const finalDupe = Math.max(targetNext, afterRaw, origAfter);
           writeSyncedDupe(charId, finalDupe);
@@ -2846,7 +2774,6 @@
             });
           }, 25);
         } else {
-          // 実行されなかった場合も、万一の低下を防いで元の凸数を保持
           writeSyncedDupe(charId, Math.max(beforeDupe, afterRaw));
         }
         return ret;
@@ -2854,28 +2781,26 @@
         _inLbExec = false;
       }
     };
-    wrapped._hf016LbHooked = true;
+    wrapped._hf016SafeHooked = true;
     return wrapped;
   }
 
   function installFix016() {
-    // 1. MF_LIMIT_BREAK.getDupeCount を全キー同期済みの値へ統一
-    if (window.MF_LIMIT_BREAK && typeof window.MF_LIMIT_BREAK.getDupeCount === "function" && !window.MF_LIMIT_BREAK.getDupeCount._hf016Hooked) {
+    if (window.MF_LIMIT_BREAK && typeof window.MF_LIMIT_BREAK.getDupeCount === "function" && !window.MF_LIMIT_BREAK.getDupeCount._hf016SafeHooked) {
       window._hf016OrigGetDupeCount = window.MF_LIMIT_BREAK.getDupeCount.bind(window.MF_LIMIT_BREAK);
       const wrappedGet = function(charId) {
         return getTrueDupeCount(charId, true);
       };
-      wrappedGet._hf016Hooked = true;
+      wrappedGet._hf016SafeHooked = true;
       window.MF_LIMIT_BREAK.getDupeCount = wrappedGet;
     }
 
-    // 2. 限界突破実行関数をすべてフック（通常＆超越の両対応）
-    if (window.MF_LIMIT_BREAK && typeof window.MF_LIMIT_BREAK.executeManualLimitBreak === "function" && !window.MF_LIMIT_BREAK.executeManualLimitBreak._hf016LbHooked) {
+    if (window.MF_LIMIT_BREAK && typeof window.MF_LIMIT_BREAK.executeManualLimitBreak === "function" && !window.MF_LIMIT_BREAK.executeManualLimitBreak._hf016SafeHooked) {
       window.MF_LIMIT_BREAK.executeManualLimitBreak = wrapLimitBreakFn(window.MF_LIMIT_BREAK.executeManualLimitBreak, false);
     }
 
     ["executeManualLimitBreak", "manualLimitBreak", "doLimitBreak", "limitBreakChar"].forEach(fnName => {
-      if (typeof window[fnName] === "function" && !window[fnName]._hf016LbHooked) {
+      if (typeof window[fnName] === "function" && !window[fnName]._hf016SafeHooked) {
         const w = wrapLimitBreakFn(window[fnName], false);
         window[fnName] = w;
         try { if (fnName === "executeManualLimitBreak") executeManualLimitBreak = w; } catch (_) {}
@@ -2883,13 +2808,12 @@
     });
 
     ["hfInfUpgradeDupe", "ucUpgradeCharDupe"].forEach(fnName => {
-      if (typeof window[fnName] === "function" && !window[fnName]._hf016LbHooked) {
+      if (typeof window[fnName] === "function" && !window[fnName]._hf016SafeHooked) {
         window[fnName] = wrapLimitBreakFn(window[fnName], true);
       }
     });
 
-    // 3. セーブ・ロード時の凸数保護
-    if (typeof window.saveGame === "function" && !window.saveGame._hf016SaveHooked) {
+    if (typeof window.saveGame === "function" && !window.saveGame._hf016SafeHooked) {
       const origSave = window.saveGame;
       const wrappedSave = function() {
         if (!_inSaveSync) {
@@ -2898,24 +2822,28 @@
         }
         return origSave.apply(this, arguments);
       };
-      wrappedSave._hf016SaveHooked = true;
+      wrappedSave._hf016SafeHooked = true;
       window.saveGame = wrappedSave;
       try { saveGame = wrappedSave; } catch (_) {}
     }
 
-    if (typeof window.loadGame === "function" && !window.loadGame._hf016LoadHooked) {
+    if (typeof window.loadGame === "function" && !window.loadGame._hf016SafeHooked) {
       const origLoad = window.loadGame;
       const wrappedLoad = function() {
         const r = origLoad.apply(this, arguments);
         syncAllCharDupes();
+        cleanupMaxedCharMemories();
         return r;
       };
-      wrappedLoad._hf016LoadHooked = true;
+      wrappedLoad._hf016SafeHooked = true;
       window.loadGame = wrappedLoad;
       try { loadGame = wrappedLoad; } catch (_) {}
     }
 
     syncAllCharDupes();
+    if (cleanupMaxedCharMemories() && typeof window.saveGame === "function") {
+      try { window.saveGame(); } catch (_) {}
+    }
   }
 
   window.hfSyncAllCharDupes = syncAllCharDupes;
