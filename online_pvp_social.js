@@ -2262,9 +2262,17 @@
     `;
   }
 
+    function isPvpArenaVisible() {
+    const arenaView = findNativeArenaView();
+    if (arenaView) {
+      return arenaView.classList.contains("active") || arenaView.offsetParent !== null;
+    }
+    const fallback = document.getElementById("view-online-pvp");
+    return !!(fallback && fallback.classList.contains("active"));
+  }
+
   function renderPvpPageIfVisible() {
-    const view = document.getElementById("view-online-pvp");
-    if (view && view.classList.contains("active")) {
+    if (isPvpArenaVisible()) {
       renderPvpPage();
     }
   }
@@ -2272,11 +2280,22 @@
   function openOnlinePvpPage(tab = "match") {
     if (["match", "deck", "friends"].includes(tab)) pvpLobbyTab = tab;
     document.querySelectorAll(".modal-overlay.active, .modal.active").forEach(m => m.classList.remove("active"));
-    ensurePvpPageView();
-    if (typeof playSfx === "function") playSfx("switch");
 
-    document.querySelectorAll("[id^='view-']").forEach(v => v.classList.remove("active"));
-    document.getElementById("view-online-pvp")?.classList.add("active");
+    const arenaView = findNativeArenaView();
+    if (arenaView && typeof window.switchView === "function") {
+      const targetName = arenaView.id.replace(/^view-/, "");
+      window.switchView(targetName);
+      if (!arenaView.classList.contains("active")) {
+        document.querySelectorAll("[id^='view-']").forEach(v => v.classList.remove("active"));
+        arenaView.classList.add("active");
+      }
+    } else {
+      ensurePvpPageView();
+      document.querySelectorAll("[id^='view-']").forEach(v => v.classList.remove("active"));
+      document.getElementById("view-online-pvp")?.classList.add("active");
+    }
+
+    if (typeof playSfx === "function") playSfx("switch");
     try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch (_) {}
 
     publishMyProfile();
@@ -2285,54 +2304,34 @@
   }
 
   // =========================================================
-  // PART 7: トップバー「⚔️」ボタン配置 ＆ フック登録
+  // PART 7: トップバーの⚔️ボタン撤去 ＆ 既存アリーナタブへ統合
   // =========================================================
   function injectTopbarPvpButton() {
-    if (document.getElementById("btn-topbar-online-pvp")) {
-      refreshSocialDots();
-      return;
-    }
-
-    const rankBtn = document.getElementById("btn-topbar-all-rankings");
-    const homeBtn = document.getElementById("btn-topbar-go-home");
-    const refBtn = rankBtn || homeBtn || Array.from(document.querySelectorAll("button")).find(b => {
-      const rect = b.getBoundingClientRect();
-      return rect.width > 0 && rect.top <= 120 && rect.width <= 64;
-    });
-    const barGroup = refBtn?.parentElement;
-    if (!barGroup) return;
-
-    const pvpBtn = document.createElement("button");
-    pvpBtn.id = "btn-topbar-online-pvp";
-    pvpBtn.className = refBtn.className || "btn-xs";
-    pvpBtn.title = "オンライン対戦＆フレンド";
-    pvpBtn.textContent = "⚔️";
-    pvpBtn.style.cssText = "cursor:pointer;";
-    pvpBtn.onclick = (e) => {
-      if (e) e.stopPropagation();
-      openOnlinePvpPage("match");
-    };
-
-    if (rankBtn && rankBtn.parentElement === barGroup) rankBtn.after(pvpBtn);
-    else if (homeBtn && homeBtn.parentElement === barGroup) homeBtn.after(pvpBtn);
-    else barGroup.prepend(pvpBtn);
-
+    // トップバーの対戦ボタンは置かない（既存があれば削除）
+    document.getElementById("btn-topbar-online-pvp")?.remove();
     refreshSocialDots();
   }
 
   function refreshSocialDots() {
-    const btn = document.getElementById("btn-topbar-online-pvp");
-    if (!btn) return;
     const hasAlert = Object.keys(incomingReqs).length > 0 || Object.keys(incomingInvites).length > 0;
-    const old = btn.querySelector(":scope > .pvp-social-dot");
-    if (!hasAlert) { if (old) old.remove(); return; }
-    if (window.getComputedStyle(btn).position === "static") btn.style.position = "relative";
-    if (!old) {
-      const dot = document.createElement("span");
-      dot.className = "pvp-social-dot";
-      dot.style.cssText = "position:absolute; top:2px; right:2px; width:9px; height:9px; border-radius:50%; background:#ff2e4c; border:1.5px solid #fff; box-shadow:0 0 6px rgba(255,46,76,0.85); pointer-events:none; z-index:30;";
-      btn.appendChild(dot);
-    }
+    const arenaBtns = Array.from(document.querySelectorAll("button")).filter(btn => {
+      if (btn.closest("#view-arena, #view-online-pvp, #view-ranking-hub")) return false;
+      const oc = btn.getAttribute("onclick") || "";
+      const txt = (btn.textContent || "").trim();
+      return /switchView\(\s*['"]arena['"]\s*\)|openArena/i.test(oc) || txt.includes("アリーナ");
+    });
+
+    arenaBtns.forEach(btn => {
+      const old = btn.querySelector(":scope > .pvp-social-dot");
+      if (!hasAlert) { if (old) old.remove(); return; }
+      if (window.getComputedStyle(btn).position === "static") btn.style.position = "relative";
+      if (!old) {
+        const dot = document.createElement("span");
+        dot.className = "pvp-social-dot";
+        dot.style.cssText = "position:absolute; top:2px; right:2px; width:9px; height:9px; border-radius:50%; background:#ff2e4c; border:1.5px solid #fff; box-shadow:0 0 6px rgba(255,46,76,0.85); pointer-events:none; z-index:30;";
+        btn.appendChild(dot);
+      }
+    });
   }
 
   function installHooks() {
@@ -2345,11 +2344,31 @@
         }
         document.getElementById("view-online-pvp")?.classList.remove("active");
         const r = origSw.apply(this, arguments);
+
+        if (String(viewName || "").toLowerCase().includes("arena")) {
+          publishMyProfile();
+          pollSocialData();
+          renderPvpPage();
+          setTimeout(renderPvpPageIfVisible, 40);
+        }
         setTimeout(injectTopbarPvpButton, 40);
         return r;
       };
       window.switchView._pvpSocialHooked = true;
     }
+
+    // 元のアリーナ描画関数が走ってもオンライン対戦UIを維持
+    ["renderArenaView", "renderArena", "openArenaView"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._pvpSocialHooked) {
+        const orig = window[fnName];
+        window[fnName] = function() {
+          const r = orig.apply(this, arguments);
+          setTimeout(renderPvpPageIfVisible, 20);
+          return r;
+        };
+        window[fnName]._pvpSocialHooked = true;
+      }
+    });
 
     if (typeof window.renderTopBar === "function" && !window.renderTopBar._pvpSocialHooked) {
       const origTop = window.renderTopBar;
@@ -2373,8 +2392,8 @@
       }, 25000);
     }
 
-    ensurePvpPageView();
     injectTopbarPvpButton();
+    renderPvpPageIfVisible();
   }
 
   // グローバルハンドラ公開
