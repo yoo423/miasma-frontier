@@ -6291,15 +6291,16 @@
 })();
 
 // ---------------------------------------------------------
-// [FIX #027] 対人「おまかせ24枚編成」表記修正 ＆ ランキング「通算／シーズン別」切替
+// [FIX #027] ランキング「通算／各シーズン別」切替（安定版）＆ ホームボイス枠ズレ補正
 // ---------------------------------------------------------
-(function fix027_DeckLabelAndSeasonRanking() {
-  if (window._hf027Loaded) return;
-  window._hf027Loaded = true;
+(function fix027_SeasonRankingAndVoiceLayout() {
+  if (window._hf027V2Loaded) return;
+  window._hf027V2Loaded = true;
 
   let rankingMode = "all"; // "all" | "season"
-  let seasonCache = { key: "", fetchedAt: 0, list: [] };
-  let lastSeasonSubmitAt = 0;
+  let selectedSeasonKey = "";
+  let allSeasonsData = null;
+  let lastFetchAt = 0;
 
   function esc(s) {
     if (typeof escapeHtml === "function") return escapeHtml(s);
@@ -6308,20 +6309,18 @@
     }[c]));
   }
 
-  function getSeasonInfo() {
+  function getCurrentSeasonKey() {
     const now = new Date();
-    const y = now.getFullYear();
-    const m = now.getMonth() + 1;
-    return {
-      key: `${y}-${String(m).padStart(2, "0")}`,
-      label: `${y}年${m}月シーズン`
-    };
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  }
+
+  function formatSeasonLabel(key) {
+    const m = String(key || "").match(/^(\d{4})-(\d{2})$/);
+    return m ? `${m[1]}年${Number(m[2])}月シーズン` : String(key || "");
   }
 
   function getFirebaseBaseUrl() {
-    const raw = window.MF_FIREBASE_DB_URL
-      || localStorage.getItem("mf_dot_firebase_url_v1")
-      || "";
+    const raw = window.MF_FIREBASE_DB_URL || localStorage.getItem("mf_dot_firebase_url_v1") || "";
     return String(raw).replace(/\/+$/, "");
   }
 
@@ -6334,20 +6333,28 @@
   }
 
   // =========================================================
-  // 1. 対人戦「おまかせ34枚編成」→「おまかせ24枚編成」表記修正
+  // 1. ホーム画面：ボイス吹き出しと「秘書官変更」ボタンの重なり補正
   // =========================================================
-  function fixPvpAutoDeckLabel() {
-    const root = document.getElementById("mf-online-pvp-container") || document.getElementById("view-online-pvp");
-    if (!root || root.offsetParent === null) return;
-    root.querySelectorAll("button").forEach(btn => {
-      if ((btn.textContent || "").includes("おまかせ34枚編成")) {
-        btn.textContent = btn.textContent.replace(/おまかせ34枚編成/g, "おまかせ24枚編成");
+  function ensureVoiceLayoutStyle() {
+    if (document.getElementById("hf027-voice-fix-style")) return;
+    const st = document.createElement("style");
+    st.id = "hf027-voice-fix-style";
+    st.textContent = `
+      #view-home .secretary-dialogue,
+      #view-home .home-voice-box,
+      #view-home .voice-bubble,
+      #view-home [id*="voice-box"],
+      #view-home [id*="secretary-msg"] {
+        position: relative !important;
+        z-index: 15 !important;
+        margin-top: 8px !important;
       }
-    });
+    `;
+    document.head.appendChild(st);
   }
 
   // =========================================================
-  // 2. ランキング：通算／シーズン別 切替 ＆ Firebase自動同期
+  // 2. ランキング：通算／各シーズン別 切替（チカチカ無し・戻るボタン維持）
   // =========================================================
   function calcMySeasonPayload() {
     const s = typeof state !== "undefined" && state ? state : {};
@@ -6355,98 +6362,91 @@
     const partyPower = typeof window.calcPartyPower === "function"
       ? Math.round(Number(window.calcPartyPower() || 0))
       : Math.round(Number(s.bestPower || 0));
-    const rp = Number(pvp.rp ?? 1000);
-    const wins = Number(pvp.wins || 0);
-    const tower = Number(s.towerBestFloor || s.bestTowerFloor || 0);
-    const raid = Number(s.raidBestDamage || s.bestRaidDamage || 0);
     return {
       uid: getMyUidSafe(),
       name: getMyNameSafe(),
-      rp,
-      wins,
+      rp: Number(pvp.rp ?? 1000),
+      wins: Number(pvp.wins || 0),
       power: partyPower,
-      tower,
-      raid,
       updatedAt: Date.now()
     };
   }
 
-  async function syncMySeasonScore(force = false) {
+  async function syncAndFetchAllSeasons(force = false) {
+    const curKey = getCurrentSeasonKey();
     const baseUrl = getFirebaseBaseUrl();
     const uid = getMyUidSafe();
-    if (!baseUrl || !uid) return;
-    if (!force && Date.now() - lastSeasonSubmitAt < 45000) return;
-    lastSeasonSubmitAt = Date.now();
 
-    const { key } = getSeasonInfo();
-    const payload = calcMySeasonPayload();
-    try {
-      await fetch(`${baseUrl}/seasonRankings/${encodeURIComponent(key)}/${encodeURIComponent(uid)}.json`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-    } catch (_) {}
-  }
-
-  async function fetchSeasonRankingList(force = false) {
-    const { key } = getSeasonInfo();
-    if (!force && seasonCache.key === key && Date.now() - seasonCache.fetchedAt < 25000) {
-      return seasonCache.list;
+    if (baseUrl && uid && (force || !allSeasonsData)) {
+      try {
+        await fetch(`${baseUrl}/seasonRankings/${encodeURIComponent(curKey)}/${encodeURIComponent(uid)}.json`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(calcMySeasonPayload())
+        });
+      } catch (_) {}
     }
-    const baseUrl = getFirebaseBaseUrl();
-    if (!baseUrl) return [];
+
+    if (!force && allSeasonsData && Date.now() - lastFetchAt < 30000) {
+      return allSeasonsData;
+    }
+
+    if (!baseUrl) return { [curKey]: { [uid || "me"]: calcMySeasonPayload() } };
+
     try {
-      const res = await fetch(`${baseUrl}/seasonRankings/${encodeURIComponent(key)}.json`);
-      if (!res.ok) return seasonCache.list;
-      const data = await res.json();
-      const arr = data && typeof data === "object"
-        ? Object.values(data).filter(x => x && typeof x === "object" && x.name)
-        : [];
-      arr.sort((a, b) => (Number(b.rp || 0) - Number(a.rp || 0)) || (Number(b.power || 0) - Number(a.power || 0)));
-      seasonCache = { key, fetchedAt: Date.now(), list: arr };
-      return arr;
+      const res = await fetch(`${baseUrl}/seasonRankings.json`);
+      const data = res.ok ? await res.json() : null;
+      allSeasonsData = (data && typeof data === "object") ? data : {};
+      if (!allSeasonsData[curKey]) allSeasonsData[curKey] = {};
+      if (uid && !allSeasonsData[curKey][uid]) {
+        allSeasonsData[curKey][uid] = calcMySeasonPayload();
+      }
+      lastFetchAt = Date.now();
+      return allSeasonsData;
     } catch (_) {
-      return seasonCache.list;
+      return allSeasonsData || { [curKey]: {} };
     }
   }
 
-  function findVisibleRankingRoot() {
-    const directIds = ["view-ranking", "view-online-ranking", "view-leaderboard", "modal-ranking"];
+  function findVisibleRankingContainer() {
+    const directIds = ["view-ranking", "view-online-ranking", "view-leaderboard"];
     for (const id of directIds) {
       const el = document.getElementById(id);
-      if (el && (el.classList.contains("active") || el.offsetParent !== null)) {
-        return el.querySelector(".modal-box") || el;
-      }
+      if (el && (el.classList.contains("active") || el.offsetParent !== null)) return el;
     }
-    return Array.from(document.querySelectorAll("[id^='view-'], .modal-overlay.active .modal-box")).find(el => {
+    return Array.from(document.querySelectorAll("[id^='view-']")).find(el => {
       if (el.offsetParent === null) return false;
-      if (el.id && /battle|pvp|deck|card_dex|chars|gacha|home|wiki/i.test(el.id)) return false;
-      const head = (el.querySelector("h2, h3, strong")?.textContent || "") + " " + (el.textContent || "").slice(0, 120);
+      if (/battle|pvp|deck|card_dex|chars|gacha|home|wiki/i.test(el.id || "")) return false;
+      const head = (el.querySelector("h2, h3, strong")?.textContent || "") + " " + (el.textContent || "").slice(0, 100);
       return /ランキング|順位表|リーダーボード/.test(head);
     }) || null;
   }
 
-  async function renderSeasonPanel(panelEl) {
-    const { label } = getSeasonInfo();
+  async function renderSeasonRankingContent(panelEl) {
+    const curKey = getCurrentSeasonKey();
+    if (!selectedSeasonKey) selectedSeasonKey = curKey;
+
+    panelEl.innerHTML = `<div style="text-align:center; padding:14px; font-size:11.5px; color:var(--muted);">🗓️ シーズンデータを読み込み中……</div>`;
+
+    const allData = await syncAndFetchAllSeasons(false);
+    const seasonKeys = Array.from(new Set([curKey, ...Object.keys(allData || {})])).sort().reverse();
+    if (!seasonKeys.includes(selectedSeasonKey)) selectedSeasonKey = seasonKeys[0];
+
+    const rawMap = allData?.[selectedSeasonKey] || {};
+    const list = Object.values(rawMap)
+      .filter(x => x && typeof x === "object" && x.name)
+      .sort((a, b) => (Number(b.rp || 0) - Number(a.rp || 0)) || (Number(b.power || 0) - Number(a.power || 0)));
+
     const myUid = getMyUidSafe();
-    panelEl.innerHTML = `<div style="text-align:center; padding:14px; font-size:11.5px; color:var(--muted);">🗓️ ${esc(label)} を読み込み中……</div>`;
-
-    await syncMySeasonScore(true);
-    const list = await fetchSeasonRankingList(true);
-
-    if (!list.length) {
-      panelEl.innerHTML = `
-        <div class="card" style="padding:12px; text-align:center; background:var(--surface-sub);">
-          <div style="font-size:12px; font-weight:900; margin-bottom:4px;">🗓️ ${esc(label)}</div>
-          <div style="font-size:11px; color:var(--muted);">まだ今シーズンの記録がありません。対戦や討伐を行うと自動で登録されます！</div>
-        </div>
-      `;
-      return;
-    }
-
     const myRankIdx = list.findIndex(r => String(r.uid) === myUid);
-    const rowsHtml = list.slice(0, 30).map((r, i) => {
+
+    const optionsHtml = seasonKeys.map(k => `
+      <option value="${esc(k)}" ${k === selectedSeasonKey ? "selected" : ""}>
+        ${esc(formatSeasonLabel(k))}${k === curKey ? "（開催中）" : ""}
+      </option>
+    `).join("");
+
+    const rowsHtml = list.length > 0 ? list.slice(0, 30).map((r, i) => {
       const isMe = String(r.uid) === myUid;
       const medal = i === 0 ? "🥇" : i === 1 ? "🥈" : i === 2 ? "🥉" : `${i + 1}位`;
       return `
@@ -6463,99 +6463,113 @@
           </div>
         </div>
       `;
-    }).join("");
+    }).join("") : `<div style="text-align:center; padding:12px; font-size:11px; color:var(--muted);">このシーズンの記録はまだありません。</div>`;
 
     panelEl.innerHTML = `
-      <div class="card" style="padding:10px; text-align:left;">
-        <div class="top-row" style="margin-bottom:7px;">
-          <strong style="font-size:12.5px;">🗓️ ${esc(label)}</strong>
-          <span class="tag" style="background:#18b88a; color:#fff;">${myRankIdx >= 0 ? `現在 ${myRankIdx + 1}位` : "集計中"}</span>
-        </div>
-        ${rowsHtml}
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:8px;">
+        <select id="hf027-season-select" style="flex:1; padding:6px 8px; border-radius:8px; border:1.5px solid var(--border); background:var(--surface); font-size:11.5px; font-weight:900;">
+          ${optionsHtml}
+        </select>
+        <span class="tag" style="background:#18b88a; color:#fff; flex-shrink:0;">${myRankIdx >= 0 ? `現在 ${myRankIdx + 1}位` : "集計中"}</span>
       </div>
+      ${rowsHtml}
     `;
+
+    panelEl.querySelector("#hf027-season-select")?.addEventListener("change", (e) => {
+      selectedSeasonKey = e.target.value;
+      playSfx?.("tap");
+      renderSeasonRankingContent(panelEl);
+    });
   }
 
-  function applyRankingModeVisibility(root) {
-    const bar = root.querySelector("#hf027-rank-mode-bar");
-    const seasonPanel = root.querySelector("#hf027-season-rank-panel");
-    if (!bar || !seasonPanel) return;
+  function applyRankingMode(container) {
+    const bar = container.querySelector("#hf027-rank-mode-bar");
+    const panel = container.querySelector("#hf027-season-rank-panel");
+    if (!bar || !panel) return;
 
     const btnAll = bar.querySelector("[data-mode='all']");
     const btnSeason = bar.querySelector("[data-mode='season']");
     if (btnAll) btnAll.className = `btn-xs ${rankingMode === "all" ? "btn-primary" : ""}`;
     if (btnSeason) btnSeason.className = `btn-xs ${rankingMode === "season" ? "btn-primary" : ""}`;
 
-    // bar と seasonPanel 以外の元ランキング要素を切替
-    Array.from(root.children).forEach(ch => {
-      if (ch === bar || ch === seasonPanel) return;
-      // タイトル＋「← 拠点へ」の最上部ヘッダーは常に残す
-      if (ch.classList.contains("top-row") || (ch.querySelector("button") && /拠点へ|閉じる/.test(ch.textContent || "") && (ch.textContent || "").length < 80)) {
+    // bar と panel より後ろにある元ランキングの要素だけを安全に切替（ヘッダーや「← 拠点へ」は絶対に隠さない）
+    let afterPanel = false;
+    Array.from(bar.parentElement.children).forEach(ch => {
+      if (ch === panel) {
+        afterPanel = true;
         return;
       }
+      if (!afterPanel) return;
       ch.style.display = rankingMode === "season" ? "none" : "";
     });
 
-    seasonPanel.style.display = rankingMode === "season" ? "block" : "none";
+    panel.style.display = rankingMode === "season" ? "block" : "none";
     if (rankingMode === "season") {
-      renderSeasonPanel(seasonPanel);
+      renderSeasonRankingContent(panel);
     }
   }
 
-  function syncRankingSeasonTabs() {
-    const root = findVisibleRankingRoot();
-    if (!root) return;
+  function mountRankingSeasonTabsOnce() {
+    const view = findVisibleRankingContainer();
+    if (!view) return;
+    if (view.querySelector("#hf027-rank-mode-bar")) return;
 
-    if (!root.querySelector("#hf027-rank-mode-bar")) {
-      const { label } = getSeasonInfo();
-      const bar = document.createElement("div");
-      bar.id = "hf027-rank-mode-bar";
-      bar.style.cssText = "display:grid; grid-template-columns:1fr 1fr; gap:6px; margin:8px 0;";
-      bar.innerHTML = `
-        <button data-mode="all" class="btn-xs btn-primary" style="padding:7px; font-size:11.5px;">🏆 通算ランキング</button>
-        <button data-mode="season" class="btn-xs" style="padding:7px; font-size:11.5px;">🗓️ ${esc(label)}</button>
-      `;
+    // ランキング本体カードの内側（タイトル＋「← 拠点へ」の直後）に差し込む
+    const headerRow = Array.from(view.querySelectorAll(".top-row")).find(r =>
+      /ランキング|順位|← 拠点へ/.test(r.textContent || "")
+    ) || view.querySelector(".top-row");
 
-      const seasonPanel = document.createElement("div");
-      seasonPanel.id = "hf027-season-rank-panel";
-      seasonPanel.style.display = "none";
+    const hostParent = headerRow?.parentElement || view.querySelector(".card") || view;
 
-      bar.querySelectorAll("button").forEach(b => {
-        b.addEventListener("click", () => {
-          rankingMode = b.dataset.mode || "all";
-          playSfx?.("tap");
-          applyRankingModeVisibility(root);
-        });
+    const bar = document.createElement("div");
+    bar.id = "hf027-rank-mode-bar";
+    bar.style.cssText = "display:grid; grid-template-columns:1fr 1fr; gap:6px; margin:8px 0;";
+    bar.innerHTML = `
+      <button data-mode="all" class="btn-xs btn-primary" style="padding:7px; font-size:11.5px;">🏆 通算ランキング</button>
+      <button data-mode="season" class="btn-xs" style="padding:7px; font-size:11.5px;">🗓️ シーズン別</button>
+    `;
+
+    const panel = document.createElement("div");
+    panel.id = "hf027-season-rank-panel";
+    panel.style.display = "none";
+
+    bar.querySelectorAll("button").forEach(b => {
+      b.addEventListener("click", () => {
+        rankingMode = b.dataset.mode || "all";
+        playSfx?.("tap");
+        applyRankingMode(view);
       });
+    });
 
-      const firstHeader = root.querySelector(":scope > .top-row, :scope > h2, :scope > h3");
-      if (firstHeader && firstHeader.nextSibling) {
-        root.insertBefore(bar, firstHeader.nextSibling);
-        root.insertBefore(seasonPanel, bar.nextSibling);
-      } else {
-        root.prepend(seasonPanel);
-        root.prepend(bar);
-      }
-      syncMySeasonScore(false);
+    if (headerRow && headerRow.parentElement === hostParent) {
+      headerRow.insertAdjacentElement("afterend", bar);
+      bar.insertAdjacentElement("afterend", panel);
+    } else {
+      hostParent.prepend(panel);
+      hostParent.prepend(bar);
     }
   }
 
   function installFix027() {
-    if (!window._hf027Timer) {
-      window._hf027Timer = setInterval(() => {
-        fixPvpAutoDeckLabel();
-        syncRankingSeasonTabs();
-      }, 300);
+    ensureVoiceLayoutStyle();
+
+    // switchView 実行時のみランキングタブを差し込む（setIntervalは使わない）
+    if (typeof window.switchView === "function" && !window.switchView._hf027V2Hooked) {
+      const orig = window.switchView;
+      const wrapped = function() {
+        const r = orig.apply(this, arguments);
+        setTimeout(mountRankingSeasonTabsOnce, 80);
+        return r;
+      };
+      wrapped._hf027V2Hooked = true;
+      window.switchView = wrapped;
+      try { switchView = wrapped; } catch (_) {}
     }
-    fixPvpAutoDeckLabel();
-    syncRankingSeasonTabs();
+
+    setTimeout(mountRankingSeasonTabsOnce, 200);
   }
 
-  const boot = () => {
-    installFix027();
-    setTimeout(installFix027, 500);
-  };
+  const boot = () => installFix027();
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();
- 
