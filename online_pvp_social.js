@@ -2059,14 +2059,22 @@
     return fighter;
   }
 
-  function detectCardType(c) {
-    const raw = String(c.type || c.role || c.category || "").toLowerCase();
-    const txt = `${c.name || ""} ${c.summary || ""} ${c.desc || ""}`;
-    if (raw.includes("break") || c.breakPower > 0 || c.stagger > 0 || /崩し|ブレイク|装甲破壊/.test(txt)) return "break";
-    if (raw.includes("def") || raw.includes("shield") || raw.includes("guard") || c.shield > 0 || /防壁|ガード|防御|反撃/.test(txt)) return "defense";
-    if (raw.includes("sup") || raw.includes("heal") || raw.includes("buff") || c.heal > 0 || /回復|支援|バフ|ドロー|AP/.test(txt)) return "support";
+    function detectCardType(card) {
+    if (!card) return "attack";
+    const t = String(card.type || "").toLowerCase();
+    // 1. カード定義の type を最優先（攻撃カードが崩し扱いになるのを防ぐ）
+    if (t === "attack" || t === "atk" || t === "ult") return "attack";
+    if (t === "break" || t === "brk") return "break";
+    if (t === "guard" || t === "defense" || t === "def" || t === "shield") return "defense";
+    if (t === "buff" || t === "heal" || t === "support" || t === "sup") return "support";
+
+    // 2. type 未定義カード用のフォールバック
+    if (card.guardBreakMult && card.guardBreakMult >= 1.5) return "break";
+    if (card.shield && !card.power) return "defense";
+    if ((card.healRatio || card.apGain || card.nextAtkMult > 1 || card.draw) && !card.power) return "support";
     return "attack";
   }
+
 
   function compileNormalizedPvpDeck(ruleMode) {
     const fixedCards = [];
