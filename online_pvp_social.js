@@ -1567,20 +1567,21 @@
   }
 
   function buildNormalizedCardStatsPreview(cardId, ruleMode = "standard") {
+    function buildNormalizedCardStatsPreview(cardId, ruleMode = "standard") {
     const base = window.MF_CARDS?.TACTIC_CARDS?.[cardId];
     if (!base) return null;
     const lv = ruleMode === "flat"
       ? 1
       : Math.max(1, Number(window.MF_CARDS?.getCardLevel?.(cardId) || state?.cardLevels?.[cardId] || 1));
     const lvBonus = lv <= 5 ? (lv - 1) * 0.04 : (0.16 + Math.min(0.10, Math.log2(lv - 4) * 0.03));
-    const isUr = String(base.rarity || "").toUpperCase() === "UR" || String(base.name || "").includes("【極】");
+    const isUr = !!(base.isUr || String(base.rarity || "").toUpperCase() === "UR" || String(base.name || "").includes("【極】"));
     const rarBonus = isUr ? 0.12 : (String(base.rarity || "").toUpperCase() === "SSR" ? 0.07 : 0.02);
 
     const type = detectCardType(base);
-    const cost = Math.max(0, Math.min(3, Math.round(Number(base.cost ?? base.ap ?? 1))));
+    const cost = Math.max(0, Math.min(5, Math.round(Number(base.cost ?? base.ap ?? 1))));
     const elem = normalizeCardElement(base, "fire");
     const multScale = 1 + lvBonus + rarBonus;
-    const costPowerBase = [0.68, 1.08, 1.52, 1.98][cost] || 1.1;
+    const costPowerBase = [0.68, 1.08, 1.52, 1.98, 2.55, 3.15][cost] || 1.1;
 
     return {
       id: cardId,
@@ -1593,15 +1594,16 @@
       power: type === "attack"
         ? Number((costPowerBase * multScale).toFixed(2))
         : (type === "break" ? Number((costPowerBase * 0.78 * multScale).toFixed(2)) : 0),
-      breakMult: type === "break" ? 2.4 : 1.0,
+      breakMult: type === "break" ? Number(base.guardBreakMult || 2.4) : 1.0,
       shield: type === "defense" ? Math.round((1050 + cost * 580) * multScale) : 0,
       heal: type === "support" ? Math.round((900 + cost * 480) * multScale) : (type === "defense" ? Math.round(350 * multScale) : 0),
       buff: type === "support" ? Number((0.20 + cost * 0.08).toFixed(2)) : 0,
-      apGain: (type === "support" && cost === 0) ? 1 : 0,
+      apGain: Number(base.apGain || ((type === "support" && cost === 0) ? 1 : 0)),
       icon: base.icon || (type === "break" ? "💥" : type === "defense" ? "🛡️" : type === "support" ? "💚" : (ELEM_META[elem]?.icon || "⚔️")),
       desc: base.desc || base.summary || base.text || ""
     };
   }
+
 
   function openBattleHandCardInspect(handIdx) {
     if (!activeRoomData) return;
