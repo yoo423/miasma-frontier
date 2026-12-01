@@ -4076,7 +4076,7 @@
 })();
 
 // ---------------------------------------------------------
-// [FIX #020] キャラ／主人公画像の全画面同期 ＆ 破損画像の自動修復
+// [FIX #020] キャラ／主人公画像の全画面同期 ＆ 破損修復・フォールバック重なり解消
 // ---------------------------------------------------------
 (function fix020_CharImageSyncAndRepair() {
   if (window._hf020Loaded) return;
@@ -4094,41 +4094,62 @@
     return m ? m[1] : "";
   }
 
-  function findWorkingProtagonistCandidates() {
+  function detectProtagonistGender(rawSrc = "") {
+    if (/_f(?:_|\.|\/|$)/i.test(rawSrc)) return "f";
+    if (/_m(?:_|\.|\/|$)/i.test(rawSrc)) return "m";
+    const s = typeof state !== "undefined" && state ? state : {};
+    const hints = [
+      s.protagonistAvatar, s.protagonistImg, s.protagonistLook, s.avatarId,
+      s.protagonistGender, s.playerGender, s.gender, s.avatarGender
+    ].filter(Boolean).map(v => String(v).toLowerCase()).join(" ");
+    if (/\bfemale\b|\bwoman\b|_f(?:_|\b)|^f$/.test(hints)) return "f";
+    if (/\bmale\b|\bman\b|_m(?:_|\b)|^m$/.test(hints)) return "m";
+    const ch = typeof window.getCharProfile === "function" ? window.getCharProfile("protagonist") : window.MF_DATA?.CHARACTERS?.protagonist;
+    if (ch?.image && /_f(?:_|\.)/i.test(ch.image)) return "f";
+    return "m";
+  }
+
+  function findWorkingProtagonistCandidates(preferGender = "m") {
     const out = [];
     const v = getImgVer();
     const pushUnique = (u) => { if (u && !out.includes(u)) out.push(u); };
+    const g = preferGender === "f" ? "f" : "m";
+    const otherG = g === "f" ? "m" : "f";
+    const s = typeof state !== "undefined" && state ? state : {};
+    const style = String(s.protagonistStyle || s.avatarStyle || "cool").toLowerCase();
 
-    // 1. すでに本体側で解決済みの主人公画像を最優先
-    if (window.MF_RESOLVED_IMG_SRC && typeof window.MF_RESOLVED_IMG_SRC === "object") {
-      Object.entries(window.MF_RESOLVED_IMG_SRC).forEach(([k, val]) => {
-        if (/protagonist|captain|commander|hero/i.test(k) && val) pushUnique(val);
-      });
-    }
-
-    // 2. 現在のページ上で正常表示できている主人公系 img を最優先参照
-    document.querySelectorAll("img").forEach(im => {
-      const s = im.getAttribute("src") || "";
-      if (/protagonist/i.test(s) && im.complete && im.naturalWidth > 0) pushUnique(s);
+    // 1. 解決済みキャッシュから同じ性別の主人公画像を最優先
+    const resolved = window.MF_RESOLVED_IMG_SRC || {};
+    Object.entries(resolved).forEach(([k, val]) => {
+      if (new RegExp(`protagonist_${g}`, "i").test(k) && val) pushUnique(val);
     });
 
-    // 3. state 内の主人公見た目・性別設定から候補生成
-    const gender = String(state?.protagonistGender || state?.gender || state?.avatarGender || "m").toLowerCase();
-    const style = String(state?.protagonistStyle || state?.avatarStyle || "cool").toLowerCase();
-    const gShort = gender.startsWith("f") ? "f" : "m";
-    const bases = [
-      `assets/protagonist_${gShort}_${style}`,
-      `assets/protagonist_${gShort}_cool`,
-      `assets/protagonist_${gShort}_cute`,
-      `assets/protagonist_${gShort}`,
-      "assets/protagonist_m_cool",
-      "assets/protagonist_f_cool",
+    // 2. ページ上で正常表示中の同じ性別の主人公画像を参照
+    document.querySelectorAll("img").forEach(im => {
+      const src = im.getAttribute("src") || "";
+      if (new RegExp(`protagonist_${g}`, "i").test(src) && im.complete && im.naturalWidth > 0) {
+        pushUnique(src);
+      }
+    });
+
+    // 3. 同じ性別のファイル候補（拡張子違い含む）
+    const primaryBases = [
+      `assets/protagonist_${g}_${style}`,
+      `assets/protagonist_${g}_cool`,
+      `assets/protagonist_${g}_cute`,
+      `assets/protagonist_${g}_gentle`,
+      `assets/protagonist_${g}_hot`,
+      `assets/protagonist_${g}`,
       "assets/protagonist"
     ];
-    bases.forEach(b => {
-      pushUnique(`${b}.png?v=${v}`);
-      pushUnique(`${b}.jpg?v=${v}`);
-      pushUnique(`${b}.webp?v=${v}`);
+    primaryBases.forEach(b => {
+      if (resolved[b]) pushUnique(resolved[b]);
+      [".png", ".jpg", ".webp", ".jpeg"].forEach(ext => pushUnique(`${b}${ext}?v=${v}`));
+    });
+
+    // 4. 最終フォールバック（別性別キャッシュ）
+    Object.entries(resolved).forEach(([k, val]) => {
+      if (new RegExp(`protagonist_${otherG}`, "i").test(k) && val) pushUnique(val);
     });
     return out;
   }
@@ -4142,25 +4163,19 @@
     const ch = (typeof window.getCharProfile === "function" ? window.getCharProfile(id) : null) ||
       window.MF_DATA?.CHARACTERS?.[id] || null;
 
-    // 1. 本体の MF_SPRITES.portraitHTML が返す実URLを優先同期
-    if (ch && typeof window.MF_SPRITES?.portraitHTML === "function") {
-      try {
-        const html = window.MF_SPRITES.portraitHTML(ch, "thumb");
-        const src = extractSrcFromHtml(html);
-        if (src) {
-          resolvedMap[id] = src;
-          return src;
-        }
-      } catch (_) {}
-    }
-
-    // 2. 主人公は解決済みキャッシュを探索
     if (id === "protagonist") {
-      const cands = findWorkingProtagonistCandidates();
+      const g = detectProtagonistGender(ch?.image || "");
+      const cands = findWorkingProtagonistCandidates(g);
       if (cands.length > 0) return cands[0];
     }
 
-    // 3. キャラ定義＆解決済みマップ
+    if (ch && typeof window.MF_SPRITES?.portraitHTML === "function") {
+      try {
+        const src = extractSrcFromHtml(window.MF_SPRITES.portraitHTML(ch, "thumb"));
+        if (src) { resolvedMap[id] = src; return src; }
+      } catch (_) {}
+    }
+
     if (ch?.image) return ch.image;
     const base = `assets/${id}`;
     if (window.MF_RESOLVED_IMG_SRC?.[base]) return window.MF_RESOLVED_IMG_SRC[base];
@@ -4176,18 +4191,45 @@
     const list = [];
     const add = (u) => { if (u && u !== rawSrc && !list.includes(u)) list.push(u); };
 
-    if (isProtag) {
-      findWorkingProtagonistCandidates().forEach(add);
-    }
-
-    // 拡張子バリエーション（.png / .webp / .jpg / .jpeg）を自動試行
+    // 最優先：元ファイル名そのままの解決済みキャッシュ＆拡張子違い
     const clean = rawSrc.split("?")[0];
     const query = rawSrc.includes("?") ? "?" + rawSrc.split("?")[1] : `?v=${getImgVer()}`;
     const noExt = clean.replace(/\.(png|jpe?g|webp|gif)$/i, "");
     if (noExt && noExt.includes("assets/")) {
+      if (window.MF_RESOLVED_IMG_SRC?.[noExt]) add(window.MF_RESOLVED_IMG_SRC[noExt]);
       [".png", ".webp", ".jpg", ".jpeg"].forEach(ext => add(`${noExt}${ext}${query}`));
     }
+
+    // 次に主人公用の性別一致候補
+    if (isProtag) {
+      const g = detectProtagonistGender(rawSrc);
+      findWorkingProtagonistCandidates(g).forEach(add);
+    }
+
     return list;
+  }
+
+  // 画像が正常表示できたら、隣に残っている絵文字フォールバック枠を隠して1枚に揃える
+  function hideFallbackSiblingsForLoadedImg(img) {
+    if (!img || !img.parentElement) return;
+    img.style.removeProperty("display");
+
+    const parent = img.parentElement;
+    parent.classList.remove("img-failed", "img-error", "no-img", "is-fallback");
+
+    Array.from(parent.children).forEach(sib => {
+      if (sib === img) return;
+      if (sib.tagName === "IMG" || sib.querySelector("img")) return;
+      const cs = window.getComputedStyle(sib);
+      // 絶対配置のラベル・バッジ類（IDカード下の名前帯など）は消さない
+      if (cs.position === "absolute" || cs.position === "fixed") return;
+      const cls = String(sib.className || "").toLowerCase();
+      const txt = (sib.textContent || "").trim();
+      const looksFallback = /fallback|emoji|placeholder|avatar|sprite/.test(cls) || txt.length <= 24;
+      if (looksFallback) {
+        sib.style.display = "none";
+      }
+    });
   }
 
   function repairBrokenImg(img) {
@@ -4207,7 +4249,6 @@
       return;
     }
 
-    // 全候補NGなら壊れアイコン＆altテキストが出ないよう綺麗に非表示化（フォールバック絵文字のみ見せる）
     img.dataset.hf020Fixed = "1";
     img.style.display = "none";
     if (img.nextElementSibling && img.nextElementSibling.style.display === "none") {
@@ -4217,6 +4258,8 @@
 
   function recordLoadedImg(img) {
     if (!img || !img.complete || img.naturalWidth <= 0) return;
+    hideFallbackSiblingsForLoadedImg(img);
+
     const src = img.getAttribute("src") || "";
     if (!src) return;
     const m = src.match(/assets\/([^/.?]+)/i);
@@ -4226,8 +4269,10 @@
     window.MF_RESOLVED_IMG_SRC[`assets/${key}`] = src;
 
     if (/^protagonist/i.test(key)) {
-      resolvedMap.protagonist = src;
-      window.MF_RESOLVED_IMG_SRC["assets/protagonist_m_cool"] = src;
+      const wantG = detectProtagonistGender();
+      if (new RegExp(`protagonist_${wantG}`, "i").test(key) || !resolvedMap.protagonist) {
+        resolvedMap.protagonist = src;
+      }
     } else {
       resolvedMap[key] = src;
     }
@@ -4244,15 +4289,11 @@
 
   function installFix020() {
     window.addEventListener("error", e => {
-      if (e.target && e.target.tagName === "IMG") {
-        repairBrokenImg(e.target);
-      }
+      if (e.target && e.target.tagName === "IMG") repairBrokenImg(e.target);
     }, true);
 
     window.addEventListener("load", e => {
-      if (e.target && e.target.tagName === "IMG") {
-        recordLoadedImg(e.target);
-      }
+      if (e.target && e.target.tagName === "IMG") recordLoadedImg(e.target);
     }, true);
 
     let t = null;
