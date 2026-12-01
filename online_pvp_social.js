@@ -1647,8 +1647,7 @@
     playSfx?.("tap");
   }
 
-  function openPvpCardDetail(cardId) {
-    function closePvpInspectModalSafe() {
+  function closePvpInspectModalSafe() {
     const modal = document.getElementById("modal-pvp-inspect");
     if (!modal) return;
     modal.classList.remove("active");
