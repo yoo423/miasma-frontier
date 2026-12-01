@@ -4522,3 +4522,398 @@
 
   setInterval(syncAudioStateTick, 200);
 })();
+
+// ---------------------------------------------------------
+// [FIX #022] 対人戦中の最上部ヘッダー非表示 ＆ ランク戦切断ペナルティ
+// ---------------------------------------------------------
+(function fix022_PvpHeaderHideAndDisconnectPenalty() {
+  if (window._hf022Loaded) return;
+  window._hf022Loaded = true;
+
+  const LS_ACTIVE_RANK = "mf_pvp_active_rank_match_v1";
+  const LS_PENALTY_STATE = "mf_pvp_disconnect_penalty_v1";
+  const PENALTY_RP = 35;
+  const BAN_MINUTES_STEPS = [3, 5, 10]; // 連続切断ごとの制限時間（分）
+
+  let currentRankSession = null;
+  let lastHeaderHidden = false;
+  let hiddenHeaderEl = null;
+
+  function readJsonLS(key, fallback = null) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function writeJsonLS(key, val) {
+    try {
+      if (val == null) localStorage.removeItem(key);
+      else localStorage.setItem(key, JSON.stringify(val));
+    } catch (_) {}
+  }
+
+  function getPenaltyState() {
+    const s = readJsonLS(LS_PENALTY_STATE, null);
+    return s && typeof s === "object"
+      ? { streak: Number(s.streak || 0), banUntil: Number(s.banUntil || 0), totalDc: Number(s.totalDc || 0) }
+      : { streak: 0, banUntil: 0, totalDc: 0 };
+  }
+
+  function savePenaltyState(st) {
+    writeJsonLS(LS_PENALTY_STATE, st);
+  }
+
+  function formatRemain(ms) {
+    const totalSec = Math.max(1, Math.ceil(ms / 1000));
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return m > 0 ? `${m}分${String(s).padStart(2, "0")}秒` : `${s}秒`;
+  }
+
+  // =========================================================
+  // 1. 対人戦バトル画面中の最上部ヘッダー非表示
+  // =========================================================
+  function ensureHideHeaderStyle() {
+    if (document.getElementById("hf022-style")) return;
+    const st = document.createElement("style");
+    st.id = "hf022-style";
+    st.textContent = `
+      .hf022-header-hidden {
+        display: none !important;
+      }
+      body.hf022-in-pvp-battle #top-bar,
+      body.hf022-in-pvp-battle #topbar,
+      body.hf022-in-pvp-battle .top-bar,
+      body.hf022-in-pvp-battle .topbar {
+        display: none !important;
+      }
+      #hf022-dc-ban-banner {
+        padding: 8px 10px;
+        margin-bottom: 8px;
+        border-radius: 9px;
+        border: 1.5px solid #ef4444;
+        background: rgba(239, 68, 68, 0.14);
+        color: #dc2626;
+        font-size: 11px;
+        font-weight: 900;
+        text-align: left;
+        line-height: 1.45;
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  function findTopHeaderElement() {
+    if (hiddenHeaderEl && hiddenHeaderEl.isConnected) return hiddenHeaderEl;
+    const direct = document.querySelector("#top-bar, #topbar, .top-bar, .topbar, header.app-header, header");
+    if (direct && !direct.closest("#view-online-pvp, #mf-online-pvp-container")) {
+      return direct;
+    }
+    const candidates = Array.from(document.querySelectorAll("body > *, body > * > *"));
+    for (const el of candidates) {
+      if (!el || el.nodeType !== 1) continue;
+      if (el.id && /^view-/i.test(el.id)) continue;
+      if (el.querySelector && el.querySelector("[id^='view-'], .pvp-arena-shell")) continue;
+      const txt = el.textContent || "";
+      if (!txt.includes("開拓Lv")) continue;
+      if (!(txt.includes("枚") || txt.includes("予備") || /\/\d+/.test(txt))) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.top < 120 && rect.height > 40 && rect.height < 230) {
+        return el;
+      }
+    }
+    return null;
+  }
+
+  function isPvpBattleScreenVisible() {
+    if (document.getElementById("pvp-vs-intro-overlay")) return true;
+    const shell = document.querySelector(".pvp-arena-shell");
+    return !!(shell && shell.offsetParent !== null);
+  }
+
+  function syncTopHeaderVisibility() {
+    const inBattle = isPvpBattleScreenVisible();
+    if (inBattle !== lastHeaderHidden) {
+      lastHeaderHidden = inBattle;
+      document.body.classList.toggle("hf022-in-pvp-battle", inBattle);
+      const hdr = findTopHeaderElement();
+      if (hdr) {
+        hiddenHeaderEl = hdr;
+        hdr.classList.toggle("hf022-header-hidden", inBattle);
+      }
+    } else if (inBattle) {
+      const hdr = findTopHeaderElement();
+      if (hdr && !hdr.classList.contains("hf022-header-hidden")) {
+        hiddenHeaderEl = hdr;
+        hdr.classList.add("hf022-header-hidden");
+      }
+    }
+  }
+
+  // =========================================================
+  // 2. ランク戦の進行追跡 ＆ 切断検知・ペナルティ適用
+  // =========================================================
+  function getMyUidSafe() {
+    return String(state?.onlineRankingUid || "");
+  }
+
+  function clearActiveRankMatch(completedCleanly = false) {
+    currentRankSession = null;
+    writeJsonLS(LS_ACTIVE_RANK, null);
+    if (completedCleanly) {
+      const p = getPenaltyState();
+      if (p.streak > 0) {
+        p.streak = 0;
+        savePenaltyState(p);
+      }
+    }
+  }
+
+  function trackRoomSnapshot(room, reqUrl) {
+    if (!room || typeof room !== "object") return;
+    const myUid = getMyUidSafe();
+    if (!myUid) return;
+
+    const urlMatch = String(reqUrl || "").match(/^(https:\/\/[^/]+)\/pvpRooms\/([^/?]+)\.json/i);
+    const baseUrl = urlMatch ? urlMatch[1] : (window.MF_FIREBASE_DB_URL || localStorage.getItem("mf_dot_firebase_url_v1") || "").replace(/\/+$/, "");
+    const roomId = room.roomId || (urlMatch ? decodeURIComponent(urlMatch[2]) : "");
+    if (!roomId) return;
+
+    const isRank = room.mode === "rank" || String(roomId).startsWith("rank_");
+    if (!isRank) return;
+
+    const isParticipant = String(room.hostUid) === myUid || String(room.guestUid) === myUid;
+    if (!isParticipant && currentRankSession?.roomId !== roomId) return;
+
+    if (room.phase === "finished") {
+      if (currentRankSession?.roomId === roomId || readJsonLS(LS_ACTIVE_RANK)?.roomId === roomId) {
+        clearActiveRankMatch(true);
+      }
+      return;
+    }
+
+    if (room.phase === "select") {
+      const isHost = String(room.hostUid) === myUid;
+      const foeUid = isHost ? String(room.guestUid || "") : String(room.hostUid || "");
+      const foeName = isHost ? (room.guestState?.name || "対戦相手") : (room.hostState?.name || "対戦相手");
+      const myName = isHost ? (room.hostState?.name || "相手") : (room.guestState?.name || "相手");
+      currentRankSession = {
+        roomId,
+        baseUrl,
+        myUid,
+        myName,
+        foeUid,
+        foeName,
+        startedAt: currentRankSession?.roomId === roomId ? currentRankSession.startedAt : Date.now()
+      };
+      writeJsonLS(LS_ACTIVE_RANK, currentRankSession);
+    }
+  }
+
+  function sendDisconnectForfeitToRoom(sess) {
+    if (!sess || !sess.baseUrl || !sess.roomId || !sess.foeUid) return;
+    const url = `${sess.baseUrl}/pvpRooms/${encodeURIComponent(sess.roomId)}.json`;
+    const body = JSON.stringify({
+      phase: "finished",
+      winnerUid: sess.foeUid,
+      disconnectedUid: sess.myUid,
+      lastTurnLogs: [`⚠️ ${sess.myName || "対戦相手"}が切断したため、${sess.foeName || "あなた"}の不戦勝となりました！`]
+    });
+    try {
+      const origFetch = window._hf022OrigFetch || window.fetch;
+      origFetch(url, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body,
+        keepalive: true
+      }).catch(() => {});
+    } catch (_) {}
+  }
+
+  function applyPendingDisconnectPenalty() {
+    const pending = readJsonLS(LS_ACTIVE_RANK, null);
+    if (!pending || !pending.roomId) return;
+    if (typeof state === "undefined" || !state) return;
+
+    // 進行中フラグを即消費して二重減点を防止
+    writeJsonLS(LS_ACTIVE_RANK, null);
+    currentRankSession = null;
+
+    // 念のため相手側ルームへも不戦勝を確定通知
+    sendDisconnectForfeitToRoom(pending);
+
+    // 戦績・RPへ切断ペナルティを反映
+    state.onlinePvp = state.onlinePvp || {};
+    const prevRp = Number(state.onlinePvp.rp ?? 1000);
+    const nextRp = Math.max(0, prevRp - PENALTY_RP);
+    state.onlinePvp.rp = nextRp;
+    state.onlinePvp.losses = Number(state.onlinePvp.losses || 0) + 1;
+    state.onlinePvp.winStreak = 0;
+
+    if (state.pvpCareer && typeof state.pvpCareer === "object") {
+      state.pvpCareer.losses = Number(state.pvpCareer.losses || 0) + 1;
+      state.pvpCareer.currentStreak = 0;
+    }
+
+    const p = getPenaltyState();
+    p.streak += 1;
+    p.totalDc += 1;
+    const banMin = BAN_MINUTES_STEPS[Math.min(p.streak - 1, BAN_MINUTES_STEPS.length - 1)];
+    p.banUntil = Date.now() + banMin * 60 * 1000;
+    savePenaltyState(p);
+
+    if (typeof saveGame === "function") try { saveGame(); } catch (_) {}
+    window.MF_PVP_SOCIAL?.publishMyProfile?.();
+
+    setTimeout(() => {
+      const msg = `⚠️ 前回のランク戦切断ペナルティ：RP -${PENALTY_RP}（現在 ${nextRp}）／ ランク戦 ${banMin}分間制限`;
+      if (typeof showToast === "function") showToast(msg);
+      renderBanBannerInLobby();
+    }, 900);
+  }
+
+  function renderBanBannerInLobby() {
+    const container = document.getElementById("mf-online-pvp-container") || document.getElementById("view-online-pvp");
+    if (!container || container.offsetParent === null) return;
+    if (isPvpBattleScreenVisible()) return;
+
+    const p = getPenaltyState();
+    const remain = p.banUntil - Date.now();
+    const old = document.getElementById("hf022-dc-ban-banner");
+
+    const rankBtn = Array.from(container.querySelectorAll("button")).find(b =>
+      (b.getAttribute("onclick") || "").includes("pvpStartRankMatch") ||
+      (b.textContent || "").includes("ランク戦マッチング開始")
+    );
+
+    if (remain <= 0) {
+      if (old) old.remove();
+      if (rankBtn && rankBtn.dataset.hf022Locked === "1") {
+        rankBtn.disabled = false;
+        rankBtn.style.opacity = "";
+        rankBtn.dataset.hf022Locked = "";
+      }
+      return;
+    }
+
+    if (rankBtn) {
+      rankBtn.disabled = true;
+      rankBtn.style.opacity = "0.55";
+      rankBtn.dataset.hf022Locked = "1";
+
+      let banner = old;
+      if (!banner) {
+        banner = document.createElement("div");
+        banner.id = "hf022-dc-ban-banner";
+        rankBtn.parentElement?.insertBefore(banner, rankBtn);
+      }
+      banner.textContent = `🚫 ランク戦切断ペナルティ中：あと ${formatRemain(remain)} マッチングが制限されます（連続切断 ${p.streak}回）`;
+    }
+  }
+
+  function hookFetchForRankTracking() {
+    if (window._hf022FetchHooked || typeof window.fetch !== "function") return;
+    window._hf022FetchHooked = true;
+    const origFetch = window.fetch.bind(window);
+    window._hf022OrigFetch = origFetch;
+
+    window.fetch = async function(input, init) {
+      const url = typeof input === "string" ? input : (input?.url || "");
+      const isPvpRoomUrl = /\/pvpRooms\/[^/?]+\.json/i.test(url);
+
+      if (isPvpRoomUrl && init && typeof init.body === "string") {
+        try {
+          const sent = JSON.parse(init.body);
+          trackRoomSnapshot(sent, url);
+        } catch (_) {}
+      }
+
+      const res = await origFetch(input, init);
+      if (isPvpRoomUrl && res && res.ok) {
+        try {
+          const cloned = res.clone();
+          cloned.json().then(data => trackRoomSnapshot(data, url)).catch(() => {});
+        } catch (_) {}
+      }
+      return res;
+    };
+  }
+
+  function hookRankMatchAndLeave() {
+    // 1. ペナルティ制限中のランク戦マッチング開始をブロック
+    if (typeof window.pvpStartRankMatch === "function" && !window.pvpStartRankMatch._hf022Hooked) {
+      const origStart = window.pvpStartRankMatch;
+      window.pvpStartRankMatch = function() {
+        const p = getPenaltyState();
+        const remain = p.banUntil - Date.now();
+        if (remain > 0) {
+          playSfx?.("tap");
+          showToast?.(`🚫 切断ペナルティ中のため、あと ${formatRemain(remain)} ランク戦に参加できません`);
+          renderBanBannerInLobby();
+          return;
+        }
+        return origStart.apply(this, arguments);
+      };
+      window.pvpStartRankMatch._hf022Hooked = true;
+    }
+
+    // 2. 戦闘画面から正常終了後に退出した場合のクリア
+    if (typeof window.pvpLeaveRoom === "function" && !window.pvpLeaveRoom._hf022Hooked) {
+      const origLeave = window.pvpLeaveRoom;
+      window.pvpLeaveRoom = function() {
+        const shell = document.querySelector(".pvp-arena-shell");
+        const isFinishedUi = !!(shell && /VICTORY！！|DEFEAT…/.test(shell.textContent || ""));
+        if (isFinishedUi) {
+          clearActiveRankMatch(true);
+        } else if (currentRankSession) {
+          // 決着前の強制退出も切断扱い
+          sendDisconnectForfeitToRoom(currentRankSession);
+          setTimeout(applyPendingDisconnectPenalty, 150);
+        }
+        return origLeave.apply(this, arguments);
+      };
+      window.pvpLeaveRoom._hf022Hooked = true;
+    }
+  }
+
+  function installFix022() {
+    ensureHideHeaderStyle();
+    hookFetchForRankTracking();
+    hookRankMatchAndLeave();
+
+    // ページ離脱（リロード・タブ閉じ・アプリ終了）時に相手へ不戦勝を通知
+    const onUnload = () => {
+      const sess = currentRankSession || readJsonLS(LS_ACTIVE_RANK, null);
+      if (sess && sess.roomId) {
+        sendDisconnectForfeitToRoom(sess);
+      }
+    };
+    window.addEventListener("pagehide", onUnload);
+    window.addEventListener("beforeunload", onUnload);
+
+    // 起動時に未精算の切断ペナルティがあれば適用
+    setTimeout(applyPendingDisconnectPenalty, 600);
+
+    // 画面変化の監視（ヘッダー表示切替・勝敗確定検知・ペナルティカウントダウン）
+    const tick = () => {
+      syncTopHeaderVisibility();
+      hookRankMatchAndLeave();
+      const shell = document.querySelector(".pvp-arena-shell");
+      if (shell && /VICTORY！！|DEFEAT…/.test(shell.textContent || "")) {
+        if (currentRankSession) clearActiveRankMatch(true);
+      }
+      renderBanBannerInLobby();
+    };
+
+    const obs = new MutationObserver(() => tick());
+    if (document.body) obs.observe(document.body, { childList: true, subtree: true });
+    setInterval(tick, 1000);
+    tick();
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", installFix022);
+  else installFix022();
+})();
