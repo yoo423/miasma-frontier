@@ -366,28 +366,40 @@ function renderDeckView() {
       <span class="btn-xs">${deckShowCharCards ? "▲ 閉じる" : "▼ 中身を見る"}</span>
     </div>
   `;
-  const charDetailHtml = deckShowCharCards ? `<div style="margin-top:6px;">${state.party.map(id => {
-    const ch = getCharProfile(id);
-    const el = window.MF_DATA.ELEMENTS[ch.element] || { icon: "✨", name: "煌" };
-    const cards = window.MF_CARDS.getCharCards(id);
-    const limBadge = ch.limited ? `<span class="tag" style="background:#ffd13b; color:#121318;">👑限定</span>` : "";
-    return `
-      <div style="background:var(--surface-sub); border:1.5px solid ${ch.limited ? "#ffd000" : "var(--border)"}; border-radius:10px; padding:7px; margin-bottom:5px;">
-        <div style="display:flex; align-items:center; gap:7px; margin-bottom:5px;">
-          ${window.MF_SPRITES.portraitHTML(ch, "icon")}
-          <strong style="font-size:11.5px;">${escapeHtml(ch.name)} ${el.icon} ${limBadge}</strong>
+    const charDetailHtml = deckShowCharCards ? `<div style="margin-top:6px;">
+    <div style="font-size:10px; color:var(--muted); background:var(--surface-sub); border:1px dashed var(--border); border-radius:8px; padding:6px 8px; margin-bottom:6px; line-height:1.45;">
+      🌟 <strong>EX必殺札（AP0）</strong>：EX100%で手札に自動降臨。<br>
+      ・<strong>ソロ</strong>：限定隊員（未編成時は先頭）の専用EX効果を発動<br>
+      ・<strong>対人戦</strong>：先頭隊員のEX札が対人統一倍率（245%＋防壁50%貫通）で発動
+    </div>
+    ${state.party.map((id, pIdx) => {
+      const ch = getCharProfile(id);
+      const el = window.MF_DATA.ELEMENTS[ch.element] || { icon: "✨", name: "煌" };
+      const cards = window.MF_CARDS.getCharCards(id);
+      const ult = window.MF_CARDS.getUltCard(id);
+      const limBadge = ch.limited ? `<span class="tag" style="background:#ffd13b; color:#121318;">👑限定</span>` : "";
+      const leadBadge = pIdx === 0 ? `<span class="tag" style="background:#38bdf8; color:#111;">先頭・対人EX対象</span>` : "";
+      return `
+        <div style="background:var(--surface-sub); border:1.5px solid ${ch.limited ? "#ffd000" : "var(--border)"}; border-radius:10px; padding:7px; margin-bottom:5px;">
+          <div style="display:flex; align-items:center; gap:7px; margin-bottom:5px; flex-wrap:wrap;">
+            ${window.MF_SPRITES.portraitHTML(ch, "icon")}
+            <strong style="font-size:11.5px;">${escapeHtml(ch.name)} ${el.icon}</strong> ${limBadge} ${leadBadge}
+          </div>
+          <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:4px; margin-bottom:4px;">
+            ${cards.map((c, idx) => `
+              <button class="deck-mini-pill el-pat-${c.element}" onclick="openCharCardDetail('${id}', ${idx})">
+                <span>${c.icon} AP${c.cost}</span>
+                <strong>${escapeHtml(c.name)}</strong>
+              </button>
+            `).join("")}
+          </div>
+          <button class="deck-mini-pill el-pat-${ult.element}" style="width:100%; border:1.5px solid #fde047; background:linear-gradient(90deg, rgba(124,58,237,0.35), rgba(245,158,11,0.3)); text-align:left; padding:5px 8px;" onclick="openCharUltCardDetail('${id}')">
+            <span style="color:#fde047; font-weight:900;">🌟 EX必殺（AP0） ${escapeHtml(ult.name)}</span>
+            <strong style="font-size:10px; opacity:0.95;">${escapeHtml(ult.summary)}（タップでソロ／対人差を確認）</strong>
+          </button>
         </div>
-        <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:4px;">
-          ${cards.map((c, idx) => `
-            <button class="deck-mini-pill el-pat-${c.element}" onclick="openCharCardDetail('${id}', ${idx})">
-              <span>${c.icon} AP${c.cost}</span>
-              <strong>${escapeHtml(c.name)}</strong>
-            </button>
-          `).join("")}
-        </div>
-      </div>
-    `;
-  }).join("")}</div>` : "";
+      `;
+    }).join("")}</div>` : "";
   document.getElementById("deck-char-cards").innerHTML = charFoldHeader + charDetailHtml;
 
   // デッキ全体の直感ステータス集計（合計枚数・平均AP・役割バランス）
@@ -464,6 +476,7 @@ function renderDeckView() {
 
   // 所持カードプールを「バトルと同じ属性カラーの2列ビジュアルカード＋『− / 枚数 / ＋』ステッパー」で描画
   const rarOrd = { SSR: 0, SR: 1, R: 2, N: 3 };
+    const rarOrd = { UR: 0, SSR: 1, SR: 2, R: 3, N: 4 };
   const ownedList = Object.values(pool)
     .filter(c => {
       if (window.MF_CARDS.getCardLevel(c.id) <= 0) return false;
@@ -475,7 +488,7 @@ function renderDeckView() {
     .sort((a, b) => {
       const inA = activeSlot.cards.includes(a.id) ? 0 : 1;
       const inB = activeSlot.cards.includes(b.id) ? 0 : 1;
-      return (rarOrd[a.rarity] ?? 9) - (rarOrd[b.rarity] ?? 9) || inA - inB;
+      return (rarOrd[getCardEffectiveRarity(a)] ?? 9) - (rarOrd[getCardEffectiveRarity(b)] ?? 9) || inA - inB;
     });
 
   const poolEl = document.getElementById("deck-tactic-pool");
@@ -487,15 +500,17 @@ function renderDeckView() {
   poolEl.innerHTML = `<div class="deck-card-grid">${ownedList.map(c => {
     const el = window.MF_DATA.ELEMENTS[c.element] || { icon: "✨", name: "煌" };
     const lv = window.MF_CARDS.getCardLevel(c.id);
+    const effRar = getCardEffectiveRarity(c);
+    const isUr = effRar === "UR";
     const inDeck = activeSlot.cards.filter(id => id === c.id).length;
     const canAdd = activeSlot.cards.length < window.MF_CARDS.MAX_TACTIC_SIZE && inDeck < window.MF_CARDS.MAX_COPIES;
     const canRem = inDeck > 0;
     const typeLabel = { attack: "攻撃", break: "崩し", guard: "防御", buff: "戦術", heal: "回復" }[c.type] || "";
 
     return `
-      <div class="deck-visual-card el-pat-${c.element} ${inDeck > 0 ? "in-deck" : ""}">
+      <div class="deck-visual-card el-pat-${c.element} ${inDeck > 0 ? "in-deck" : ""} ${isUr ? "is-ur" : ""}" ${isUr ? 'style="border-color:#fde047;"' : ""}>
         <div class="dvc-top" onclick="openTacticCardDetail('${c.id}')">
-          <span class="dvc-rar">${c.rarity} Lv.${lv}</span>
+          <span class="dvc-rar" ${isUr ? 'style="background:linear-gradient(90deg,#f59e0b,#ec4899); color:#fff; padding:1px 6px; border-radius:999px;"' : ""}>${effRar} Lv.${lv}</span>
           <span class="tcg-cost">${c.cost}</span>
         </div>
         <div class="dvc-mid" onclick="openTacticCardDetail('${c.id}')">
