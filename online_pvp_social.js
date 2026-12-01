@@ -950,10 +950,12 @@
     document.head.appendChild(st);
   }
 
-  function closePvpVsIntro() {
+    function closePvpVsIntro() {
     if (vsIntroTimer) { clearTimeout(vsIntroTimer); vsIntroTimer = null; }
     document.getElementById("pvp-vs-intro-overlay")?.remove();
+    PvpBgmEngine.startNowIfPending();
   }
+
 
   function triggerPvpVsIntro(room) {
     if (!room || !room.hostState || !room.guestState) return;
