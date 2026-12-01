@@ -16,6 +16,119 @@ const BASE_FALLBACK_CARDS = {
   frost_shard: { id: "frost_shard", rarity: "N", name: "氷晶スロー", type: "attack", element: "ice", cost: 0, icon: "❄️", power: 0.75, stagger: 10, summary: "❄️0コス氷 / 凍結・融解起点", desc: "コスト0で氷属性を付着できる軽快な攻撃札。" },
   arc_bolt: { id: "arc_bolt", rarity: "N", name: "アーク・ボルト", type: "attack", element: "arc", cost: 0, icon: "✨", power: 0.72, shield: 0.3, stagger: 12, summary: "✨0コス煌＋🛡️小防壁", desc: "コスト0で攻撃と小バリアを同時展開。" }
 };
+// =========================================================
+// ⚔️ 対人戦特化・戦術カード追加パック（UR2 / SSR4 / SR4 / R2）
+// =========================================================
+const PVP_TACTIC_CARDS = {
+  // 🌈 UR（パック排出互換のため rarity:"SSR" + isUr:true + 【極】表記）
+  pvp_ur_aegis_breaker: {
+    id: "pvp_ur_aegis_breaker", rarity: "SSR", isUr: true,
+    name: "【極】零式・絶対防壁粉砕", type: "break", element: "arc", cost: 1, icon: "💠",
+    power: 1.55, stagger: 56, guardBreakMult: 3.2, exGain: 24,
+    summary: "💥煌崩し3.2倍 / AP1防壁粉砕",
+    desc: "対人戦の防壁環境をAP1で叩き割る極限ブレイカー。防壁粉砕による体勢崩しと3連チェインを同時に狙える。"
+  },
+  pvp_ur_chrono_tempo: {
+    id: "pvp_ur_chrono_tempo", rarity: "SSR", isUr: true,
+    name: "【極】クロノ・チェインシフト", type: "buff", element: "wind", cost: 0, icon: "⏳",
+    apGain: 2, draw: 2, nextAtkMult: 1.48, exGain: 24,
+    summary: "⚡0コス AP+2 / 次撃1.48倍 / 2ドロー",
+    desc: "コスト0でAPを+2供給しつつ次の攻撃を1.48倍に強化。3連チェインと大技の同時展開を実現するテンポ最強札。"
+  },
+
+  // ✨ SSR
+  pvp_ssr_freeze_lock: {
+    id: "pvp_ssr_freeze_lock", rarity: "SSR",
+    name: "絶対氷結・APロック", type: "attack", element: "ice", cost: 1, icon: "🧊",
+    power: 1.50, stagger: 22, exGain: 20,
+    summary: "❄️氷150% / 凍結で次Tの相手AP妨害",
+    desc: "水属性の直後に出すことで凍結反応を起こし、対人相手の次ターンAP回復を削るコントロール札。"
+  },
+  pvp_ssr_mirror_aegis: {
+    id: "pvp_ssr_mirror_aegis", rarity: "SSR",
+    name: "迎撃ミラー・フォートレス", type: "guard", element: "arc", cost: 2, icon: "🛡️",
+    shield: 1.35, counterMult: 2.5, nextAtkMult: 1.42, exGain: 18,
+    summary: "🛡️厚防壁＋🔥次撃1.42倍＋🪞反撃",
+    desc: "厚い結晶防壁と同時に次撃強化を仕込む攻防一体札。相手の攻めを凌ぎながら反撃の火力を跳ね上げる。"
+  },
+  pvp_ssr_volt_pierce: {
+    id: "pvp_ssr_volt_pierce", rarity: "SSR",
+    name: "紫電ガードクラッシュ", type: "break", element: "volt", cost: 2, icon: "⚡",
+    power: 1.95, stagger: 56, guardBreakMult: 2.95, exGain: 22,
+    summary: "💥雷崩し2.95倍 / 高火力防壁割り",
+    desc: "重厚な防壁ごと相手を打ち砕き体勢崩しを狙う高火力ブレイカー。水・炎と組めば感電・過負荷も狙える。"
+  },
+  pvp_ssr_crimson_finisher: {
+    id: "pvp_ssr_crimson_finisher", rarity: "SSR",
+    name: "紅蓮3連フィニッシャー", type: "attack", element: "fire", cost: 2, icon: "🔥",
+    power: 2.55, stagger: 24, exGain: 22,
+    summary: "🔥炎255% / 3連チェイン決着札",
+    desc: "3連チェインの3枚目（+25%）や蒸発・融解コンボに合わせて相手のHPを一気に刈り取る決定打。"
+  },
+
+  // 🔷 SR
+  pvp_sr_feint_break: {
+    id: "pvp_sr_feint_break", rarity: "SR",
+    name: "フェイント・ブレイク", type: "break", element: "fire", cost: 1, icon: "🔨",
+    power: 1.18, stagger: 38, guardBreakMult: 2.75, exGain: 18,
+    summary: "💥炎崩し2.75倍 / AP1読み合い札",
+    desc: "AP1の軽さで防壁読みの崩しを差し込める軽量メタ札。外しても炎起点とチェイン稼ぎとして無駄にならない。"
+  },
+  pvp_sr_hydro_tempo: {
+    id: "pvp_sr_hydro_tempo", rarity: "SR",
+    name: "潮流ゼロ・スプラッシュ", type: "attack", element: "water", cost: 0, icon: "🌊",
+    power: 0.92, stagger: 14, draw: 1, exGain: 18,
+    summary: "💧0コス水92%＋1ドロー / 反応起点",
+    desc: "コスト0で水属性を付着させつつ手札を回せる軽量起点。凍結・蒸発コンボと3連チェインの要。"
+  },
+  pvp_sr_tactical_guard: {
+    id: "pvp_sr_tactical_guard", rarity: "SR",
+    name: "即応タクティカルガード", type: "guard", element: "ice", cost: 1, icon: "❄️",
+    shield: 0.85, healRatio: 0.14, exGain: 16,
+    summary: "🛡️AP1防壁＋💚14%回復",
+    desc: "AP1で防壁と小回復を同時に展開する軽量防御札。崩しを読まれにくくしながら堅実に耐久できる。"
+  },
+  pvp_sr_ap_overdrive: {
+    id: "pvp_sr_ap_overdrive", rarity: "SR",
+    name: "戦術オーバードライブ", type: "buff", element: "volt", cost: 0, icon: "🔋",
+    apGain: 1, nextAtkMult: 1.38, exGain: 22,
+    summary: "⚡0コス AP+1 / 次撃1.38倍",
+    desc: "コスト0でAP+1と次撃強化を同時に得る加速札。高コストの大技と3連チェインを両立させる。"
+  },
+
+  // 🔹 R
+  pvp_r_quick_bash: {
+    id: "pvp_r_quick_bash", rarity: "R",
+    name: "クイック・バッシュ", type: "break", element: "wind", cost: 0, icon: "🌪️",
+    power: 0.72, stagger: 28, guardBreakMult: 2.35, exGain: 14,
+    summary: "💥0コス風崩し2.35倍 / チェイン繋ぎ",
+    desc: "コスト0で撃てる超軽量ブレイク札。防壁への牽制と3連チェインの枚数稼ぎを同時にこなす。"
+  },
+  pvp_r_med_barrier: {
+    id: "pvp_r_med_barrier", rarity: "R",
+    name: "前線応急バリア", type: "heal", element: "water", cost: 1, icon: "💧",
+    healRatio: 0.22, shield: 0.55, exGain: 15,
+    summary: "💚22%回復＋🛡️小防壁",
+    desc: "AP1でHP回復と防壁を両立する安定札。防壁が崩しで割られても回復分が確実に残る。"
+  }
+};
+
+function mergeAllTacticCards() {
+  const merged = {
+    ...BASE_FALLBACK_CARDS,
+    ...(window.MF_CARDS_PART1 || {}),
+    ...(window.MF_CARDS_PART2 || {}),
+    ...PVP_TACTIC_CARDS
+  };
+  if (window.MF_EVENTS_DATA?.SEASONAL_CARDS && typeof getEventTodayStr === "function") {
+    const today = getEventTodayStr();
+    window.MF_EVENTS_DATA.SEASONAL_CARDS.forEach(c => {
+      if (today >= c.releaseDate) merged[c.id] = { ...c };
+    });
+  }
+  return merged;
+}
+
 
 function mergeAllTacticCards() {
   const merged = {
