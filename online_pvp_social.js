@@ -2604,20 +2604,20 @@
     triggerPvpVsIntro(localAiMatch);
   }
 
-  function enterOnlineRoom(roomId, role, initialRoomData) {
+    function enterOnlineRoom(roomId, role, initialRoomData) {
     leaveActiveRoom(false);
     activeRoomId = roomId;
     activeRole = role;
-    activeRoomData = initialRoomData;
+    activeRoomData = normalizeRoomData(initialRoomData);
     selectedQueueIndices = [];
     useExThisTurn = false;
     hasSubmittedTurn = -1;
     matchResultRecordedRoomId = null;
 
     renderPvpPageIfVisible();
-    if (initialRoomData.phase === "select") {
+    if (activeRoomData.phase === "select") {
       PvpBgmEngine.start();
-      triggerPvpVsIntro(initialRoomData);
+      triggerPvpVsIntro(activeRoomData);
     } else {
       playSfx?.("switch");
     }
@@ -2628,21 +2628,26 @@
       try {
         const res = await fetch(`${baseUrl}/pvpRooms/${encodeURIComponent(activeRoomId)}.json?t=${Date.now()}`, { cache: "no-store" });
         if (!res.ok) return;
-        const room = await res.json();
+        const room = normalizeRoomData(await res.json());
         if (!room) return;
 
         const prevTurn = activeRoomData?.turn || 0;
         const prevPhase = activeRoomData?.phase || "";
+        const prevSig = getRoomRenderSig(activeRoomData, activeRole);
         activeRoomData = room;
 
         if (prevPhase === "waiting" && room.phase === "select") {
           PvpBgmEngine.start();
           triggerPvpVsIntro(room);
         }
+
+        let needRender = getRoomRenderSig(room, activeRole) !== prevSig;
+
         if (room.turn !== prevTurn || room.phase !== prevPhase) {
           selectedQueueIndices = [];
           useExThisTurn = false;
           hasSubmittedTurn = -1;
+          needRender = true;
           if (room.phase === "finished") {
             PvpBgmEngine.stop(true);
             handleFinishedOnlineMatch(room);
@@ -2659,12 +2664,17 @@
           if (bothReady || timedOut) {
             isResolvingTurn = true;
             try {
-              const resolved = resolveSimultaneousTurn(room, m?.host || { indices: [] }, m?.guest || { indices: [] });
-              await fetch(`${baseUrl}/pvpRooms/${encodeURIComponent(activeRoomId)}.json`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(resolved) });
-              activeRoomData = { ...room, ...resolved };
+              const resolved = normalizeRoomData(
+                resolveSimultaneousTurn(room, m?.host || { indices: [] }, m?.guest || { indices: [] })
+              );
+              await fetch(`${baseUrl}/pvpRooms/${encodeURIComponent(activeRoomId)}.json`, {
+                method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(resolved)
+              });
+              activeRoomData = normalizeRoomData({ ...room, ...resolved });
               selectedQueueIndices = [];
               useExThisTurn = false;
               hasSubmittedTurn = -1;
+              needRender = true;
               if (resolved.phase === "finished") {
                 PvpBgmEngine.stop(true);
                 handleFinishedOnlineMatch(activeRoomData);
@@ -2675,10 +2685,20 @@
           }
         }
 
-        renderPvpPageIfVisible();
+        if (needRender) {
+          renderPvpPageIfVisible();
+        } else if (room.phase === "select") {
+          // 変化がない間は残り秒数だけ更新して手札タップを邪魔しない
+          const secEl = document.getElementById("pvp-turn-sec-tag");
+          if (secEl) {
+            const secLeft = Math.max(0, TURN_LIMIT_SEC - Math.floor((Date.now() - Number(room.turnStartedAt || Date.now())) / 1000));
+            secEl.textContent = `残${secLeft}s`;
+          }
+        }
       } catch (_) {}
     }, 1200);
   }
+
 
   function leaveActiveRoom(goLobby = true) {
     closePvpVsIntro();
