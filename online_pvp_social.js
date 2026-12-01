@@ -874,8 +874,12 @@
     return 1;
   }
 
-  function resolveCharImgUrl(charId) {
+    function resolveCharImgUrl(charId) {
     if (!charId) return "";
+    if (window.MF_SYNC_CHAR_IMG?.resolve) {
+      const synced = window.MF_SYNC_CHAR_IMG.resolve(charId);
+      if (synced) return synced;
+    }
     const ch = window.MF_DATA?.CHARACTERS?.[charId];
     if (ch?.image) return ch.image;
     const base = charId === "protagonist" ? "assets/protagonist_m_cool" : `assets/${charId}`;
@@ -883,6 +887,7 @@
     const v = window.MF_IMG_VER || "536";
     return `${base}.jpg?v=${v}`;
   }
+
 
   // =========================================================
   // PART 1: 🎬 ランク連動VS開幕演出オーバーレイ
