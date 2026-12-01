@@ -5624,11 +5624,11 @@
 })();
 
 // ---------------------------------------------------------
-// [FIX #025] EX必殺カードの効果＆ソロ／対人戦の違いを「隊員画面」「ウィキ」へ明記
+// [FIX #025] EX必殺カードの効果明記（隊員画面・ウィキ）＆ ウィキ後付け項目の折りたたみ統一
 // ---------------------------------------------------------
-(function fix025_ExCardDocsInCharAndWiki() {
-  if (window._hf025Loaded) return;
-  window._hf025Loaded = true;
+(function fix025_ExCardDocsAndWikiFold() {
+  if (window._hf025V2Loaded) return;
+  window._hf025V2Loaded = true;
 
   let lastCharRenderKey = "";
 
@@ -5639,8 +5639,51 @@
     }[c]));
   }
 
+  function ensureWikiAccStyle() {
+    if (document.getElementById("hf025-wiki-acc-style")) return;
+    const st = document.createElement("style");
+    st.id = "hf025-wiki-acc-style";
+    st.textContent = `
+      details.hf025-acc {
+        padding: 0 !important;
+        overflow: hidden;
+        text-align: left;
+      }
+      details.hf025-acc > summary.hf025-acc-sum {
+        list-style: none;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 10px 12px;
+        font-size: 13px;
+        font-weight: 900;
+        user-select: none;
+      }
+      details.hf025-acc > summary.hf025-acc-sum::-webkit-details-marker {
+        display: none;
+      }
+      details.hf025-acc > summary.hf025-acc-sum::after {
+        content: "▼";
+        font-size: 11px;
+        color: var(--muted, #64748b);
+        flex-shrink: 0;
+        transition: transform 0.15s ease;
+      }
+      details.hf025-acc[open] > summary.hf025-acc-sum::after {
+        transform: rotate(180deg);
+      }
+      details.hf025-acc > .hf025-acc-body {
+        padding: 0 12px 11px;
+        border-top: 1px dashed var(--border, #e2e8f0);
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
   // =========================================================
-  // 1. 隊員詳細画面へ「EX必殺カード効果（ソロ／対人戦の違い）」を自然に表示
+  // 1. 隊員詳細画面へ「EX必殺カード効果（ソロ／対人戦の違い）」を表示
   // =========================================================
   function findVisibleCharDetailView() {
     const candidates = [
@@ -5663,16 +5706,14 @@
   function detectDisplayedCharId(charView) {
     const charsMap = window.MF_DATA?.CHARACTERS || {};
     const allChars = Object.values(charsMap);
-
-    // 1. 画面上部の「◀前 名前 (X / 26) 次▶」または見出しから正確に照合
     const viewTxt = charView.textContent || "";
-    const headerMatch = viewTxt.match(/前\s*([^\s(（◀▶]+)\s*[（(]\s*\d+\s*\/\s*\d+\s*[）)]/);
-    const displayedName = headerMatch ? headerMatch[1].trim() : "";
 
     const playerNames = [
       state?.playerName, state?.captainName, state?.commanderName, state?.userName, state?.name
     ].filter(Boolean).map(v => String(v).trim());
 
+    const headerMatch = viewTxt.match(/前\s*([^\s(（◀▶]+)\s*[（(]\s*\d+\s*\/\s*\d+\s*[）)]/);
+    const displayedName = headerMatch ? headerMatch[1].trim() : "";
     if (displayedName) {
       if (playerNames.includes(displayedName) || displayedName === "主人公" || displayedName === "指揮官") {
         return "protagonist";
@@ -5681,7 +5722,6 @@
       if (byName) return byName.id;
     }
 
-    // 2. 手動限界突破（名前）から照合
     const lbMatch = viewTxt.match(/手動限界突破[（(]([^）)]+)[）)]/);
     if (lbMatch) {
       const nm = lbMatch[1].trim();
@@ -5690,7 +5730,6 @@
       if (byName) return byName.id;
     }
 
-    // 3. グローバル変数のフォールバック
     const directId = window.selectedCharId || window.currentCharId || window.detailCharId || state?.selectedCharId;
     if (directId && charsMap[directId]) return directId;
     return "";
@@ -5756,7 +5795,6 @@
       lastCharRenderKey = "";
       return;
     }
-    // 一覧モード（グリッド表示）中は表示しない
     const hasDetailMarkers = (view.textContent || "").includes("手動限界突破") || (view.textContent || "").includes("一覧へ");
     if (!hasDetailMarkers) {
       view.querySelector("#hf025-char-ex-card")?.remove();
@@ -5779,71 +5817,67 @@
     wrap.innerHTML = html;
     const box = wrap.firstElementChild;
 
-    // 「手動限界突破」カードの直前に自然配置（なければ末尾）
     const lbCard = Array.from(view.querySelectorAll(".card")).find(c => (c.textContent || "").includes("手動限界突破"));
-    if (lbCard && lbCard.parentElement) {
-      lbCard.parentElement.insertBefore(box, lbCard);
-    } else {
-      view.appendChild(box);
-    }
+    if (lbCard && lbCard.parentElement) lbCard.parentElement.insertBefore(box, lbCard);
+    else view.appendChild(box);
     lastCharRenderKey = renderKey;
   }
 
   // =========================================================
-  // 2. ウィキ（攻略ガイド／ヘルプ画面・モーダル）へ EXカード解説を追加
+  // 2. ウィキ画面：EXガイドを折りたたみ追加 ＋ 後付け項目をすべて折りたたみ統一
   // =========================================================
-  function buildWikiExGuideHtml() {
+  function buildWikiExGuideDetailsHtml() {
     return `
-      <div id="hf025-wiki-ex-guide" class="card" style="padding:11px 12px; margin:10px 0; text-align:left;">
-        <div class="top-row" style="margin-bottom:6px;">
-          <strong style="font-size:13.5px;">🌟 EX必殺カード完全ガイド（ソロ／対人戦の違い）</strong>
-          <span class="tag" style="background:#ffd13b; color:#111; font-weight:900;">AP 0</span>
-        </div>
+      <details id="hf025-wiki-ex-guide" class="card hf025-acc" data-hf025-folded="1" style="margin:8px 0;">
+        <summary class="hf025-acc-sum">
+          <span>🌟 EX必殺カード完全ガイド（ソロ／対人戦の違い）</span>
+        </summary>
+        <div class="hf025-acc-body" style="padding-top:8px;">
+          <p style="font-size:11px; color:var(--muted); margin:0 0 8px; line-height:1.55;">
+            バトル中にカードを使用するとEXゲージが蓄積し、<strong>100%到達でコスト0（AP0）の「EX必殺カード」が手札へ自動降臨</strong>します。通常カードと同じくスロット（1st〜3rd）へ配置して発動でき、使用後は山札・捨て札に残らず消滅します。
+          </p>
 
-        <p style="font-size:11px; color:var(--muted); margin:0 0 8px; line-height:1.55;">
-          バトル中にカードを使用するとEXゲージが蓄積し、<strong>100%に到達したタイミングでコスト0（AP0）の「EX必殺カード」が手札へ自動降臨</strong>します。通常のカードと同じようにスロット（1st〜3rd）へ配置して発動でき、使用後は山札・捨て札に残らず消滅します。
-        </p>
+          <div style="overflow-x:auto; margin-bottom:8px;">
+            <table style="width:100%; border-collapse:collapse; font-size:10.5px; background:var(--surface-sub); border-radius:8px; overflow:hidden;">
+              <thead>
+                <tr style="background:rgba(15,23,42,0.08);">
+                  <th style="padding:6px; border:1px solid var(--border); text-align:left; width:24%;">項目</th>
+                  <th style="padding:6px; border:1px solid var(--border); text-align:left; width:38%;">ソロ戦（討伐・イベント等）</th>
+                  <th style="padding:6px; border:1px solid var(--border); text-align:left; width:38%;">対人戦（ランク・ルーム・模擬）</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td style="padding:5px 6px; border:1px solid var(--border); font-weight:900;">発動対象</td>
+                  <td style="padding:5px 6px; border:1px solid var(--border);">編成中の<strong>限定隊員</strong>が優先（未編成時は先頭隊員）</td>
+                  <td style="padding:5px 6px; border:1px solid var(--border);">小隊の<strong>先頭隊員</strong>のEX必殺札が降臨</td>
+                </tr>
+                <tr>
+                  <td style="padding:5px 6px; border:1px solid var(--border); font-weight:900;">威力・効果</td>
+                  <td style="padding:5px 6px; border:1px solid var(--border);">レア度・スキルツリー反映の高倍率＋限定隊員は<strong>回復・防壁・AP還元・ドロー等の固有効果</strong>が発動</td>
+                  <td style="padding:5px 6px; border:1px solid var(--border);">対人統一ルール：<strong>ATK×245%・防壁50%貫通・共鳴相性反映</strong>（1撃上限：相手最大HPの42%）</td>
+                </tr>
+                <tr>
+                  <td style="padding:5px 6px; border:1px solid var(--border); font-weight:900;">チェイン補正</td>
+                  <td style="padding:5px 6px; border:1px solid var(--border);">元素反応・次撃バフ・3連チェインと重ねて超火力を狙える</td>
+                  <td style="padding:5px 6px; border:1px solid var(--border);">3連チェインの<strong>3枚目に配置すると威力1.15倍</strong></td>
+                </tr>
+                <tr>
+                  <td style="padding:5px 6px; border:1px solid var(--border); font-weight:900;">手札上限</td>
+                  <td style="padding:5px 6px; border:1px solid var(--border);">EX100%到達時に即座に手札へ降臨</td>
+                  <td style="padding:5px 6px; border:1px solid var(--border);">ターン終了時にEX100%なら降臨（既にEX札を所持中は重複せずゲージ保持）</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
 
-        <div style="overflow-x:auto; margin-bottom:8px;">
-          <table style="width:100%; border-collapse:collapse; font-size:10.5px; background:var(--surface-sub); border-radius:8px; overflow:hidden;">
-            <thead>
-              <tr style="background:rgba(15,23,42,0.08);">
-                <th style="padding:6px; border:1px solid var(--border); text-align:left; width:24%;">項目</th>
-                <th style="padding:6px; border:1px solid var(--border); text-align:left; width:38%;">ソロ戦（討伐・イベント等）</th>
-                <th style="padding:6px; border:1px solid var(--border); text-align:left; width:38%;">対人戦（ランク・ルーム・模擬）</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td style="padding:5px 6px; border:1px solid var(--border); font-weight:900;">発動対象</td>
-                <td style="padding:5px 6px; border:1px solid var(--border);">編成中の<strong>限定隊員</strong>が優先（未編成時は先頭隊員）</td>
-                <td style="padding:5px 6px; border:1px solid var(--border);">小隊の<strong>先頭隊員</strong>のEX必殺札が降臨</td>
-              </tr>
-              <tr>
-                <td style="padding:5px 6px; border:1px solid var(--border); font-weight:900;">威力・効果</td>
-                <td style="padding:5px 6px; border:1px solid var(--border);">レア度・スキルツリー反映の高倍率＋限定隊員は<strong>回復・防壁・AP還元・ドロー等の固有効果</strong>が発動</td>
-                <td style="padding:5px 6px; border:1px solid var(--border);">公平性のため対人統一ルール：<strong>ATK×245%・防壁50%貫通・共鳴相性反映</strong>（1撃上限：相手最大HPの42%）</td>
-              </tr>
-              <tr>
-                <td style="padding:5px 6px; border:1px solid var(--border); font-weight:900;">チェイン補正</td>
-                <td style="padding:5px 6px; border:1px solid var(--border);">元素反応・次撃バフ・3連チェインと重ねて超火力を狙える</td>
-                <td style="padding:5px 6px; border:1px solid var(--border);">3連チェインの<strong>3枚目に配置すると威力1.15倍</strong></td>
-              </tr>
-              <tr>
-                <td style="padding:5px 6px; border:1px solid var(--border); font-weight:900;">手札上限</td>
-                <td style="padding:5px 6px; border:1px solid var(--border);">EX100%到達時に即座に手札へ降臨</td>
-                <td style="padding:5px 6px; border:1px solid var(--border);">ターン終了時にEX100%なら降臨（既にEX札を所持中は重複せずゲージ保持）</td>
-              </tr>
-            </tbody>
-          </table>
+          <div style="font-size:10.5px; background:var(--surface-sub); border-radius:8px; padding:7px 9px; line-height:1.5;">
+            <strong>💡 使い分けのコツ：</strong><br>
+            ・<strong>ソロ戦</strong>では「防御DOWN」「次撃バフ」「元素付着」を1〜2枚目に置き、3枚目にEX必殺札を繋ぐと最大ダメージを出せます。<br>
+            ・<strong>対人戦</strong>ではAP0で3連チェインの3枚目を達成でき、相手の厚い防壁も50%貫通してHPを削り切れるため、トドメや防壁読みの切り札として強力です。
+          </div>
         </div>
-
-        <div style="font-size:10.5px; background:var(--surface-sub); border-radius:8px; padding:7px 9px; line-height:1.5;">
-          <strong>💡 使い分けのコツ：</strong><br>
-          ・<strong>ソロ戦</strong>では「防御DOWN」「次撃バフ」「元素付着」を1〜2枚目に置き、3枚目にEX必殺札を繋ぐと最大ダメージを出せます。<br>
-          ・<strong>対人戦</strong>ではAP0で3連チェインの3枚目を達成できるうえ、相手の厚い防壁も50%貫通してHPを削り切れるため、トドメや防壁読みの切り札として強力です。
-        </div>
-      </div>
+      </details>
     `;
   }
 
@@ -5855,48 +5889,402 @@
         return el.querySelector(".modal-box") || el;
       }
     }
-    // 動的IDのウィキ画面・モーダルも自動検出
     const openContainers = Array.from(document.querySelectorAll("[id^='view-'], .modal-overlay.active .modal-box, .modal.active .modal-box"));
     return openContainers.find(el => {
       if (el.offsetParent === null) return false;
       if (el.id && /battle|pvp|arena|deck|card_dex|chars|gacha|home|friend/i.test(el.id)) return false;
-      const head = (el.querySelector("h2, h3, strong")?.textContent || "") + " " + (el.textContent || "").slice(0, 120);
+      const head = (el.querySelector("h2, h3, strong")?.textContent || "") + " " + (el.textContent || "").slice(0, 140);
       return /wiki|ウィキ|攻略ガイド|遊び方|ヘルプ|バトル用語|システム解説/i.test(head);
     }) || null;
   }
 
-  function syncWikiExGuide() {
+  function wrapCardIntoCollapsible(cardEl) {
+    if (!cardEl || cardEl.dataset.hf025Folded === "1") return;
+    if (cardEl.tagName === "DETAILS" || cardEl.closest("details") || cardEl.querySelector("details")) return;
+    if (cardEl.querySelector("input, select, textarea")) return;
+
+    const fullText = (cardEl.textContent || "").trim();
+    if (fullText.length < 55) return;
+
+    // 既に折りたたみ機能がついているカードは触らない
+    if (cardEl.hasAttribute("onclick")) return;
+    const firstEl = cardEl.firstElementChild;
+    if (!firstEl) return;
+    if (firstEl.hasAttribute("onclick") && /toggle|fold|open|close|acc/i.test(firstEl.getAttribute("onclick") || "")) return;
+
+    // 戻る・閉じるだけのヘッダー枠やタブバーは除外
+    const btns = Array.from(cardEl.querySelectorAll("button"));
+    if (btns.some(b => /拠点へ|閉じる/.test(b.textContent || "")) && fullText.length < 180) return;
+    if (btns.length >= 3 && fullText.length < 180) return;
+
+    // タイトル候補を取得
+    let titleText = "";
+    let removeHeaderNode = null;
+    if (/^H[2-5]$/.test(firstEl.tagName) || firstEl.classList.contains("top-row") || firstEl.tagName === "STRONG") {
+      titleText = (firstEl.textContent || "").replace(/\s+/g, " ").trim();
+      removeHeaderNode = firstEl;
+    } else {
+      const h = cardEl.querySelector(":scope > h2, :scope > h3, :scope > h4, :scope > .top-row, :scope > div > strong, :scope > strong");
+      if (h) {
+        titleText = (h.textContent || "").replace(/\s+/g, " ").trim();
+        if (h.parentElement === cardEl) removeHeaderNode = h;
+      }
+    }
+    if (!titleText || titleText.length > 70) return;
+
+    const details = document.createElement("details");
+    details.className = cardEl.className + " hf025-acc";
+    if (cardEl.id) details.id = cardEl.id;
+    details.dataset.hf025Folded = "1";
+    details.style.margin = cardEl.style.margin || "8px 0";
+
+    const summary = document.createElement("summary");
+    summary.className = "hf025-acc-sum";
+    summary.textContent = titleText;
+
+    const body = document.createElement("div");
+    body.className = "hf025-acc-body";
+    body.style.paddingTop = "8px";
+
+    if (removeHeaderNode) removeHeaderNode.remove();
+    while (cardEl.firstChild) {
+      body.appendChild(cardEl.firstChild);
+    }
+
+    details.appendChild(summary);
+    details.appendChild(body);
+    cardEl.replaceWith(details);
+  }
+
+  function syncWikiExGuideAndFold() {
     const root = findVisibleWikiRoot();
     if (!root) return;
-    if (root.querySelector("#hf025-wiki-ex-guide")) return;
+    ensureWikiAccStyle();
 
-    const wrap = document.createElement("div");
-    wrap.innerHTML = buildWikiExGuideHtml();
-    const section = wrap.firstElementChild;
+    // 既存の折りたたみ項目がある親コンテナを優先ターゲットにする
+    const sampleDetails = root.querySelector("details");
+    const targetParent = sampleDetails?.parentElement || root;
 
-    // 閉じるボタン等がある場合はその手前に配置
-    const closeBtn = Array.from(root.querySelectorAll(":scope > button, :scope > .btn")).find(b => /閉じる|戻る/.test(b.textContent || ""));
-    if (closeBtn && closeBtn.parentElement === root) {
-      root.insertBefore(section, closeBtn);
-    } else {
-      root.appendChild(section);
+    // 1. まだEXガイドがなければ折りたたみ形式で追加
+    if (!root.querySelector("#hf025-wiki-ex-guide")) {
+      const wrap = document.createElement("div");
+      wrap.innerHTML = buildWikiExGuideDetailsHtml();
+      const exDetails = wrap.firstElementChild;
+
+      const closeBtn = Array.from(targetParent.querySelectorAll(":scope > button, :scope > .btn")).find(b => /閉じる|戻る/.test(b.textContent || ""));
+      if (closeBtn && closeBtn.parentElement === targetParent) {
+        targetParent.insertBefore(exDetails, closeBtn);
+      } else {
+        targetParent.appendChild(exDetails);
+      }
     }
+
+    // 2. 後付けで追加された折りたたみ未対応の解説カードも自動で折りたたみ統一
+    const directCards = Array.from(targetParent.querySelectorAll(":scope > .card, :scope > section, :scope > div.wiki-section, :scope > div[id*='wiki']"));
+    directCards.forEach(el => {
+      if (el.id === "hf025-wiki-ex-guide") return;
+      wrapCardIntoCollapsible(el);
+    });
   }
 
   function installFix025() {
-    if (!window._hf025Timer) {
-      window._hf025Timer = setInterval(() => {
+    ensureWikiAccStyle();
+    if (!window._hf025V2Timer) {
+      window._hf025V2Timer = setInterval(() => {
         syncCharDetailExBox();
-        syncWikiExGuide();
+        syncWikiExGuideAndFold();
       }, 300);
     }
     syncCharDetailExBox();
-    syncWikiExGuide();
+    syncWikiExGuideAndFold();
   }
 
   const boot = () => {
     installFix025();
     setTimeout(installFix025, 500);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
+
+// ---------------------------------------------------------
+// [FIX #026] アリーナ「24枚デッキ」極(UR)カード詳細のフリーズ完全解消（Shadow DOM隔離版）
+// ---------------------------------------------------------
+(function fix026_SafePvpCardDetailShadowModal() {
+  if (window._hf026V2Loaded) return;
+  window._hf026V2Loaded = true;
+
+  const ELEM_INFO = {
+    fire: { icon: "🔥", name: "炎" },
+    water: { icon: "💧", name: "水" },
+    volt: { icon: "⚡", name: "雷" },
+    ice: { icon: "❄️", name: "氷" },
+    wind: { icon: "🌪️", name: "風" },
+    arc: { icon: "✨", name: "煌" }
+  };
+
+  function esc(s) {
+    return String(s || "").replace(/[&<>"']/g, c => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+    }[c]));
+  }
+
+  function closeSafeModal() {
+    document.getElementById("hf026-pvp-card-host")?.remove();
+    document.getElementById("hf026-pvp-card-modal")?.remove();
+    const oldModal = document.getElementById("modal-pvp-inspect");
+    if (oldModal) {
+      oldModal.classList.remove("active");
+      oldModal.style.display = "none";
+    }
+  }
+
+  // 外部フック・再帰関数を一切通さず生データから安全にカード定義を取得
+  function lookupRawCardSafe(cardId) {
+    if (!cardId) return null;
+    const sources = [
+      window.MF_CARDS?.TACTIC_CARDS,
+      window.MF_CARDS_PART1,
+      window.MF_CARDS_PART2
+    ];
+    for (const src of sources) {
+      if (src && src[cardId]) return src[cardId];
+    }
+    const seasonal = window.MF_EVENTS_DATA?.SEASONAL_CARDS;
+    if (Array.isArray(seasonal)) {
+      const hit = seasonal.find(c => c && c.id === cardId);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  function calcSafeStats(base, lv) {
+    const isUr = !!(base.isUr || base.forgeOnly || base.passOnly || String(base.rarity || "").toUpperCase() === "UR" || /【極】/.test(base.name || ""));
+    const rarity = isUr ? "UR" : String(base.rarity || "R").toUpperCase();
+    const step = Math.max(0, Math.min(4, lv - 1));
+    const g = isUr
+      ? { main: 0.22, heal: 0.16, buff: 0.24, brk: 0.14 }
+      : (rarity === "SSR"
+        ? { main: 0.18, heal: 0.14, buff: 0.20, brk: 0.12 }
+        : (rarity === "SR"
+          ? { main: 0.15, heal: 0.12, buff: 0.17, brk: 0.10 }
+          : (rarity === "R"
+            ? { main: 0.12, heal: 0.10, buff: 0.14, brk: 0.08 }
+            : { main: 0.10, heal: 0.08, buff: 0.12, brk: 0.06 })));
+
+    return {
+      rarity,
+      power: base.power ? Number((Number(base.power) * (1 + step * g.main)).toFixed(2)) : 0,
+      shield: base.shield ? Number((Number(base.shield) * (1 + step * g.main)).toFixed(2)) : 0,
+      healRatio: base.healRatio ? Math.min(1.0, Number((Number(base.healRatio) * (1 + step * g.heal)).toFixed(2))) : 0,
+      nextAtkMult: base.nextAtkMult > 1 ? Number((1 + (Number(base.nextAtkMult) - 1) * (1 + step * g.buff)).toFixed(2)) : 0,
+      guardBreakMult: base.guardBreakMult ? Number((Number(base.guardBreakMult) * (1 + step * g.brk)).toFixed(2)) : 2.4,
+      apGain: Number(base.apGain || 0)
+    };
+  }
+
+  function readDeckCountsFromDom(cardId) {
+    let cnt = 0;
+    const ownedLv = Number(state?.ownedCards?.[cardId] || state?.cardLevels?.[cardId] || 1);
+    let maxC = Math.min(3, Math.max(1, ownedLv));
+    let total = 0;
+    let maxTotal = 12;
+
+    const root = document.getElementById("mf-online-pvp-container") || document.getElementById("view-online-pvp") || document.body;
+    const totalMatch = (root.textContent || "").match(/戦術カード\s*[（(]\s*(\d+)\s*\/\s*(\d+)\s*[）)]/);
+    if (totalMatch) {
+      total = Number(totalMatch[1]);
+      maxTotal = Number(totalMatch[2]);
+    }
+
+    const btns = Array.from(root.querySelectorAll("[onclick*='pvpOpenCardDetail'], [onclick*='pvpAdjustCardInDeck']"));
+    const rowTrigger = btns.find(el => {
+      const oc = el.getAttribute("onclick") || "";
+      return oc.includes(`'${cardId}'`) || oc.includes(`"${cardId}"`);
+    });
+    const rowBox = rowTrigger?.closest(".card, li, div");
+    const rowText = (rowBox?.parentElement?.textContent || rowBox?.textContent || "");
+    const cMatch = rowText.match(/採用\s*(\d+)\s*\/\s*(\d+)/);
+    if (cMatch) {
+      cnt = Number(cMatch[1]);
+      maxC = Number(cMatch[2]);
+    }
+    return { cnt, maxC, total, maxTotal, ownedLv };
+  }
+
+  function openSafePvpCardDetail(cardId) {
+    closeSafeModal();
+
+    const base = lookupRawCardSafe(cardId);
+    if (!base) {
+      showToast?.("カード情報が見つかりませんでした");
+      return;
+    }
+
+    const { cnt, maxC, total, maxTotal, ownedLv } = readDeckCountsFromDom(cardId);
+    const lv = Math.max(1, Math.min(5, ownedLv));
+    const st = calcSafeStats(base, lv);
+    const em = ELEM_INFO[base.element] || ELEM_INFO.fire;
+
+    const rawType = String(base.type || "attack");
+    const pvType = rawType === "guard" ? "defense" : (rawType === "buff" || rawType === "heal" ? "support" : (rawType === "break" ? "break" : "attack"));
+    const typeLabel = pvType === "break" ? "💥 崩し" : pvType === "defense" ? "🛡️ 防御" : pvType === "support" ? "💚 支援" : "⚔️ 攻撃";
+
+    const effects = [];
+    if (st.power > 0) effects.push(`威力倍率：<strong>×${st.power.toFixed(2)}</strong>`);
+    if (pvType === "break") effects.push(`防壁特効：<strong>×${st.guardBreakMult.toFixed(2)}（破壊時に相手攻撃-35%）</strong>`);
+    if (st.shield > 0) effects.push(`防壁強度：<strong>${Math.round(st.shield * 100)}%</strong>`);
+    if (st.healRatio > 0) effects.push(`HP回復：<strong>${Math.round(st.healRatio * 100)}%</strong>`);
+    if (st.nextAtkMult > 1) effects.push(`次撃攻撃バフ：<strong>+${Math.round((st.nextAtkMult - 1) * 100)}%</strong>`);
+    if (st.apGain > 0) effects.push(`追加効果：<strong>AP +${st.apGain}</strong>`);
+    if (effects.length === 0 && base.summary) effects.push(esc(base.summary));
+
+    const rarCol = st.rarity === "UR" ? "linear-gradient(135deg,#9333ea,#ec4899)"
+      : (st.rarity === "SSR" ? "linear-gradient(135deg,#f59e0b,#ef4444)"
+      : (st.rarity === "SR" ? "#3b82f6" : "#10b981"));
+
+    const canAdjust = typeof window.pvpAdjustCardInDeck === "function";
+
+    // Shadow DOM（closed）で外部のMutationObserver・UR装飾スクリプトから完全隔離
+    const host = document.createElement("div");
+    host.id = "hf026-pvp-card-host";
+    const shadow = host.attachShadow({ mode: "closed" });
+
+    shadow.innerHTML = `
+      <style>
+        * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+        .backdrop {
+          position: fixed; inset: 0; z-index: 2147483000;
+          background: rgba(15, 23, 42, 0.68);
+          display: flex; align-items: center; justify-content: center;
+          padding: 14px;
+        }
+        .box {
+          width: 100%; max-width: 380px; max-height: 86vh; overflow-y: auto;
+          background: #ffffff; color: #1e293b;
+          border-radius: 14px; border: 2px solid #0f172a;
+          padding: 13px; box-shadow: 0 12px 32px rgba(0,0,0,0.35);
+          text-align: left;
+        }
+        .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+        .panel {
+          padding: 10px; margin: 9px 0; border-radius: 11px;
+          border: 1.5px solid #38bdf8; background: #f8fafc;
+        }
+        .tags { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 8px; }
+        .tag {
+          display: inline-block; padding: 2px 8px; border-radius: 999px;
+          font-size: 10.5px; font-weight: 800;
+          background: #e2e8f0; color: #0f172a;
+        }
+        .rar { background: ${rarCol}; color: #fff; font-weight: 900; flex-shrink: 0; }
+        .desc { font-size: 11px; color: #475569; line-height: 1.5; margin-bottom: 8px; }
+        .eff {
+          padding: 8px 9px; border-radius: 8px;
+          background: #ffffff; border: 1px solid #cbd5e1;
+          font-size: 11px; line-height: 1.55;
+        }
+        .eff-h { font-size: 10.5px; font-weight: 900; color: #0284c7; margin-bottom: 3px; }
+        .btn {
+          border: 1.5px solid #0f172a; border-radius: 9px;
+          background: #ffffff; color: #0f172a;
+          font-weight: 900; font-size: 12px; padding: 8px 10px;
+          cursor: pointer;
+        }
+        .btn-sm { padding: 4px 10px; font-size: 11px; }
+        .btn-pri { background: #10b981; color: #ffffff; border-color: #065f46; }
+        .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+        .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+      </style>
+      <div class="backdrop" id="bg">
+        <div class="box">
+          <div class="row">
+            <strong style="font-size:14.5px;">🃏 戦術カード詳細</strong>
+            <button class="btn btn-sm" id="btn-close" type="button">閉じる ✕</button>
+          </div>
+
+          <div class="panel">
+            <div class="row">
+              <strong style="font-size:14px;">${esc(base.icon || "🃏")} ${esc(base.name || cardId)}</strong>
+              <span class="tag rar">${esc(st.rarity)}</span>
+            </div>
+            <div class="tags">
+              <span class="tag">${typeLabel}</span>
+              <span class="tag">${em.icon} ${em.name}属性</span>
+              <span class="tag">⚡ AP ${Number(base.cost ?? 1)}</span>
+              <span class="tag">Lv.${lv}</span>
+            </div>
+            ${base.desc ? `<div class="desc">${esc(base.desc)}</div>` : ""}
+            <div class="eff">
+              <div class="eff-h">⚔️ オンライン対戦時の性能</div>
+              ${effects.map(e => `<div>・${e}</div>`).join("")}
+            </div>
+          </div>
+
+          <div class="row" style="font-size:11.5px;">
+            <span>対戦デッキ採用：<strong>${cnt} / ${maxC}枚</strong></span>
+            <span style="color:#64748b;">全体：${total} / ${maxTotal}枚</span>
+          </div>
+
+          ${canAdjust ? `
+            <div class="grid2">
+              <button class="btn" id="btn-sub" type="button" ${cnt <= 0 ? "disabled" : ""}>－ 1枚外す</button>
+              <button class="btn btn-pri" id="btn-add" type="button" ${cnt >= maxC || total >= maxTotal ? "disabled" : ""}>＋ 1枚採用する</button>
+            </div>
+          ` : ""}
+        </div>
+      </div>
+    `;
+
+    shadow.getElementById("bg")?.addEventListener("click", (e) => {
+      if (e.target && e.target.id === "bg") closeSafeModal();
+    });
+    shadow.getElementById("btn-close")?.addEventListener("click", closeSafeModal);
+
+    shadow.getElementById("btn-sub")?.addEventListener("click", () => {
+      try { window.pvpAdjustCardInDeck(cardId, -1); } catch (_) {}
+      setTimeout(() => openSafePvpCardDetail(cardId), 40);
+    });
+    shadow.getElementById("btn-add")?.addEventListener("click", () => {
+      try { window.pvpAdjustCardInDeck(cardId, 1); } catch (_) {}
+      setTimeout(() => openSafePvpCardDetail(cardId), 40);
+    });
+
+    document.body.appendChild(host);
+    playSfx?.("tap");
+  }
+
+  function installFix026() {
+    // 1. グローバル関数を隔離モーダル版へ差し替え
+    if (!window.pvpOpenCardDetail || !window.pvpOpenCardDetail._hf026V2Hooked) {
+      const wrapped = function(cardId) {
+        openSafePvpCardDetail(cardId);
+      };
+      wrapped._hf026V2Hooked = true;
+      window.pvpOpenCardDetail = wrapped;
+    }
+
+    // 2. クリックを capture 段階で横取りし、元の処理や外部スクリプトが走る前に隔離モーダルで開く
+    if (!document._hf026V2ClickBound) {
+      document._hf026V2ClickBound = true;
+      document.addEventListener("click", (e) => {
+        const trigger = e.target?.closest?.("[onclick*='pvpOpenCardDetail']");
+        if (!trigger) return;
+        const oc = trigger.getAttribute("onclick") || "";
+        const m = oc.match(/pvpOpenCardDetail\(\s*['"]([^'"]+)['"]\s*\)/);
+        if (!m) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        openSafePvpCardDetail(m[1]);
+      }, true);
+    }
+  }
+
+  const boot = () => {
+    installFix026();
+    setTimeout(installFix026, 400);
+    setTimeout(installFix026, 1200);
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
