@@ -2220,11 +2220,49 @@
     return { mult: 1.25 + bonusReact, log: "⚡【元素反応】", bonusDmg: 0 };
   }
 
-  function resolveSimultaneousTurn(room, hostMove, guestMove) {
+    function resolveSimultaneousTurn(room, hostMove, guestMove) {
     const H = JSON.parse(JSON.stringify(room.hostState));
     const G = JSON.parse(JSON.stringify(room.guestState));
     const rng = makeRng(`${room.roomId}_T${room.turn}`);
     const logs = [];
+
+    const createPvpExUltCard = (actor) => {
+      const ch = (typeof window.getCharProfile === "function" ? window.getCharProfile(actor.leadCharId) : null)
+        || window.MF_DATA?.CHARACTERS?.[actor.leadCharId] || {};
+      const elKey = ELEM_META[ch.element] ? ch.element : "fire";
+      let ultName = "EX・全力解放";
+      try {
+        const baseUlt = window.MF_CARDS?.getUltCard?.(actor.leadCharId || "protagonist");
+        if (baseUlt?.name) ultName = baseUlt.name;
+      } catch (_) {}
+      return {
+        id: `pvp_ex_${room.turn}_${actor.uid}`,
+        name: ultName,
+        icon: "🌟",
+        type: "ult",
+        isUlt: true,
+        rarity: "UR",
+        element: elKey,
+        cost: 0,
+        power: 2.45,
+        charId: actor.leadCharId || "lunaria",
+        owner: "EX必殺",
+        summary: "AP0 超絶ダメ＆防壁半貫通"
+      };
+    };
+
+    const grantExCardIfReady = (actor) => {
+      if (actor.ex < 100) return;
+      const alreadyHas = (actor.hand || []).some(c => c && (c.isUlt || c.type === "ult"));
+      if (alreadyHas) {
+        actor.ex = 100;
+        return;
+      }
+      actor.ex = 0;
+      const ultCard = createPvpExUltCard(actor);
+      actor.hand.push(ultCard);
+      logs.push(`🌟 ${actor.name}の手札にEX必殺札『${ultCard.name}』が降臨！`);
+    };
 
     const extractPlayed = (fighter, move) => {
       const idxs = Array.isArray(move?.indices) ? move.indices : [];
@@ -2233,21 +2271,26 @@
       let spentAp = 0;
       uniqueSorted.forEach(i => {
         const c = fighter.hand[i];
-        if (c && spentAp + c.cost <= fighter.ap) { spentAp += c.cost; played.push(c); }
+        const cost = Number(c?.cost || 0);
+        if (c && spentAp + cost <= fighter.ap) { spentAp += cost; played.push(c); }
       });
       const usedSet = new Set(played);
       fighter.hand = fighter.hand.filter(c => !usedSet.has(c));
-      played.forEach(c => fighter.discard.push(c));
+      played.forEach(c => {
+        if (!c.isUlt && c.type !== "ult") fighter.discard.push(c);
+      });
       fighter.ap = Math.max(0, fighter.ap - spentAp);
       return played;
     };
 
     const hCards = extractPlayed(H, hostMove);
     const gCards = extractPlayed(G, guestMove);
-    const hUseEx = !!(hostMove?.useEx && H.ex >= 100);
-    const gUseEx = !!(guestMove?.useEx && G.ex >= 100);
-    if (hUseEx) H.ex = 0;
-    if (gUseEx) G.ex = 0;
+    const hHasUltCard = hCards.some(c => c.isUlt || c.type === "ult");
+    const gHasUltCard = gCards.some(c => c.isUlt || c.type === "ult");
+    const hUseExLegacy = !hHasUltCard && !!(hostMove?.useEx && H.ex >= 100);
+    const gUseExLegacy = !gHasUltCard && !!(guestMove?.useEx && G.ex >= 100);
+    if (hUseExLegacy) H.ex = 0;
+    if (gUseExLegacy) G.ex = 0;
 
     const hChain3 = hCards.length === 3;
     const gChain3 = gCards.length === 3;
@@ -2305,7 +2348,6 @@
         const softCap = target.maxHp * 0.34;
         if (rawDmg > softCap) rawDmg = softCap + (rawDmg - softCap) * 0.25;
         let finalDmg = Math.max(120, Math.round(rawDmg));
-
         let shieldMsg = "";
         if (target.shield > 0) {
           if (phaseType === "break") {
@@ -2337,18 +2379,19 @@
       return brokeShield;
     };
 
-    const applyExUlt = (actor, target) => {
+    const applyExUlt = (actor, target, ultCard = null, isChain3Third = false) => {
       const matchup = getResonanceMatchup(actor.resKey, target.resKey);
       const matchupMult = matchup === "adv" ? 1.12 : (matchup === "dis" ? 0.92 : 1.0);
+      const chainMult = isChain3Third ? 1.15 : 1.0;
       const defRed = 500 / (500 + target.def * 0.7);
-      let dmg = Math.round(actor.atk * 2.45 * matchupMult * defRed);
-      const cap = Math.round(target.maxHp * 0.40);
+      let dmg = Math.round(actor.atk * 2.45 * matchupMult * chainMult * defRed);
+      const cap = Math.round(target.maxHp * 0.42);
       if (dmg > cap) dmg = cap;
       const toShield = Math.min(target.shield, Math.round(dmg * 0.5));
       target.shield -= toShield;
       const hpDmg = Math.max(300, dmg - toShield);
       target.hp = Math.max(0, target.hp - hpDmg);
-      logs.push(`🌟 【EX必殺】${actor.name}の全力解放！ → ${hpDmg.toLocaleString()} DMG！`);
+      logs.push(`🌟 【EX必殺】${actor.name}の全力解放！ → ${hpDmg.toLocaleString()} DMG！${ultCard?.name ? `（${ultCard.name}）` : ""}`);
     };
 
     applyDefSup(H, hCards, hChain3);
@@ -2357,8 +2400,15 @@
     if (applyOffensive(G, H, gCards, gChain3, "break", false)) hStaggered = true;
     applyOffensive(H, G, hCards, hChain3, "attack", hStaggered);
     applyOffensive(G, H, gCards, gChain3, "attack", gStaggered);
-    if (hUseEx) applyExUlt(H, G);
-    if (gUseEx) applyExUlt(G, H);
+
+    hCards.forEach((c, idx) => {
+      if (c.isUlt || c.type === "ult") applyExUlt(H, G, c, hChain3 && idx === 2);
+    });
+    gCards.forEach((c, idx) => {
+      if (c.isUlt || c.type === "ult") applyExUlt(G, H, c, gChain3 && idx === 2);
+    });
+    if (hUseExLegacy) applyExUlt(H, G);
+    if (gUseExLegacy) applyExUlt(G, H);
 
     if (hChain3) addExWithRes(H, 15);
     if (gChain3) addExWithRes(G, 15);
@@ -2378,6 +2428,7 @@
         f.frozen = false;
         f.ap = Math.min(6, f.ap + apAdd);
         drawCardsToFive(f, rng);
+        grantExCardIfReady(f);
       });
     }
 
@@ -2391,6 +2442,7 @@
       turnStartedAt: Date.now()
     };
   }
+
 
   // =========================================================
   // PART 6: 🌐 ランク戦 / ルーム戦 / フレンド招待 / AI模擬戦
