@@ -4076,105 +4076,66 @@
 })();
 
 // ---------------------------------------------------------
-// [FIX #020] キャラ／主人公画像の全画面同期 ＆ 破損修復・フォールバック重なり解消
+// [FIX #020] キャラ／主人公画像の全画面同期 ＆ .jpg優先修復・絵文字重なり解消
 // ---------------------------------------------------------
 (function fix020_CharImageSyncAndRepair() {
   if (window._hf020Loaded) return;
   window._hf020Loaded = true;
 
   const resolvedMap = {};
+  const VALID_PROTAG_FILES = [
+    "protagonist_m_cool",
+    "protagonist_m_genki",
+    "protagonist_f_cool",
+    "protagonist_f_genki"
+  ];
 
   function getImgVer() {
     return window.MF_IMG_VER || "536";
   }
 
-  function extractSrcFromHtml(html) {
-    if (!html || typeof html !== "string") return "";
-    const m = html.match(/<img[^>]+src=["']([^"']+)["']/i);
-    return m ? m[1] : "";
-  }
+  function detectProtagonistFileKey(rawSrc = "") {
+    const exactFromSrc = String(rawSrc || "").match(/(protagonist_[mf]_(?:cool|genki))/i);
+    if (exactFromSrc) return exactFromSrc[1].toLowerCase();
 
-  function detectProtagonistGender(rawSrc = "") {
-    if (/_f(?:_|\.|\/|$)/i.test(rawSrc)) return "f";
-    if (/_m(?:_|\.|\/|$)/i.test(rawSrc)) return "m";
     const s = typeof state !== "undefined" && state ? state : {};
-    const hints = [
-      s.protagonistAvatar, s.protagonistImg, s.protagonistLook, s.avatarId,
-      s.protagonistGender, s.playerGender, s.gender, s.avatarGender
+    // state 内やキャラ定義に正確なファイル名があれば最優先で使用
+    const rawValues = [
+      s.protagonistImage, s.protagonistImg, s.protagonistAvatar, s.protagonistLook,
+      s.protagonistType, s.avatar, s.avatarId, s.heroAvatar, s.profile?.avatar,
+      window.MF_DATA?.CHARACTERS?.protagonist?.image
+    ].filter(Boolean).map(v => String(v));
+
+    for (const v of rawValues) {
+      const m = v.match(/(protagonist_[mf]_(?:cool|genki))/i);
+      if (m) return m[1].toLowerCase();
+    }
+
+    const hintStr = [
+      ...rawValues,
+      s.protagonistGender, s.playerGender, s.gender, s.avatarGender,
+      s.protagonistStyle, s.avatarStyle, s.personality, s.protagonistPersonality
     ].filter(Boolean).map(v => String(v).toLowerCase()).join(" ");
-    if (/\bfemale\b|\bwoman\b|_f(?:_|\b)|^f$/.test(hints)) return "f";
-    if (/\bmale\b|\bman\b|_m(?:_|\b)|^m$/.test(hints)) return "m";
-    const ch = typeof window.getCharProfile === "function" ? window.getCharProfile("protagonist") : window.MF_DATA?.CHARACTERS?.protagonist;
-    if (ch?.image && /_f(?:_|\.)/i.test(ch.image)) return "f";
-    return "m";
+
+    const g = (/\bfemale\b|\bwoman\b|女|_f\b|^f$/.test(hintStr) || /_f_/i.test(rawSrc)) ? "f" : "m";
+    const style = (/genki|元気|bright|active/.test(hintStr) || /genki/i.test(rawSrc)) ? "genki" : "cool";
+    return `protagonist_${g}_${style}`;
   }
 
-  function findWorkingProtagonistCandidates(preferGender = "m") {
-    const out = [];
-    const v = getImgVer();
-    const pushUnique = (u) => { if (u && !out.includes(u)) out.push(u); };
-    const g = preferGender === "f" ? "f" : "m";
-    const otherG = g === "f" ? "m" : "f";
-    const s = typeof state !== "undefined" && state ? state : {};
-    const style = String(s.protagonistStyle || s.avatarStyle || "cool").toLowerCase();
-
-    // 1. 解決済みキャッシュから同じ性別の主人公画像を最優先
-    const resolved = window.MF_RESOLVED_IMG_SRC || {};
-    Object.entries(resolved).forEach(([k, val]) => {
-      if (new RegExp(`protagonist_${g}`, "i").test(k) && val) pushUnique(val);
-    });
-
-    // 2. ページ上で正常表示中の同じ性別の主人公画像を参照
-    document.querySelectorAll("img").forEach(im => {
-      const src = im.getAttribute("src") || "";
-      if (new RegExp(`protagonist_${g}`, "i").test(src) && im.complete && im.naturalWidth > 0) {
-        pushUnique(src);
-      }
-    });
-
-    // 3. 同じ性別のファイル候補（拡張子違い含む）
-    const primaryBases = [
-      `assets/protagonist_${g}_${style}`,
-      `assets/protagonist_${g}_cool`,
-      `assets/protagonist_${g}_cute`,
-      `assets/protagonist_${g}_gentle`,
-      `assets/protagonist_${g}_hot`,
-      `assets/protagonist_${g}`,
-      "assets/protagonist"
-    ];
-    primaryBases.forEach(b => {
-      if (resolved[b]) pushUnique(resolved[b]);
-      [".png", ".jpg", ".webp", ".jpeg"].forEach(ext => pushUnique(`${b}${ext}?v=${v}`));
-    });
-
-    // 4. 最終フォールバック（別性別キャッシュ）
-    Object.entries(resolved).forEach(([k, val]) => {
-      if (new RegExp(`protagonist_${otherG}`, "i").test(k) && val) pushUnique(val);
-    });
-    return out;
+  function getProtagonistUrl(rawSrc = "") {
+    const key = detectProtagonistFileKey(rawSrc);
+    return `assets/${key}.jpg?v=${getImgVer()}`;
   }
 
   function resolveCharImgSynced(charId) {
     if (!charId) return "";
     const id = String(charId);
+    if (id === "protagonist") return getProtagonistUrl();
     if (resolvedMap[id]) return resolvedMap[id];
 
     const v = getImgVer();
     const ch = (typeof window.getCharProfile === "function" ? window.getCharProfile(id) : null) ||
       window.MF_DATA?.CHARACTERS?.[id] || null;
-
-    if (id === "protagonist") {
-      const g = detectProtagonistGender(ch?.image || "");
-      const cands = findWorkingProtagonistCandidates(g);
-      if (cands.length > 0) return cands[0];
-    }
-
-    if (ch && typeof window.MF_SPRITES?.portraitHTML === "function") {
-      try {
-        const src = extractSrcFromHtml(window.MF_SPRITES.portraitHTML(ch, "thumb"));
-        if (src) { resolvedMap[id] = src; return src; }
-      } catch (_) {}
-    }
 
     if (ch?.image) return ch.image;
     const base = `assets/${id}`;
@@ -4182,34 +4143,40 @@
     return `${base}.jpg?v=${v}`;
   }
 
-  function buildFallbackCandidatesForBrokenImg(img) {
+  function isProtagonistImgEl(img) {
     const rawSrc = img.getAttribute("src") || "";
+    if (/protagonist/i.test(rawSrc)) return true;
     const alt = (img.getAttribute("alt") || "").trim();
-    const playerName = String(state?.playerName || state?.captainName || state?.name || "").trim();
-    const isProtag = /protagonist/i.test(rawSrc) || (playerName && alt === playerName);
+    const s = typeof state !== "undefined" && state ? state : {};
+    const myNames = [s.playerName, s.captainName, s.commanderName, s.userName, s.name, s.profile?.name]
+      .filter(Boolean).map(v => String(v).trim());
+    if (alt && myNames.includes(alt)) return true;
+    return false;
+  }
 
+  function buildCandidatesForImg(img) {
+    const rawSrc = img.getAttribute("src") || "";
+    const v = getImgVer();
     const list = [];
     const add = (u) => { if (u && u !== rawSrc && !list.includes(u)) list.push(u); };
 
-    // 最優先：元ファイル名そのままの解決済みキャッシュ＆拡張子違い
+    if (isProtagonistImgEl(img)) {
+      const primaryKey = detectProtagonistFileKey(rawSrc);
+      add(`assets/${primaryKey}.jpg?v=${v}`);
+      VALID_PROTAG_FILES.forEach(k => add(`assets/${k}.jpg?v=${v}`));
+      return list;
+    }
+
     const clean = rawSrc.split("?")[0];
-    const query = rawSrc.includes("?") ? "?" + rawSrc.split("?")[1] : `?v=${getImgVer()}`;
+    const query = rawSrc.includes("?") ? "?" + rawSrc.split("?")[1] : `?v=${v}`;
     const noExt = clean.replace(/\.(png|jpe?g|webp|gif)$/i, "");
     if (noExt && noExt.includes("assets/")) {
       if (window.MF_RESOLVED_IMG_SRC?.[noExt]) add(window.MF_RESOLVED_IMG_SRC[noExt]);
-      [".png", ".webp", ".jpg", ".jpeg"].forEach(ext => add(`${noExt}${ext}${query}`));
+      [".jpg", ".png", ".webp", ".jpeg"].forEach(ext => add(`${noExt}${ext}${query}`));
     }
-
-    // 次に主人公用の性別一致候補
-    if (isProtag) {
-      const g = detectProtagonistGender(rawSrc);
-      findWorkingProtagonistCandidates(g).forEach(add);
-    }
-
     return list;
   }
 
-  // 画像が正常表示できたら、隣に残っている絵文字フォールバック枠を隠して1枚に揃える
   function hideFallbackSiblingsForLoadedImg(img) {
     if (!img || !img.parentElement) return;
     img.style.removeProperty("display");
@@ -4221,12 +4188,10 @@
       if (sib === img) return;
       if (sib.tagName === "IMG" || sib.querySelector("img")) return;
       const cs = window.getComputedStyle(sib);
-      // 絶対配置のラベル・バッジ類（IDカード下の名前帯など）は消さない
       if (cs.position === "absolute" || cs.position === "fixed") return;
       const cls = String(sib.className || "").toLowerCase();
       const txt = (sib.textContent || "").trim();
-      const looksFallback = /fallback|emoji|placeholder|avatar|sprite/.test(cls) || txt.length <= 24;
-      if (looksFallback) {
+      if (/fallback|emoji|placeholder|avatar|sprite/.test(cls) || txt.length <= 28) {
         sib.style.display = "none";
       }
     });
@@ -4236,24 +4201,26 @@
     if (!img || img.tagName !== "IMG") return;
     if (img.dataset.hf020Fixed === "1") return;
 
+    // 元のonerrorがimgを非表示にするのを先に解除
+    img.onerror = null;
+    if (img.hasAttribute("onerror")) img.removeAttribute("onerror");
+
     const tried = (img.dataset.hf020Tried || "").split("|").filter(Boolean);
     const curSrc = img.getAttribute("src") || "";
     if (curSrc && !tried.includes(curSrc)) tried.push(curSrc);
 
-    const cands = buildFallbackCandidatesForBrokenImg(img).filter(u => !tried.includes(u));
+    const cands = buildCandidatesForImg(img).filter(u => !tried.includes(u));
     if (cands.length > 0) {
       const nextUrl = cands[0];
       tried.push(nextUrl);
       img.dataset.hf020Tried = tried.join("|");
+      img.style.removeProperty("display");
       img.src = nextUrl;
       return;
     }
 
     img.dataset.hf020Fixed = "1";
     img.style.display = "none";
-    if (img.nextElementSibling && img.nextElementSibling.style.display === "none") {
-      img.nextElementSibling.style.display = "flex";
-    }
   }
 
   function recordLoadedImg(img) {
@@ -4261,24 +4228,26 @@
     hideFallbackSiblingsForLoadedImg(img);
 
     const src = img.getAttribute("src") || "";
-    if (!src) return;
     const m = src.match(/assets\/([^/.?]+)/i);
     if (!m) return;
     const key = m[1];
     window.MF_RESOLVED_IMG_SRC = window.MF_RESOLVED_IMG_SRC || {};
     window.MF_RESOLVED_IMG_SRC[`assets/${key}`] = src;
+    if (!/^protagonist/i.test(key)) resolvedMap[key] = src;
+  }
 
-    if (/^protagonist/i.test(key)) {
-      const wantG = detectProtagonistGender();
-      if (new RegExp(`protagonist_${wantG}`, "i").test(key) || !resolvedMap.protagonist) {
-        resolvedMap.protagonist = src;
-      }
-    } else {
-      resolvedMap[key] = src;
+  function syncProtagonistCache() {
+    const url = getProtagonistUrl();
+    window.MF_RESOLVED_IMG_SRC = window.MF_RESOLVED_IMG_SRC || {};
+    window.MF_RESOLVED_IMG_SRC["assets/protagonist"] = url;
+    window.MF_RESOLVED_IMG_SRC[`assets/${detectProtagonistFileKey()}`] = url;
+    if (window.MF_DATA?.CHARACTERS?.protagonist) {
+      window.MF_DATA.CHARACTERS.protagonist.image = url;
     }
   }
 
   function scanImages() {
+    syncProtagonistCache();
     document.querySelectorAll("img").forEach(img => {
       if (img.complete) {
         if (img.naturalWidth > 0) recordLoadedImg(img);
@@ -4288,6 +4257,8 @@
   }
 
   function installFix020() {
+    syncProtagonistCache();
+
     window.addEventListener("error", e => {
       if (e.target && e.target.tagName === "IMG") repairBrokenImg(e.target);
     }, true);
@@ -4299,10 +4270,11 @@
     let t = null;
     const obs = new MutationObserver(() => {
       if (t) clearTimeout(t);
-      t = setTimeout(scanImages, 60);
+      t = setTimeout(scanImages, 50);
     });
     if (document.body) obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
     scanImages();
+    setTimeout(scanImages, 400);
   }
 
   window.MF_SYNC_CHAR_IMG = {
@@ -4313,3 +4285,145 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", installFix020);
   else installFix020();
 })();
+
+// ---------------------------------------------------------
+// [FIX #021] 対人戦中の元BGM（AudioContext／<audio>）完全停止＆音重なり解消
+// ---------------------------------------------------------
+(function fix021_PreventPvpAudioOverlap() {
+  if (window._hf021Loaded) return;
+  window._hf021Loaded = true;
+
+  const nativeContexts = new Set();
+  const nativeMediaEls = new Set();
+  let lastSuppressed = false;
+
+  function isPvpAudioSuppressActive() {
+    if (window._mfPvpBgmActive) return true;
+    if (document.getElementById("pvp-vs-intro-overlay")) return true;
+    const shell = document.querySelector(".pvp-arena-shell");
+    if (shell && shell.offsetParent !== null) {
+      const txt = shell.textContent || "";
+      if (!/VICTORY！！|DEFEAT…/.test(txt)) return true;
+    }
+    return false;
+  }
+
+  function isCallerFromPvpScript() {
+    try {
+      const stack = String(new Error().stack || "");
+      return /online_pvp_social\.js|pvp_battle_vfx\.js/i.test(stack);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function silenceNativeAudioNow() {
+    // 1. MF_AUDIO の停止系メソッドがあれば実行
+    const ma = window.MF_AUDIO;
+    if (ma) {
+      ["stopBgm", "pauseBgm", "stopMusic", "stop"].forEach(fn => {
+        if (typeof ma[fn] === "function") try { ma[fn](); } catch (_) {}
+      });
+    }
+    // 2. HTML <audio> 要素をすべて一時停止
+    document.querySelectorAll("audio").forEach(a => nativeMediaEls.add(a));
+    nativeMediaEls.forEach(el => {
+      try { if (el && !el.paused) el.pause(); } catch (_) {}
+    });
+    // 3. 元ゲームの AudioContext をすべて一時停止
+    nativeContexts.forEach(ac => {
+      try {
+        if (ac && !ac._hf021IsPvp && ac.state === "running") {
+          ac.suspend().catch(() => {});
+        }
+      } catch (_) {}
+    });
+  }
+
+  function restoreNativeAudioNow() {
+    nativeContexts.forEach(ac => {
+      try {
+        if (ac && !ac._hf021IsPvp && ac.state === "suspended") {
+          ac.resume().catch(() => {});
+        }
+      } catch (_) {}
+    });
+  }
+
+  function patchAudioContextProto(AC) {
+    if (!AC || !AC.prototype || AC.prototype._hf021Patched) return;
+    AC.prototype._hf021Patched = true;
+
+    ["createOscillator", "createBufferSource"].forEach(methodName => {
+      const orig = AC.prototype[methodName];
+      if (typeof orig !== "function") return;
+      AC.prototype[methodName] = function() {
+        const node = orig.apply(this, arguments);
+        if (!this._hf021IsPvp) {
+          if (isCallerFromPvpScript()) {
+            this._hf021IsPvp = true;
+            nativeContexts.delete(this);
+          } else {
+            nativeContexts.add(this);
+            if (isPvpAudioSuppressActive()) {
+              // 対人戦中に元BGMが音を積み上げないよう start を無害化して停止
+              try {
+                node.start = function() {};
+                node.stop = function() {};
+              } catch (_) {}
+              if (this.state === "running") {
+                this.suspend().catch(() => {});
+              }
+            }
+          }
+        }
+        return node;
+      };
+    });
+  }
+
+  function patchMediaPlay() {
+    const proto = window.HTMLMediaElement?.prototype;
+    if (!proto || proto._hf021Patched) return;
+    proto._hf021Patched = true;
+    const origPlay = proto.play;
+    proto.play = function() {
+      nativeMediaEls.add(this);
+      if (isPvpAudioSuppressActive()) {
+        try { this.pause(); } catch (_) {}
+        return Promise.resolve();
+      }
+      return origPlay.apply(this, arguments);
+    };
+  }
+
+  function guardMfAudioPlayBgm() {
+    const ma = window.MF_AUDIO;
+    if (!ma || typeof ma.playBgm !== "function" || ma.playBgm._hf021Guarded) return;
+    const orig = ma.playBgm;
+    ma.playBgm = function() {
+      if (isPvpAudioSuppressActive()) return;
+      return orig.apply(this, arguments);
+    };
+    ma.playBgm._hf021Guarded = true;
+  }
+
+  function syncAudioStateTick() {
+    guardMfAudioPlayBgm();
+    const suppressed = isPvpAudioSuppressActive();
+    if (suppressed) {
+      silenceNativeAudioNow();
+    } else if (lastSuppressed && !suppressed) {
+      restoreNativeAudioNow();
+    }
+    lastSuppressed = suppressed;
+  }
+
+  patchAudioContextProto(window.AudioContext);
+  patchAudioContextProto(window.webkitAudioContext);
+  patchMediaPlay();
+  guardMfAudioPlayBgm();
+
+  setInterval(syncAudioStateTick, 250);
+})();
+ 
