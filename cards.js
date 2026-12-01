@@ -285,9 +285,20 @@ function toggleDeckCharFold() {
   renderDeckView();
 }
 
+function getCardEffectiveRarity(card) {
+  if (!card) return "N";
+  if ((typeof window.isUrCard === "function" && window.isUrCard(card)) || card.isUr || String(card.rarity || "").toUpperCase() === "UR") {
+    return "UR";
+  }
+  const r = String(card.rarity || "N").toUpperCase();
+  return ["SSR", "SR", "R", "N"].includes(r) ? r : "N";
+}
+
 function openCardDetailModal(card) {
   if (!card) return;
   const el = (window.MF_DATA?.ELEMENTS?.[card.element]) || { icon: "✨", name: "煌" };
+  const effRar = getCardEffectiveRarity(card);
+  const isUlt = !!(card.isUlt || card.type === "ult");
   const typeLabel = { attack: "⚔️ 攻撃", break: "💥 崩し", guard: "🛡️ 防御・反撃", buff: "✨ 戦術・支援", heal: "💚 回復", ult: "🌟 EX必殺" }[card.type] || "";
   const tipMap = {
     break: "💡 コツ：敵の予兆が『🛡️装甲硬化』か『⚡チャージ中』の時に出すと特効＋行動キャンセル！",
@@ -295,18 +306,20 @@ function openCardDetailModal(card) {
     attack: `💡 コツ：他の属性カードの直後に出すと『元素反応』が炸裂します！（${el.icon}${el.name}属性）`,
     buff: "💡 コツ：3枚チェインの『1枚目』に置くと後続のカードを大幅に強化できます！",
     heal: "💡 コツ：ピンチの立て直しや長期戦のボス攻略で安定感が上がります！",
-    ult: "💡 コツ：コスト0の切り札！元素反応やバフの後に3枚目として置くと超絶ダメージ！"
+    ult: "💡 ソロ／対人戦ともにEX100%で手札にAP0で降臨！\n【ソロ】限定隊員（未編成時は先頭）の専用EX効果・追加バフが発動。\n【対人戦】先頭隊員のEX必殺札として発動（ATK×245%・防壁50%貫通・共鳴相性反映・3連チェイン3枚目で1.15倍／最大HP42%上限）。"
   };
   document.getElementById("cdm-title").textContent = `${card.icon || "🃏"} ${card.name}`;
   document.getElementById("cdm-meta").innerHTML = `
-    <span class="tag">${card.isLimitedCard ? "👑限定SSR" : (card.rarity || "R")}</span>
+    <span class="tag" ${effRar === "UR" || isUlt ? 'style="background:linear-gradient(90deg,#f59e0b,#ec4899); color:#fff;"' : ""}>${isUlt ? "🌟EX必殺" : (card.isLimitedCard ? "👑限定SSR" : effRar)}</span>
     <span class="tag">AP ${card.cost ?? 1}</span>
     <span class="tag">${el.icon}${el.name}</span><span class="tag">${typeLabel}</span>
     ${card.cardLv ? `<span class="tag" style="background:#ffd13b;">Lv.${card.cardLv}</span>` : ""}
   `;
   document.getElementById("cdm-summary").textContent = card.summary || "";
   document.getElementById("cdm-desc").textContent = card.desc || "";
-  document.getElementById("cdm-tip").textContent = tipMap[card.type] || "";
+  const tipEl = document.getElementById("cdm-tip");
+  tipEl.style.whiteSpace = "pre-line";
+  tipEl.textContent = tipMap[card.type] || "";
   document.getElementById("modal-card-detail").classList.add("active");
   playSfx("tap");
 }
@@ -319,6 +332,11 @@ function openCharCardDetail(charId, cardIdx) {
   const list = window.MF_CARDS.getCharCards(charId);
   if (list[cardIdx]) openCardDetailModal(list[cardIdx]);
 }
+function openCharUltCardDetail(charId) {
+  const ult = window.MF_CARDS.getUltCard(charId);
+  if (ult) openCardDetailModal(ult);
+}
+
 
 function renderDeckView() {
   renderTopBar();
