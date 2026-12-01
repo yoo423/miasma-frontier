@@ -548,10 +548,10 @@ function removeTacticCardById(tid) {
 function autoFillDeck40() {
   const pool = window.MF_CARDS.ensurePool();
   const slot = window.MF_CARDS.ensureDeckSlots();
-  const rarScore = { SSR: 40, SR: 30, R: 20, N: 10 };
+  const rarScore = { UR: 50, SSR: 40, SR: 30, R: 20, N: 10 };
   const owned = Object.values(pool)
     .filter(c => window.MF_CARDS.getCardLevel(c.id) > 0)
-    .sort((a, b) => (rarScore[b.rarity] + window.MF_CARDS.getCardLevel(b.id) * 2) - (rarScore[a.rarity] + window.MF_CARDS.getCardLevel(a.id) * 2));
+    .sort((a, b) => (rarScore[getCardEffectiveRarity(b)] + window.MF_CARDS.getCardLevel(b.id) * 2) - (rarScore[getCardEffectiveRarity(a)] + window.MF_CARDS.getCardLevel(a.id) * 2));
 
   const next = [];
   for (let copy = 1; copy <= 3; copy++) {
@@ -590,7 +590,7 @@ function resetDexFilters() {
   renderCardDexView();
 }
 
-function renderCardDexView() {
+ function renderCardDexView() {
   renderTopBar();
   const pool = window.MF_CARDS.ensurePool();
   const all = Object.values(pool);
@@ -615,19 +615,26 @@ function renderCardDexView() {
     </div>
   `;
 
-  document.getElementById("dex-filter-tabs").innerHTML = ["ALL", "SSR", "SR", "R", "N"].map(r => `
-    <button class="btn-xs ${dexRarityFilter === r ? "btn-primary" : ""}" onclick="dexRarityFilter='${r}'; playSfx('tap'); renderCardDexView();">${r === "ALL" ? "全レア" : r}</button>
-  `).join("");
+  document.getElementById("dex-filter-tabs").innerHTML = ["ALL", "UR", "SSR", "SR", "R", "N"].map(r => {
+    const isSel = dexRarityFilter === r;
+    const urStyle = r === "UR" ? (isSel ? 'style="background:linear-gradient(90deg,#f59e0b,#ec4899); color:#fff; border-color:#fde047;"' : 'style="border-color:#f59e0b; color:#d97706;"') : "";
+    return `
+      <button class="btn-xs ${isSel ? "btn-primary" : ""}" ${urStyle} onclick="dexRarityFilter='${r}'; playSfx('tap'); renderCardDexView();">${r === "ALL" ? "全レア" : (r === "UR" ? "🌈 UR" : r)}</button>
+    `;
+  }).join("");
 
   const elBtns = [{ id: "ALL", label: "全属性" }, ...Object.values(window.MF_DATA?.ELEMENTS || {}).map(e => ({ id: e.id, label: e.icon }))];
   document.getElementById("dex-el-tabs").innerHTML = elBtns.map(b => `
     <button class="btn-xs ${dexElFilter === b.id ? "btn-accent2" : ""}" onclick="dexElFilter='${b.id}'; playSfx('tap'); renderCardDexView();">${b.label}</button>
   `).join("");
 
-  const rarOrd = { SSR: 0, SR: 1, R: 2, N: 3 };
+  const rarOrd = { UR: 0, SSR: 1, SR: 2, R: 3, N: 4 };
   const filtered = all
-    .filter(c => (dexRarityFilter === "ALL" || c.rarity === dexRarityFilter) && (dexElFilter === "ALL" || c.element === dexElFilter))
-    .sort((a, b) => (rarOrd[a.rarity] ?? 9) - (rarOrd[b.rarity] ?? 9));
+    .filter(c => {
+      const effRar = getCardEffectiveRarity(c);
+      return (dexRarityFilter === "ALL" || effRar === dexRarityFilter) && (dexElFilter === "ALL" || c.element === dexElFilter);
+    })
+    .sort((a, b) => (rarOrd[getCardEffectiveRarity(a)] ?? 9) - (rarOrd[getCardEffectiveRarity(b)] ?? 9));
 
   const gridEl = document.getElementById("dex-card-grid");
   if (filtered.length === 0) {
@@ -643,11 +650,14 @@ function renderCardDexView() {
   gridEl.innerHTML = filtered.map(c => {
     const lv = window.MF_CARDS.getCardLevel(c.id);
     const owned = lv > 0;
+    const effRar = getCardEffectiveRarity(c);
+    const isUr = effRar === "UR";
     const el = (window.MF_DATA?.ELEMENTS?.[c.element]) || { icon: "✨", name: "煌" };
+    const urBadgeStyle = isUr ? 'style="background:linear-gradient(90deg,#f59e0b,#ec4899); color:#fff;"' : "";
     if (!owned) {
       return `
-        <div class="dex-card locked" onclick="openTacticCardDetail('${c.id}')">
-          <div class="hc-top"><span class="tag">${c.rarity}</span><span>${el.icon} AP${c.cost}</span></div>
+        <div class="dex-card locked ${isUr ? "is-ur" : ""}" ${isUr ? 'style="border-color:#f59e0b;"' : ""} onclick="openTacticCardDetail('${c.id}')">
+          <div class="hc-top"><span class="tag" ${urBadgeStyle}>${effRar}</span><span>${el.icon} AP${c.cost}</span></div>
           <div style="font-size:26px; filter:grayscale(1) opacity(0.5); margin:5px 0;">${c.icon}</div>
           <div style="font-size:11px; font-weight:900;">🔒 ${escapeHtml(c.name)}</div>
           <div style="font-size:9px; color:var(--muted);">タップで性能確認</div>
@@ -655,8 +665,8 @@ function renderCardDexView() {
       `;
     }
     return `
-      <div class="dex-card el-pat-${c.element}" onclick="openTacticCardDetail('${c.id}')">
-        <div class="hc-top"><span class="hc-cost">${c.cost}</span><span class="hc-type-pill">${c.rarity} Lv.${lv}</span></div>
+      <div class="dex-card el-pat-${c.element} ${isUr ? "is-ur" : ""}" ${isUr ? 'style="border-color:#fde047; box-shadow:0 0 10px rgba(250,204,21,0.45);"' : ""} onclick="openTacticCardDetail('${c.id}')">
+        <div class="hc-top"><span class="hc-cost">${c.cost}</span><span class="hc-type-pill" ${urBadgeStyle}>${effRar} Lv.${lv}</span></div>
         <div style="font-size:26px; margin:4px 0;">${c.icon}</div>
         <div class="hc-title">${escapeHtml(c.name)}</div>
         <div style="font-size:9.5px; color:#f2f4ff; margin-top:2px;">${escapeHtml(c.summary)}</div>
@@ -664,6 +674,7 @@ function renderCardDexView() {
     `;
   }).join("");
 }
+
 
 function claimDexMilestone(targetCount) {
   const m = window.MF_CARDS.DEX_MILESTONES.find(x => x.count === targetCount);
