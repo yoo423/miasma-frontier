@@ -18,22 +18,46 @@ const BASE_FALLBACK_CARDS = {
 };
 
 // =========================================================
-// ⚔️ 対人戦特化・戦術カード追加パック（UR2 / SSR4 / SR4 / R2）
+// ⚔️ 対人戦特化・戦術カード追加パック（全15枚：バランス調整済＋超重量級3枚）
 // =========================================================
 const PVP_TACTIC_CARDS = {
+  // 🌈 UR（バランス調整済＋超重量級2枚）
   pvp_ur_aegis_breaker: {
     id: "pvp_ur_aegis_breaker", rarity: "SSR", isUr: true,
     name: "【極】零式・絶対防壁粉砕", type: "break", element: "arc", cost: 1, icon: "💠",
-    power: 1.55, stagger: 56, guardBreakMult: 3.2, exGain: 24,
-    summary: "💥煌崩し3.2倍 / AP1防壁粉砕",
-    desc: "対人戦の防壁環境をAP1で叩き割る極限ブレイカー。防壁粉砕による体勢崩しと3連チェインを同時に狙える。"
+    power: 1.30, stagger: 50, guardBreakMult: 2.85, exGain: 20,
+    summary: "💥煌崩し2.85倍 / AP1防壁粉砕",
+    desc: "対人戦の防壁環境をAP1で打ち砕く極限ブレイカー。防壁粉砕による体勢崩しと3連チェインを同時に狙える。"
   },
   pvp_ur_chrono_tempo: {
     id: "pvp_ur_chrono_tempo", rarity: "SSR", isUr: true,
     name: "【極】クロノ・チェインシフト", type: "buff", element: "wind", cost: 0, icon: "⏳",
-    apGain: 2, draw: 2, nextAtkMult: 1.48, exGain: 24,
-    summary: "⚡0コス AP+2 / 次撃1.48倍 / 2ドロー",
-    desc: "コスト0でAPを+2供給しつつ次の攻撃を1.48倍に強化。3連チェインと大技の同時展開を実現するテンポ最強札。"
+    apGain: 1, draw: 1, nextAtkMult: 1.35, exGain: 18,
+    summary: "⚡0コス AP+1 / 次撃1.35倍 / 1ドロー",
+    desc: "コスト0でAP+1・1ドロー・次撃1.35倍を同時にこなすテンポ札。超重量級カードや3連チェインへの架け橋。"
+  },
+  pvp_ur_meteor_catastrophe: {
+    id: "pvp_ur_meteor_catastrophe", rarity: "SSR", isUr: true,
+    name: "【極】メテオ・カタストロフィ", type: "attack", element: "fire", cost: 5, icon: "☄️",
+    power: 4.60, stagger: 80, guardBreakMult: 3.5, exGain: 40,
+    summary: "☄️AP5超決戦砲 炎460% / 装甲3.5倍貫通",
+    desc: "AP5を消費して全てを焼き尽くす超重量級の一撃。AP温存やAP+1札と組み合わせて撃てば試合を一撃で決める。"
+  },
+  pvp_ur_eternal_sanctuary: {
+    id: "pvp_ur_eternal_sanctuary", rarity: "SSR", isUr: true,
+    name: "【極】エターナル・サンクチュアリ", type: "guard", element: "arc", cost: 4, icon: "🏰",
+    shield: 2.40, healRatio: 0.45, counterMult: 3.2, nextAtkMult: 1.55, exGain: 30,
+    summary: "🏰AP4超要塞 防壁240%＋45%回復＋次撃1.55倍",
+    desc: "AP4を投じて極大防壁・45%大回復・320%反撃・次撃1.55倍を同時展開する難攻不落の決戦要塞札。"
+  },
+
+  // ✨ SSR（超重量級1枚追加）
+  pvp_ssr_abyss_oblivion: {
+    id: "pvp_ssr_abyss_oblivion", rarity: "SSR",
+    name: "アビス・オブリビオン", type: "attack", element: "ice", cost: 4, icon: "🌌",
+    power: 3.60, stagger: 55, shredTurns: 2, exGain: 32,
+    summary: "🌌AP4超重量 氷360%＋2T防御DOWN",
+    desc: "AP4を消費する極寒の超大型砲撃。水起点から凍結させれば大ダメージと相手の次ターンAP妨害を同時に狙える。"
   },
   pvp_ssr_freeze_lock: {
     id: "pvp_ssr_freeze_lock", rarity: "SSR",
@@ -63,6 +87,8 @@ const PVP_TACTIC_CARDS = {
     summary: "🔥炎255% / 3連チェイン決着札",
     desc: "3連チェインの3枚目（+25%）や蒸発・融解コンボに合わせて相手のHPを一気に刈り取る決定打。"
   },
+
+  // 🔷 SR（オーバードライブ調整済）
   pvp_sr_feint_break: {
     id: "pvp_sr_feint_break", rarity: "SR",
     name: "フェイント・ブレイク", type: "break", element: "fire", cost: 1, icon: "🔨",
@@ -87,16 +113,18 @@ const PVP_TACTIC_CARDS = {
   pvp_sr_ap_overdrive: {
     id: "pvp_sr_ap_overdrive", rarity: "SR",
     name: "戦術オーバードライブ", type: "buff", element: "volt", cost: 0, icon: "🔋",
-    apGain: 1, nextAtkMult: 1.38, exGain: 22,
-    summary: "⚡0コス AP+1 / 次撃1.38倍",
-    desc: "コスト0でAP+1と次撃強化を同時に得る加速札。高コストの大技と3連チェインを両立させる。"
+    apGain: 1, nextAtkMult: 1.22, exGain: 16,
+    summary: "⚡0コス AP+1 / 次撃1.22倍",
+    desc: "コスト0でAP+1と小バフを同時に得る加速札。AP4〜5の超重量級カードや3連チェインの起動に最適。"
   },
+
+  // 🔹 R（クイック・バッシュ調整済）
   pvp_r_quick_bash: {
     id: "pvp_r_quick_bash", rarity: "R",
     name: "クイック・バッシュ", type: "break", element: "wind", cost: 0, icon: "🌪️",
-    power: 0.72, stagger: 28, guardBreakMult: 2.35, exGain: 14,
-    summary: "💥0コス風崩し2.35倍 / チェイン繋ぎ",
-    desc: "コスト0で撃てる超軽量ブレイク札。防壁への牽制と3連チェインの枚数稼ぎを同時にこなす。"
+    power: 0.68, stagger: 24, guardBreakMult: 1.75, exGain: 12,
+    summary: "💥0コス風崩し1.75倍 / 牽制・チェイン",
+    desc: "コスト0で撃てる超軽量ブレイク札。薄い防壁の削りや3連チェインの枚数稼ぎに使える。"
   },
   pvp_r_med_barrier: {
     id: "pvp_r_med_barrier", rarity: "R",
@@ -106,6 +134,7 @@ const PVP_TACTIC_CARDS = {
     desc: "AP1でHP回復と防壁を両立する安定札。防壁が崩しで割られても回復分が確実に残る。"
   }
 };
+
 
 function mergeAllTacticCards() {
   const merged = {
