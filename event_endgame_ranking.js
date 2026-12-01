@@ -209,13 +209,14 @@
       isMilestone,
       hpMult: Number((isMilestone ? baseHp * 1.25 : baseHp).toFixed(2)),
       atkMult: Number((isMilestone ? baseAtk * 1.12 : baseAtk).toFixed(2)),
-      rewardPoints: Math.round(350 + d * 120 + (isMilestone ? 500 : 0)),
+      rewardPoints: Math.round((350 + d * 120 + (isMilestone ? 500 : 0)) * 0.28),
       rewardMedals: Math.round(80 + d * 25 + (isMilestone ? 120 : 0)),
       firstGems: Math.min(250, 50 + d * 12),
       firstCrests: 15 + d * 5,
       firstRainbow: isMilestone ? 1 : 0
     };
   }
+
 
   // イベント画面で「EX」タブが開かれているか厳密判定
   function isEventExTabActive() {
