@@ -85,11 +85,14 @@
   // =========================================================
   // 🎵 オンライン対戦専用BGM ＆ ランク連動ファンファーレエンジン
   // =========================================================
-  const PvpBgmEngine = (() => {
+  
+      const PvpBgmEngine = (() => {
     let ctx = null;
-    let timer = null;
     let step = 0;
     let playing = false;
+    let pendingStart = false;
+    let startDelayTimer = null;
+    let savedNativeGain = null;
     let muted = localStorage.getItem(LS_PVP_BGM_MUTE) === "1";
 
     const BASS_SEQ = [
@@ -218,43 +221,107 @@
       }
     }
 
+    function hookNativeAudioGuard() {
+      const ma = window.MF_AUDIO;
+      if (!ma || typeof ma.playBgm !== "function" || ma.playBgm._pvpBgmGuarded) return;
+      const origPlay = ma.playBgm;
+      ma.playBgm = function() {
+        if (window._mfPvpBgmActive) return;
+        return origPlay.apply(this, arguments);
+      };
+      ma.playBgm._pvpBgmGuarded = true;
+    }
+
     function pauseNativeBgm() {
+      window._mfPvpBgmActive = true;
+      hookNativeAudioGuard();
       try {
-        if (window.MF_AUDIO?.stopBgm) window.MF_AUDIO.stopBgm();
-        else if (window.MF_AUDIO?.pauseBgm) window.MF_AUDIO.pauseBgm();
+        const ma = window.MF_AUDIO;
+        if (ma) {
+          ["stopBgm", "pauseBgm", "stopMusic", "stop"].forEach(fn => {
+            if (typeof ma[fn] === "function") try { ma[fn](); } catch (_) {}
+          });
+          // Web Audio / HTMLAudio を内部保持している場合も確実にミュート・一時停止
+          const g = ma.bgmGain || ma.musicGain || ma.masterGain;
+          if (g && g.gain && typeof g.gain.value === "number") {
+            if (savedNativeGain === null) savedNativeGain = g.gain.value;
+            g.gain.value = 0;
+          }
+          if (ma.bgmAudio && typeof ma.bgmAudio.pause === "function") ma.bgmAudio.pause();
+          if (ma.audio && typeof ma.audio.pause === "function") ma.audio.pause();
+          if (ma.bgmTimer) { clearInterval(ma.bgmTimer); ma.bgmTimer = null; }
+        }
+        document.querySelectorAll("audio").forEach(a => {
+          try { if (!a.paused) a.pause(); } catch (_) {}
+        });
       } catch (_) {}
     }
 
     function resumeNativeBgm() {
-      try { if (window.MF_AUDIO?.playBgm) window.MF_AUDIO.playBgm("home"); } catch (_) {}
+      window._mfPvpBgmActive = false;
+      try {
+        const ma = window.MF_AUDIO;
+        if (ma) {
+          const g = ma.bgmGain || ma.musicGain || ma.masterGain;
+          if (g && g.gain && savedNativeGain !== null) {
+            g.gain.value = savedNativeGain;
+            savedNativeGain = null;
+          }
+          if (typeof ma.playBgm === "function") ma.playBgm("home");
+        }
+      } catch (_) {}
+    }
+
+    function beginLoopNow() {
+      if (!playing) return;
+      pendingStart = false;
+      clearTimeout(startDelayTimer);
+      startDelayTimer = null;
+      clearInterval(window._mfPvpBgmTimer);
+      if (!muted) getCtx();
+      window._mfPvpBgmTimer = setInterval(tick, 145);
     }
 
     return {
-      start() {
-        if (playing) return;
+      start(delayMs = 0) {
+        pauseNativeBgm();
+        if (playing && !pendingStart && window._mfPvpBgmTimer) return;
         playing = true;
         step = 0;
-        pauseNativeBgm();
-        if (!muted) getCtx();
-        clearInterval(timer);
-        timer = setInterval(tick, 145);
+        clearTimeout(startDelayTimer);
+        clearInterval(window._mfPvpBgmTimer);
+        window._mfPvpBgmTimer = null;
+
+        if (delayMs > 0) {
+          pendingStart = true;
+          startDelayTimer = setTimeout(beginLoopNow, delayMs);
+        } else {
+          beginLoopNow();
+        }
+      },
+      startNowIfPending() {
+        if (playing && pendingStart) beginLoopNow();
       },
       stop(restoreHome = true) {
-        if (!playing) return;
+        const wasActive = playing || pendingStart || window._mfPvpBgmActive;
         playing = false;
-        clearInterval(timer);
-        timer = null;
-        if (restoreHome) resumeNativeBgm();
+        pendingStart = false;
+        clearTimeout(startDelayTimer);
+        startDelayTimer = null;
+        clearInterval(window._mfPvpBgmTimer);
+        window._mfPvpBgmTimer = null;
+        if (wasActive && restoreHome) resumeNativeBgm();
+        else window._mfPvpBgmActive = false;
       },
       playVsFanfare,
       toggleMute() {
         muted = !muted;
         localStorage.setItem(LS_PVP_BGM_MUTE, muted ? "1" : "0");
-        if (!muted && playing) getCtx();
+        if (!muted && playing && !pendingStart) getCtx();
         return !muted;
       },
       isMuted: () => muted,
-      isPlaying: () => playing
+      isPlaying: () => playing || pendingStart
     };
   })();
 
