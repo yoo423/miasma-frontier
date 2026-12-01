@@ -112,13 +112,17 @@
       392.00, 466.16, 587.33, 783.99, 329.63, 440.00, 523.25, 659.25
     ];
 
-    function getCtx() {
+        function getCtx() {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return null;
-      if (!ctx) ctx = new AC();
+      if (!ctx) {
+        ctx = new AC();
+        ctx._mfPvpDedicated = true;
+      }
       if (ctx.state === "suspended") ctx.resume().catch(() => {});
       return ctx;
     }
+
 
     function playNoteAt(ac, when, freq, type, dur, vol, detune = 0) {
       if (!freq || freq <= 0) return;
