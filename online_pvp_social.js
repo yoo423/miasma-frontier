@@ -3125,7 +3125,7 @@
             </div>
           </div>
           <div style="display:flex; gap:4px; align-items:center; flex-shrink:0;">
-            ${room.phase === "select" && activeRole !== "ai_local" ? `<span class="tag" style="background:#1e293b; color:#fde047; border:1px solid #facc15; font-size:9.5px;">残${secLeft}s</span>` : ""}
+          ${room.phase === "select" && activeRole !== "ai_local" ? `<span id="pvp-turn-sec-tag" class="tag" style="background:#1e293b; color:#fde047; border:1px solid #facc15; font-size:9.5px;">残${secLeft}s</span>` : ""}
             <button class="pvp-top-btn" onclick="pvpToggleBattleBgm()">${bgmMuted ? "🔇" : "🔊"}</button>
             <button class="pvp-top-btn" onclick="pvpSurrenderMatch()">${room.phase === "finished" ? "戻る" : "降参"}</button>
           </div>
