@@ -4287,7 +4287,7 @@
 })();
 
 // ---------------------------------------------------------
-// [FIX #021] 対人戦中の元BGM（AudioContext／<audio>）完全停止＆音重なり解消
+// [FIX #021] 対人戦の戦闘中のみ元BGM（アリーナ/ホーム曲）を完全停止＆終了後に復帰
 // ---------------------------------------------------------
 (function fix021_PreventPvpAudioOverlap() {
   if (window._hf021Loaded) return;
@@ -4295,9 +4295,10 @@
 
   const nativeContexts = new Set();
   const nativeMediaEls = new Set();
+  const pausedMediaEls = new Set();
   let lastSuppressed = false;
 
-  function isPvpAudioSuppressActive() {
+  function isPvpBattleAudioActive() {
     if (window._mfPvpBgmActive) return true;
     if (document.getElementById("pvp-vs-intro-overlay")) return true;
     const shell = document.querySelector(".pvp-arena-shell");
@@ -4308,32 +4309,41 @@
     return false;
   }
 
-  function isCallerFromPvpScript() {
-    try {
-      const stack = String(new Error().stack || "");
-      return /online_pvp_social\.js|pvp_battle_vfx\.js/i.test(stack);
-    } catch (_) {
-      return false;
-    }
+  function collectNativeHandlesFromMfAudio() {
+    const ma = window.MF_AUDIO;
+    if (!ma || typeof ma !== "object") return;
+    Object.values(ma).forEach(val => {
+      if (!val || typeof val !== "object") return;
+      if (val instanceof HTMLMediaElement) nativeMediaEls.add(val);
+      if (typeof val.suspend === "function" && typeof val.createGain === "function" && !val._mfPvpDedicated) {
+        nativeContexts.add(val);
+      }
+    });
   }
 
   function silenceNativeAudioNow() {
-    // 1. MF_AUDIO の停止系メソッドがあれば実行
+    collectNativeHandlesFromMfAudio();
+
     const ma = window.MF_AUDIO;
     if (ma) {
       ["stopBgm", "pauseBgm", "stopMusic", "stop"].forEach(fn => {
         if (typeof ma[fn] === "function") try { ma[fn](); } catch (_) {}
       });
     }
-    // 2. HTML <audio> 要素をすべて一時停止
+
     document.querySelectorAll("audio").forEach(a => nativeMediaEls.add(a));
     nativeMediaEls.forEach(el => {
-      try { if (el && !el.paused) el.pause(); } catch (_) {}
+      try {
+        if (el && !el.paused) {
+          el.pause();
+          pausedMediaEls.add(el);
+        }
+      } catch (_) {}
     });
-    // 3. 元ゲームの AudioContext をすべて一時停止
+
     nativeContexts.forEach(ac => {
       try {
-        if (ac && !ac._hf021IsPvp && ac.state === "running") {
+        if (ac && !ac._mfPvpDedicated && ac.state === "running") {
           ac.suspend().catch(() => {});
         }
       } catch (_) {}
@@ -4343,37 +4353,45 @@
   function restoreNativeAudioNow() {
     nativeContexts.forEach(ac => {
       try {
-        if (ac && !ac._hf021IsPvp && ac.state === "suspended") {
+        if (ac && !ac._mfPvpDedicated && ac.state === "suspended") {
           ac.resume().catch(() => {});
         }
       } catch (_) {}
     });
+    pausedMediaEls.forEach(el => {
+      try { if (el && el.paused) el.play().catch(() => {}); } catch (_) {}
+    });
+    pausedMediaEls.clear();
   }
 
   function patchAudioContextProto(AC) {
-    if (!AC || !AC.prototype || AC.prototype._hf021Patched) return;
-    AC.prototype._hf021Patched = true;
+    if (!AC || !AC.prototype || AC.prototype._hf021PatchedV2) return;
+    AC.prototype._hf021PatchedV2 = true;
 
-    ["createOscillator", "createBufferSource"].forEach(methodName => {
+    const origResume = AC.prototype.resume;
+    if (typeof origResume === "function") {
+      AC.prototype.resume = function() {
+        if (!this._mfPvpDedicated) {
+          nativeContexts.add(this);
+          if (isPvpBattleAudioActive()) return Promise.resolve();
+        }
+        return origResume.apply(this, arguments);
+      };
+    }
+
+    ["createOscillator", "createBufferSource", "createGain"].forEach(methodName => {
       const orig = AC.prototype[methodName];
       if (typeof orig !== "function") return;
       AC.prototype[methodName] = function() {
         const node = orig.apply(this, arguments);
-        if (!this._hf021IsPvp) {
-          if (isCallerFromPvpScript()) {
-            this._hf021IsPvp = true;
-            nativeContexts.delete(this);
-          } else {
-            nativeContexts.add(this);
-            if (isPvpAudioSuppressActive()) {
-              // 対人戦中に元BGMが音を積み上げないよう start を無害化して停止
-              try {
-                node.start = function() {};
-                node.stop = function() {};
-              } catch (_) {}
-              if (this.state === "running") {
-                this.suspend().catch(() => {});
-              }
+        if (!this._mfPvpDedicated) {
+          nativeContexts.add(this);
+          if (isPvpBattleAudioActive()) {
+            if (methodName !== "createGain") {
+              try { node.start = function() {}; node.stop = function() {}; } catch (_) {}
+            }
+            if (this.state === "running") {
+              this.suspend().catch(() => {});
             }
           }
         }
@@ -4382,14 +4400,27 @@
     });
   }
 
-  function patchMediaPlay() {
+  function patchMediaPlayAndAudioCtor() {
+    if (typeof window.Audio === "function" && !window.Audio._hf021Patched) {
+      const OrigAudio = window.Audio;
+      const WrappedAudio = function() {
+        const inst = new OrigAudio(...arguments);
+        nativeMediaEls.add(inst);
+        return inst;
+      };
+      WrappedAudio.prototype = OrigAudio.prototype;
+      WrappedAudio._hf021Patched = true;
+      window.Audio = WrappedAudio;
+    }
+
     const proto = window.HTMLMediaElement?.prototype;
-    if (!proto || proto._hf021Patched) return;
-    proto._hf021Patched = true;
+    if (!proto || proto._hf021PatchedV2) return;
+    proto._hf021PatchedV2 = true;
     const origPlay = proto.play;
     proto.play = function() {
       nativeMediaEls.add(this);
-      if (isPvpAudioSuppressActive()) {
+      if (isPvpBattleAudioActive()) {
+        pausedMediaEls.add(this);
         try { this.pause(); } catch (_) {}
         return Promise.resolve();
       }
@@ -4399,18 +4430,18 @@
 
   function guardMfAudioPlayBgm() {
     const ma = window.MF_AUDIO;
-    if (!ma || typeof ma.playBgm !== "function" || ma.playBgm._hf021Guarded) return;
+    if (!ma || typeof ma.playBgm !== "function" || ma.playBgm._hf021GuardedV2) return;
     const orig = ma.playBgm;
     ma.playBgm = function() {
-      if (isPvpAudioSuppressActive()) return;
+      if (isPvpBattleAudioActive()) return;
       return orig.apply(this, arguments);
     };
-    ma.playBgm._hf021Guarded = true;
+    ma.playBgm._hf021GuardedV2 = true;
   }
 
   function syncAudioStateTick() {
     guardMfAudioPlayBgm();
-    const suppressed = isPvpAudioSuppressActive();
+    const suppressed = isPvpBattleAudioActive();
     if (suppressed) {
       silenceNativeAudioNow();
     } else if (lastSuppressed && !suppressed) {
@@ -4421,9 +4452,8 @@
 
   patchAudioContextProto(window.AudioContext);
   patchAudioContextProto(window.webkitAudioContext);
-  patchMediaPlay();
+  patchMediaPlayAndAudioCtor();
   guardMfAudioPlayBgm();
 
-  setInterval(syncAudioStateTick, 250);
+  setInterval(syncAudioStateTick, 200);
 })();
- 
