@@ -2950,7 +2950,7 @@
 
   function renderActiveBattleScreen(view) {
     ensurePvpBattleArenaStyle();
-    const room = activeRoomData;
+    const room = normalizeRoomData(activeRoomData);
     const myUid = getOrCreateUid();
     const isHost = activeRole === "host" || activeRole === "ai_local";
     const me = isHost ? room.hostState : room.guestState;
