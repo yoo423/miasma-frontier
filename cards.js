@@ -16,11 +16,11 @@ const BASE_FALLBACK_CARDS = {
   frost_shard: { id: "frost_shard", rarity: "N", name: "氷晶スロー", type: "attack", element: "ice", cost: 0, icon: "❄️", power: 0.75, stagger: 10, summary: "❄️0コス氷 / 凍結・融解起点", desc: "コスト0で氷属性を付着できる軽快な攻撃札。" },
   arc_bolt: { id: "arc_bolt", rarity: "N", name: "アーク・ボルト", type: "attack", element: "arc", cost: 0, icon: "✨", power: 0.72, shield: 0.3, stagger: 12, summary: "✨0コス煌＋🛡️小防壁", desc: "コスト0で攻撃と小バリアを同時展開。" }
 };
+
 // =========================================================
 // ⚔️ 対人戦特化・戦術カード追加パック（UR2 / SSR4 / SR4 / R2）
 // =========================================================
 const PVP_TACTIC_CARDS = {
-  // 🌈 UR（パック排出互換のため rarity:"SSR" + isUr:true + 【極】表記）
   pvp_ur_aegis_breaker: {
     id: "pvp_ur_aegis_breaker", rarity: "SSR", isUr: true,
     name: "【極】零式・絶対防壁粉砕", type: "break", element: "arc", cost: 1, icon: "💠",
@@ -35,8 +35,6 @@ const PVP_TACTIC_CARDS = {
     summary: "⚡0コス AP+2 / 次撃1.48倍 / 2ドロー",
     desc: "コスト0でAPを+2供給しつつ次の攻撃を1.48倍に強化。3連チェインと大技の同時展開を実現するテンポ最強札。"
   },
-
-  // ✨ SSR
   pvp_ssr_freeze_lock: {
     id: "pvp_ssr_freeze_lock", rarity: "SSR",
     name: "絶対氷結・APロック", type: "attack", element: "ice", cost: 1, icon: "🧊",
@@ -65,8 +63,6 @@ const PVP_TACTIC_CARDS = {
     summary: "🔥炎255% / 3連チェイン決着札",
     desc: "3連チェインの3枚目（+25%）や蒸発・融解コンボに合わせて相手のHPを一気に刈り取る決定打。"
   },
-
-  // 🔷 SR
   pvp_sr_feint_break: {
     id: "pvp_sr_feint_break", rarity: "SR",
     name: "フェイント・ブレイク", type: "break", element: "fire", cost: 1, icon: "🔨",
@@ -95,8 +91,6 @@ const PVP_TACTIC_CARDS = {
     summary: "⚡0コス AP+1 / 次撃1.38倍",
     desc: "コスト0でAP+1と次撃強化を同時に得る加速札。高コストの大技と3連チェインを両立させる。"
   },
-
-  // 🔹 R
   pvp_r_quick_bash: {
     id: "pvp_r_quick_bash", rarity: "R",
     name: "クイック・バッシュ", type: "break", element: "wind", cost: 0, icon: "🌪️",
@@ -119,22 +113,6 @@ function mergeAllTacticCards() {
     ...(window.MF_CARDS_PART1 || {}),
     ...(window.MF_CARDS_PART2 || {}),
     ...PVP_TACTIC_CARDS
-  };
-  if (window.MF_EVENTS_DATA?.SEASONAL_CARDS && typeof getEventTodayStr === "function") {
-    const today = getEventTodayStr();
-    window.MF_EVENTS_DATA.SEASONAL_CARDS.forEach(c => {
-      if (today >= c.releaseDate) merged[c.id] = { ...c };
-    });
-  }
-  return merged;
-}
-
-
-function mergeAllTacticCards() {
-  const merged = {
-    ...BASE_FALLBACK_CARDS,
-    ...(window.MF_CARDS_PART1 || {}),
-    ...(window.MF_CARDS_PART2 || {})
   };
   if (window.MF_EVENTS_DATA?.SEASONAL_CARDS && typeof getEventTodayStr === "function") {
     const today = getEventTodayStr();
@@ -171,7 +149,8 @@ Object.assign(window.MF_CARDS, {
     { count: 40,  gems: 640,  label: "40種収集ボーナス" },
     { count: 60,  gems: 960,  label: "60種収集ボーナス" },
     { count: 80,  gems: 1280, label: "80種収集ボーナス" },
-    { count: 102, gems: 2400, label: "102種達成ボーナス！" }
+    { count: 102, gems: 2400, label: "102種達成ボーナス！" },
+    { count: 114, gems: 3000, label: "114種達成ボーナス！" }
   ],
 
   ensurePool() {
@@ -374,6 +353,15 @@ let deckShowCharCards = false;
 let dexRarityFilter = "ALL";
 let dexElFilter = "ALL";
 
+function getCardEffectiveRarity(card) {
+  if (!card) return "N";
+  if ((typeof window.isUrCard === "function" && window.isUrCard(card)) || card.isUr || String(card.rarity || "").toUpperCase() === "UR") {
+    return "UR";
+  }
+  const r = String(card.rarity || "N").toUpperCase();
+  return ["SSR", "SR", "R", "N"].includes(r) ? r : "N";
+}
+
 function switchDeckSlot(idx) {
   window.MF_CARDS.ensureDeckSlots();
   if (idx < 0 || idx >= window.MF_CARDS.MAX_DECK_SLOTS) return;
@@ -396,15 +384,6 @@ function toggleDeckCharFold() {
   deckShowCharCards = !deckShowCharCards;
   playSfx("tap");
   renderDeckView();
-}
-
-function getCardEffectiveRarity(card) {
-  if (!card) return "N";
-  if ((typeof window.isUrCard === "function" && window.isUrCard(card)) || card.isUr || String(card.rarity || "").toUpperCase() === "UR") {
-    return "UR";
-  }
-  const r = String(card.rarity || "N").toUpperCase();
-  return ["SSR", "SR", "R", "N"].includes(r) ? r : "N";
 }
 
 function openCardDetailModal(card) {
@@ -450,14 +429,12 @@ function openCharUltCardDetail(charId) {
   if (ult) openCardDetailModal(ult);
 }
 
-
 function renderDeckView() {
   renderTopBar();
   const pool = window.MF_CARDS.ensurePool();
   state.ownedCards = state.ownedCards || { ...window.MF_CARDS.STARTER_OWNED_CARDS };
   const activeSlot = window.MF_CARDS.ensureDeckSlots();
 
-  // デッキスロット5枠タブ
   const slotBar = document.getElementById("deck-slot-tabs");
   if (slotBar) {
     slotBar.innerHTML = state.deckSlots.map((sl, i) => `
@@ -469,17 +446,16 @@ function renderDeckView() {
   const slotTitle = document.getElementById("deck-active-name");
   if (slotTitle) slotTitle.textContent = `選択中：#${state.activeDeckIdx + 1}『${activeSlot.name}』`;
 
-  // 小隊4人の自動固有カード12枚（折りたたみ切替でスッキリ見やすく）
   const charCardsAll = [];
   state.party.forEach(id => charCardsAll.push(...window.MF_CARDS.getCharCards(id)));
 
   const charFoldHeader = `
     <div class="top-row" style="background:var(--surface-sub); padding:7px 9px; border-radius:10px; cursor:pointer;" onclick="toggleDeckCharFold()">
-      <strong style="font-size:11.5px;">🛡️ 編成隊員の固定カード（自動12枚）</strong>
+      <strong style="font-size:11.5px;">🛡️ 編成隊員の固定カード＆EX必殺（自動12枚）</strong>
       <span class="btn-xs">${deckShowCharCards ? "▲ 閉じる" : "▼ 中身を見る"}</span>
     </div>
   `;
-    const charDetailHtml = deckShowCharCards ? `<div style="margin-top:6px;">
+  const charDetailHtml = deckShowCharCards ? `<div style="margin-top:6px;">
     <div style="font-size:10px; color:var(--muted); background:var(--surface-sub); border:1px dashed var(--border); border-radius:8px; padding:6px 8px; margin-bottom:6px; line-height:1.45;">
       🌟 <strong>EX必殺札（AP0）</strong>：EX100%で手札に自動降臨。<br>
       ・<strong>ソロ</strong>：限定隊員（未編成時は先頭）の専用EX効果を発動<br>
@@ -515,7 +491,6 @@ function renderDeckView() {
     }).join("")}</div>` : "";
   document.getElementById("deck-char-cards").innerHTML = charFoldHeader + charDetailHtml;
 
-  // デッキ全体の直感ステータス集計（合計枚数・平均AP・役割バランス）
   const tCards = activeSlot.cards.map(tid => pool[tid]).filter(Boolean);
   const fullDeck = [...charCardsAll, ...tCards];
   const tLen = tCards.length;
@@ -532,7 +507,6 @@ function renderDeckView() {
     : `<span style="color:#18b88a;">✅ 出撃OK</span>`;
   document.getElementById("deck-tactic-count").innerHTML = `合計 ${totalDeck} / 40枚 ${validNote}`;
 
-  // 採用中の戦術カードを属性色付きビジュアルチップ＋バランスゲージで表示
   const grouped = {};
   activeSlot.cards.forEach(tid => { grouped[tid] = (grouped[tid] || 0) + 1; });
 
@@ -568,7 +542,6 @@ function renderDeckView() {
 
   document.getElementById("deck-current-tactics").innerHTML = statsHtml + chipsHtml;
 
-  // 役割フィルター ＋ 属性フィルター
   const typeBtns = [
     { id: "ALL", label: "全役割" },
     { id: "attack", label: "⚔️攻撃" },
@@ -587,9 +560,7 @@ function renderDeckView() {
     </div>
   `;
 
-  // 所持カードプールを「バトルと同じ属性カラーの2列ビジュアルカード＋『− / 枚数 / ＋』ステッパー」で描画
-  const rarOrd = { SSR: 0, SR: 1, R: 2, N: 3 };
-    const rarOrd = { UR: 0, SSR: 1, SR: 2, R: 3, N: 4 };
+  const rarOrd = { UR: 0, SSR: 1, SR: 2, R: 3, N: 4 };
   const ownedList = Object.values(pool)
     .filter(c => {
       if (window.MF_CARDS.getCardLevel(c.id) <= 0) return false;
@@ -703,7 +674,7 @@ function resetDexFilters() {
   renderCardDexView();
 }
 
- function renderCardDexView() {
+function renderCardDexView() {
   renderTopBar();
   const pool = window.MF_CARDS.ensurePool();
   const all = Object.values(pool);
@@ -788,7 +759,6 @@ function resetDexFilters() {
   }).join("");
 }
 
-
 function claimDexMilestone(targetCount) {
   const m = window.MF_CARDS.DEX_MILESTONES.find(x => x.count === targetCount);
   if (!m || getOwnedCardCount() < m.count) return;
@@ -800,7 +770,7 @@ function claimDexMilestone(targetCount) {
   if (typeof updateTabletBadge === "function") updateTabletBadge();
   renderCardDexView();
   showToast(`🎉 ${m.label}受取！💎結晶石+${m.gems}！`);
-    }
+}
 
 // =========================================================
 // ✨ 戦術カード全効果レベル強化エンジン（攻撃・回復・防壁・反撃・バフ・崩し・EX・弱体すべて同期）
@@ -809,7 +779,7 @@ function claimDexMilestone(targetCount) {
   if (!window.MF_CARDS) return;
 
   function getCardGrowthRates(card) {
-    const isUr = typeof window.isUrCard === "function" ? window.isUrCard(card) : card?.rarity === "UR";
+    const isUr = getCardEffectiveRarity(card) === "UR";
     if (isUr) return { main: 0.22, heal: 0.16, buff: 0.24, ex: 0.18, stag: 0.16, brk: 0.14 };
     const r = card?.rarity || "R";
     if (r === "SSR") return { main: 0.18, heal: 0.14, buff: 0.20, ex: 0.15, stag: 0.14, brk: 0.12 };
@@ -852,36 +822,19 @@ function claimDexMilestone(targetCount) {
 
     const g = getCardGrowthRates(baseCard);
 
-    if (baseCard.power) {
-      sc.power = Number((baseCard.power * (1 + step * g.main)).toFixed(2));
-    }
-    if (baseCard.healRatio) {
-      sc.healRatio = Math.min(1.0, Number((baseCard.healRatio * (1 + step * g.heal)).toFixed(2)));
-    }
-    if (baseCard.shield) {
-      sc.shield = Number((baseCard.shield * (1 + step * g.main)).toFixed(2));
-    }
-    if (baseCard.counterMult) {
-      sc.counterMult = Number((baseCard.counterMult * (1 + step * g.main)).toFixed(2));
-    }
+    if (baseCard.power) sc.power = Number((baseCard.power * (1 + step * g.main)).toFixed(2));
+    if (baseCard.healRatio) sc.healRatio = Math.min(1.0, Number((baseCard.healRatio * (1 + step * g.heal)).toFixed(2)));
+    if (baseCard.shield) sc.shield = Number((baseCard.shield * (1 + step * g.main)).toFixed(2));
+    if (baseCard.counterMult) sc.counterMult = Number((baseCard.counterMult * (1 + step * g.main)).toFixed(2));
     if (baseCard.nextAtkMult && baseCard.nextAtkMult > 1) {
       const bonus = (baseCard.nextAtkMult - 1) * (1 + step * g.buff);
       sc.nextAtkMult = Number((1 + bonus).toFixed(2));
     }
-    if (baseCard.stagger) {
-      sc.stagger = Math.round(baseCard.stagger * (1 + step * g.stag));
-    }
-    if (baseCard.guardBreakMult) {
-      sc.guardBreakMult = Number((baseCard.guardBreakMult * (1 + step * g.brk)).toFixed(2));
-    }
-    if (baseCard.exGain) {
-      sc.exGain = Math.round(baseCard.exGain * (1 + step * g.ex));
-    }
-    if (baseCard.shredTurns && lv >= 4) {
-      sc.shredTurns = baseCard.shredTurns + 1;
-    }
+    if (baseCard.stagger) sc.stagger = Math.round(baseCard.stagger * (1 + step * g.stag));
+    if (baseCard.guardBreakMult) sc.guardBreakMult = Number((baseCard.guardBreakMult * (1 + step * g.brk)).toFixed(2));
+    if (baseCard.exGain) sc.exGain = Math.round(baseCard.exGain * (1 + step * g.ex));
+    if (baseCard.shredTurns && lv >= 4) sc.shredTurns = baseCard.shredTurns + 1;
 
-    // AP回復・ドローのみの純粋支援札も強化で確実に恩恵が出るようEX加速を付与
     if (!baseCard.power && !baseCard.healRatio && !baseCard.shield && !baseCard.counterMult && !(baseCard.nextAtkMult > 1) && !baseCard.exGain) {
       sc.exGain = step * 8;
     }
@@ -901,7 +854,6 @@ function claimDexMilestone(targetCount) {
     return 1;
   }
 
-  // 1. getLeveledTacticCard を全効果強化版へ統一
   window.MF_CARDS.getLeveledTacticCard = function(cardId, overrideLv) {
     const pool = typeof window.MF_CARDS.ensurePool === "function"
       ? window.MF_CARDS.ensurePool()
@@ -913,7 +865,6 @@ function claimDexMilestone(targetCount) {
   };
   window.MF_CARDS.computeScaledTacticCard = computeScaledTacticCard;
 
-  // 2. バトル出撃デッキ（buildActiveDeck）の全戦術カードへ全効果強化を確実に反映
   if (typeof window.MF_CARDS.buildActiveDeck === "function" && !window.MF_CARDS.buildActiveDeck._fullScaleHooked) {
     const origBuild = window.MF_CARDS.buildActiveDeck;
     window.MF_CARDS.buildActiveDeck = function() {
@@ -930,7 +881,6 @@ function claimDexMilestone(targetCount) {
     window.MF_CARDS.buildActiveDeck._fullScaleHooked = true;
   }
 
-  // 3. デッキ画面・図鑑のカードサマリー表記を強化後の実数値へリアルタイム同期
   function syncScaledSummariesInRoot(rootEl) {
     if (!rootEl) return;
     const pool = window.MF_CARDS.TACTIC_CARDS || {};
@@ -954,7 +904,6 @@ function claimDexMilestone(targetCount) {
         sumEl.textContent = scaled.summary;
         return;
       }
-      // クラス名がない場合、元サマリー文字列と一致する要素を差し替え
       if (base.summary) {
         tile.querySelectorAll("div, span").forEach(el => {
           if (el.children.length === 0 && el.textContent.trim() === base.summary.trim()) {
@@ -965,7 +914,6 @@ function claimDexMilestone(targetCount) {
     });
   }
 
-  // 4. カード詳細モーダルに「現在Lvの全効果 ＆ 次Lvへの伸び幅」パネルを自動表示
   function buildStatComparisonHtml(cardId) {
     const pool = window.MF_CARDS.TACTIC_CARDS || {};
     const base = typeof cardId === "object" ? cardId : pool[cardId];
@@ -1021,7 +969,6 @@ function claimDexMilestone(targetCount) {
     const lv = getLevelSafe(base.id);
     const scaled = computeScaledTacticCard(base, lv);
 
-    // モーダル内の元サマリー表記を強化後へ置換
     if (lv > 1 && base.summary && scaled.summary) {
       modal.querySelectorAll("div, span, strong").forEach(el => {
         if (el.children.length === 0 && el.textContent.includes(base.summary)) {
@@ -1040,7 +987,6 @@ function claimDexMilestone(targetCount) {
     wrap.innerHTML = html;
     const panel = wrap.firstElementChild;
 
-    // 強化ボタンの直前（なければ末尾）に差し込む
     const upgBtn = Array.from(box.querySelectorAll("button")).find(b => /強化|レベルアップ|Lv\./.test(b.textContent || ""));
     if (upgBtn && upgBtn.parentNode) upgBtn.parentNode.insertBefore(panel, upgBtn);
     else box.appendChild(panel);
