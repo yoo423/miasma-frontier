@@ -4076,7 +4076,7 @@
 })();
 
 // ---------------------------------------------------------
-// [FIX #020] キャラ／主人公画像の全画面同期 ＆ .jpg優先修復・絵文字重なり解消
+// [FIX #020] キャラ／主人公画像の全画面同期 ＆ スライドイン／重なり完全解消
 // ---------------------------------------------------------
 (function fix020_CharImageSyncAndRepair() {
   if (window._hf020Loaded) return;
@@ -4094,12 +4094,33 @@
     return window.MF_IMG_VER || "536";
   }
 
+  function ensureNoSlideStyle() {
+    if (document.getElementById("hf020-no-slide-style")) return;
+    const st = document.createElement("style");
+    st.id = "hf020-no-slide-style";
+    st.textContent = `
+      img[src*="protagonist"]:not(#btl-cutin img):not(#pvp-vs-intro-overlay img):not(#pvp-vfx-layer img) {
+        animation: none !important;
+        transition: none !important;
+        transform: none !important;
+      }
+      .hf020-img-settled,
+      .hf020-img-settled * {
+        animation: none !important;
+        transition: none !important;
+      }
+      .pvp-arena-shell button[onclick*="pvpToggleExUlt"] {
+        display: none !important;
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
   function detectProtagonistFileKey(rawSrc = "") {
     const exactFromSrc = String(rawSrc || "").match(/(protagonist_[mf]_(?:cool|genki))/i);
     if (exactFromSrc) return exactFromSrc[1].toLowerCase();
 
     const s = typeof state !== "undefined" && state ? state : {};
-    // state 内やキャラ定義に正確なファイル名があれば最優先で使用
     const rawValues = [
       s.protagonistImage, s.protagonistImg, s.protagonistAvatar, s.protagonistLook,
       s.protagonistType, s.avatar, s.avatarId, s.heroAvatar, s.profile?.avatar,
@@ -4143,6 +4164,47 @@
     return `${base}.jpg?v=${v}`;
   }
 
+  function syncProtagonistCache() {
+    const v = getImgVer();
+    const activeKey = detectProtagonistFileKey();
+    const activeUrl = `assets/${activeKey}.jpg?v=${v}`;
+
+    window.MF_RESOLVED_IMG_SRC = window.MF_RESOLVED_IMG_SRC || {};
+    window.MF_RESOLVED_IMG_SRC["assets/protagonist"] = activeUrl;
+    VALID_PROTAG_FILES.forEach(k => {
+      window.MF_RESOLVED_IMG_SRC[`assets/${k}`] = `assets/${k}.jpg?v=${v}`;
+    });
+    if (window.MF_DATA?.CHARACTERS?.protagonist) {
+      window.MF_DATA.CHARACTERS.protagonist.image = activeUrl;
+    }
+  }
+
+  function preloadProtagonistImages() {
+    const v = getImgVer();
+    const activeKey = detectProtagonistFileKey();
+    const im = new Image();
+    im.src = `assets/${activeKey}.jpg?v=${v}`;
+  }
+
+  // portraitHTML を生成時点で正しい .jpg へ置換して初回フレームからスライド・チラつきを防止
+  function hookPortraitHtml() {
+    const sp = window.MF_SPRITES;
+    if (!sp || typeof sp.portraitHTML !== "function" || sp.portraitHTML._hf020Hooked) return;
+    const origPortrait = sp.portraitHTML;
+    sp.portraitHTML = function(ch, size) {
+      syncProtagonistCache();
+      let html = origPortrait.apply(this, arguments);
+      if (ch && ch.id === "protagonist" && typeof html === "string") {
+        const url = getProtagonistUrl();
+        if (/<img/i.test(html)) {
+          html = html.replace(/(<img\b[^>]*\bsrc=["'])([^"']*)(["'])/i, `$1${url}$3`);
+        }
+      }
+      return html;
+    };
+    sp.portraitHTML._hf020Hooked = true;
+  }
+
   function isProtagonistImgEl(img) {
     const rawSrc = img.getAttribute("src") || "";
     if (/protagonist/i.test(rawSrc)) return true;
@@ -4150,8 +4212,7 @@
     const s = typeof state !== "undefined" && state ? state : {};
     const myNames = [s.playerName, s.captainName, s.commanderName, s.userName, s.name, s.profile?.name]
       .filter(Boolean).map(v => String(v).trim());
-    if (alt && myNames.includes(alt)) return true;
-    return false;
+    return !!(alt && myNames.includes(alt));
   }
 
   function buildCandidatesForImg(img) {
@@ -4183,6 +4244,9 @@
 
     const parent = img.parentElement;
     parent.classList.remove("img-failed", "img-error", "no-img", "is-fallback");
+    if (!parent.closest("#btl-cutin, #pvp-vs-intro-overlay, #pvp-vfx-layer")) {
+      parent.classList.add("hf020-img-settled");
+    }
 
     Array.from(parent.children).forEach(sib => {
       if (sib === img) return;
@@ -4201,7 +4265,6 @@
     if (!img || img.tagName !== "IMG") return;
     if (img.dataset.hf020Fixed === "1") return;
 
-    // 元のonerrorがimgを非表示にするのを先に解除
     img.onerror = null;
     if (img.hasAttribute("onerror")) img.removeAttribute("onerror");
 
@@ -4236,19 +4299,18 @@
     if (!/^protagonist/i.test(key)) resolvedMap[key] = src;
   }
 
-  function syncProtagonistCache() {
-    const url = getProtagonistUrl();
-    window.MF_RESOLVED_IMG_SRC = window.MF_RESOLVED_IMG_SRC || {};
-    window.MF_RESOLVED_IMG_SRC["assets/protagonist"] = url;
-    window.MF_RESOLVED_IMG_SRC[`assets/${detectProtagonistFileKey()}`] = url;
-    if (window.MF_DATA?.CHARACTERS?.protagonist) {
-      window.MF_DATA.CHARACTERS.protagonist.image = url;
-    }
-  }
-
   function scanImages() {
     syncProtagonistCache();
+    hookPortraitHtml();
     document.querySelectorAll("img").forEach(img => {
+      if (isProtagonistImgEl(img) && !img.closest("#btl-cutin, #pvp-vs-intro-overlay, #pvp-vfx-layer")) {
+        const want = getProtagonistUrl(img.getAttribute("src") || "");
+        if ((img.getAttribute("src") || "") !== want) {
+          img.onerror = null;
+          if (img.hasAttribute("onerror")) img.removeAttribute("onerror");
+          img.src = want;
+        }
+      }
       if (img.complete) {
         if (img.naturalWidth > 0) recordLoadedImg(img);
         else if (img.getAttribute("src")) repairBrokenImg(img);
@@ -4257,7 +4319,10 @@
   }
 
   function installFix020() {
+    ensureNoSlideStyle();
     syncProtagonistCache();
+    preloadProtagonistImages();
+    hookPortraitHtml();
 
     window.addEventListener("error", e => {
       if (e.target && e.target.tagName === "IMG") repairBrokenImg(e.target);
@@ -4267,14 +4332,12 @@
       if (e.target && e.target.tagName === "IMG") recordLoadedImg(e.target);
     }, true);
 
-    let t = null;
     const obs = new MutationObserver(() => {
-      if (t) clearTimeout(t);
-      t = setTimeout(scanImages, 50);
+      scanImages();
     });
-    if (document.body) obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
+    if (document.body) obs.observe(document.body, { childList: true, subtree: true });
     scanImages();
-    setTimeout(scanImages, 400);
+    setTimeout(scanImages, 300);
   }
 
   window.MF_SYNC_CHAR_IMG = {
@@ -4286,6 +4349,8 @@
   else installFix020();
 })();
 
+
+  
 // ---------------------------------------------------------
 // [FIX #021] 対人戦の戦闘中のみ元BGM（アリーナ/ホーム曲）を完全停止＆終了後に復帰
 // ---------------------------------------------------------
