@@ -5201,11 +5201,11 @@
 })();
 
 // ---------------------------------------------------------
-// [FIX #024] 対人新UR4枚の戦術カードパック排出（0.30%）＆ 排出一覧モーダル統合
+// [FIX #024] 対人新UR4枚のガチャ表記統合（バナー／提供割合／排出一覧）＆ 排出フック
 // ---------------------------------------------------------
-(function fix024_PvpUrGachaAndDropList() {
-  if (window._hf024Loaded) return;
-  window._hf024Loaded = true;
+(function fix024_PvpUrGachaAndDropListV2() {
+  if (window._hf024V2Loaded) return;
+  window._hf024V2Loaded = true;
 
   const GACHA_UR_IDS = [
     "pvp_ur_aegis_breaker",
@@ -5213,12 +5213,12 @@
     "pvp_ur_meteor_catastrophe",
     "pvp_ur_eternal_sanctuary"
   ];
-  const UR_RATE = 0.003; // 全体 0.30%（4種・1種あたり約0.08%）
+  const UR_RATE = 0.003;    // 全体 0.30%（4種・1種あたり約0.08%）
   const N_BASE_RATE = 0.47; // N枠（47.00% → 46.70%）からUR枠を置換
 
   let prePullOwnedSnapshot = null;
   let lastRateFilter = "ALL";
-  let patchingRateModal = false;
+  let patchingUi = false;
 
   function esc(s) {
     if (typeof escapeHtml === "function") return escapeHtml(s);
@@ -5261,8 +5261,20 @@
     document.head.appendChild(st);
   }
 
+  function walkTextNodes(root, cb) {
+    if (!root) return;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+    const nodes = [];
+    let n = walker.nextNode();
+    while (n) {
+      nodes.push(n);
+      n = walker.nextNode();
+    }
+    nodes.forEach(cb);
+  }
+
   // =========================================================
-  // 1. 抽選フック：N枠の一部を0.30%の全体確率で新UR4枚へ昇格
+  // 1. 抽選フック（標準 gacha.js 経由時のUR排出）
   // =========================================================
   function hookGachaExecution() {
     if (typeof window.executeScout === "function" && !window.executeScout._hf024Hooked) {
@@ -5286,7 +5298,6 @@
         if (Array.isArray(results) && results.length > 0 && results[0]?.isCard) {
           const urCards = getGachaUrCards();
           if (urCards.length > 0) {
-            // もし元の抽選で既に新UR4枚がSSR扱いで出ていたらUR表記へ統一
             results.forEach(item => {
               if (item?.isCard && item.card && GACHA_UR_IDS.includes(item.card.id)) {
                 item.card = { ...item.card, rarity: "UR" };
@@ -5295,7 +5306,6 @@
               }
             });
 
-            // 全体0.30%になるようN枠を置換（SSR/SR/Rの確率＆10連SR確定は維持）
             const replaceProb = UR_RATE / N_BASE_RATE;
             const nPulls = results.filter(r => r?.isCard && String(r.rarity || "").toUpperCase() === "N");
             const removedCounts = {};
@@ -5319,7 +5329,6 @@
               upgradedToUr = true;
             });
 
-            // 置換した元のNカードの所持数を正確に戻す
             if (prePullOwnedSnapshot && Object.keys(removedCounts).length > 0) {
               Object.keys(removedCounts).forEach(oldId => {
                 const remainInPull = results.filter(r => r?.isCard && r.card?.id === oldId).length;
@@ -5340,7 +5349,6 @@
 
         const ret = origAnim.apply(this, arguments);
 
-        // UR排出時は虹色突破演出へ昇格
         if (upgradedToUr) {
           setTimeout(() => {
             const stage = document.getElementById("gacha-modal-stage");
@@ -5364,17 +5372,120 @@
   }
 
   // =========================================================
-  // 2. 「戦術カードパック・排出一覧」モーダルへ UR枠・URタブを追加
+  // 2. 「戦術データパック招集」バナー表記（全種数・UR 0.30%・注釈）
   // =========================================================
-  function findActiveCardDropModal() {
+  function patchGachaCardBanner() {
+    const urCards = getGachaUrCards();
+    if (!urCards.length) return;
+    const gachaView = document.getElementById("view-gacha");
+    if (!gachaView || gachaView.offsetParent === null) return;
+    if (!(gachaView.textContent || "").includes("戦術データパック招集")) return;
+
+    walkTextNodes(gachaView, node => {
+      const v = node.nodeValue || "";
+      const p = node.parentElement;
+      if (!p) return;
+
+      // 「全113種収録」→「全117種収録」（1回だけ加算）
+      const mCnt = v.match(/^(\s*)全(\d+)種収録(\s*)$/);
+      if (mCnt && p.dataset.hf024CountFixed !== "1") {
+        const nextNum = Number(mCnt[2]) + urCards.length;
+        node.nodeValue = `${mCnt[1]}全${nextNum}種収録${mCnt[3]}`;
+        p.dataset.hf024CountFixed = "1";
+        return;
+      }
+
+      // 「SSR 0.70% / SR 5.80%」→「UR 0.30% / SSR 0.70% / SR 5.80%」
+      if (v.includes("SSR 0.70%") && !v.includes("UR 0.30%")) {
+        node.nodeValue = v.replace("SSR 0.70%", "UR 0.30% / SSR 0.70%");
+        return;
+      }
+
+      // 注釈文を新UR4種対応へ更新
+      if (v.includes("月次開拓パス限定・究極鍛造・イベント限定・キャラ固有カードは排出されません")) {
+        node.nodeValue = v.replace(
+          /※?月次開拓パス限定・究極鍛造・イベント限定・キャラ固有カードは排出されません/,
+          "※対人新UR4種も排出対象（パス・究極鍛造・イベント限定・固有カードは対象外）"
+        );
+      }
+    });
+  }
+
+  // =========================================================
+  // 3. 「📊 スカウト提供割合 & 天井仕様」モーダルの戦術カードパック枠だけ綺麗に追記
+  // =========================================================
+  function patchScoutRatesSpecModal() {
+    const urCards = getGachaUrCards();
+    if (!urCards.length) return;
+
     const modals = Array.from(document.querySelectorAll(".modal-overlay.active, .modal.active, #modal-gacha-rates.active"));
-    for (const m of modals) {
-      const txt = m.textContent || "";
-      if (txt.includes("戦術カードパック") && (txt.includes("排出一覧") || txt.includes("SSR"))) {
-        return m;
+    const specModal = modals.find(m => {
+      const t = m.textContent || "";
+      return t.includes("スカウト提供割合") && t.includes("戦術カードパック");
+    });
+    if (!specModal) return;
+
+    // 戦術カードパックの枠（他のスカウト名を含まない最小ブロック）だけを特定
+    const allDivs = Array.from(specModal.querySelectorAll("div, section"));
+    const candidates = allDivs.filter(el => {
+      const t = el.textContent || "";
+      return t.includes("戦術カードパック") && t.includes("46.50%") && !t.includes("恒常クリアラー") && !t.includes("限定URピックアップ");
+    });
+    const cardPackBox = candidates.sort((a, b) => (a.textContent || "").length - (b.textContent || "").length)[0];
+    if (!cardPackBox) return;
+
+    // UR：0.30% 行を SSR 行の直前に1行だけ挿入
+    if (!cardPackBox.querySelector("#hf024-spec-ur-row")) {
+      const ssrChild = Array.from(cardPackBox.querySelectorAll("div, p, li")).find(el => {
+        const t = el.textContent || "";
+        return /SSR\s*[：:]\s*0\.70%/.test(t) && !t.includes("SR：5.80%") && !t.includes("SR : 5.80%");
+      });
+
+      if (ssrChild && ssrChild.parentElement) {
+        const urDiv = document.createElement(ssrChild.tagName.toLowerCase());
+        urDiv.id = "hf024-spec-ur-row";
+        urDiv.style.cssText = "color:#db2777; font-weight:900;";
+        urDiv.textContent = `・UR：0.30%（対人新UR${urCards.length}種が対象）`;
+        ssrChild.parentElement.insertBefore(urDiv, ssrChild);
+      } else {
+        // <br>区切りで同一要素内に書かれているケースにも対応
+        let inserted = false;
+        walkTextNodes(cardPackBox, node => {
+          if (inserted) return;
+          if (/SSR\s*[：:]\s*0\.70%/.test(node.nodeValue || "")) {
+            const span = document.createElement("span");
+            span.id = "hf024-spec-ur-row";
+            span.style.cssText = "color:#db2777; font-weight:900;";
+            span.textContent = `・UR：0.30%（対人新UR${urCards.length}種が対象）`;
+            const br = document.createElement("br");
+            node.parentNode.insertBefore(span, node);
+            node.parentNode.insertBefore(br, node);
+            inserted = true;
+          }
+        });
       }
     }
-    return null;
+
+    // N：47.00% → 46.70% ＆ 注釈文の補正（テキストノード単位で安全に置換）
+    walkTextNodes(cardPackBox, node => {
+      let v = node.nodeValue || "";
+      if (v.includes("47.00%")) v = v.replace(/47\.00%/g, "46.70%");
+      if (v.includes("限定UR・究極鍛造【極】カードは対象外")) {
+        v = v.replace("限定UR・究極鍛造【極】カードは対象外", "パス限定・究極鍛造【極】・イベント限定は対象外");
+      }
+      if (v !== node.nodeValue) node.nodeValue = v;
+    });
+  }
+
+  // =========================================================
+  // 4. 「戦術カードパック・排出一覧」モーダルへ UR枠・URタブを追加
+  // =========================================================
+  function findActiveCardDropListModal() {
+    const modals = Array.from(document.querySelectorAll(".modal-overlay.active, .modal.active, #modal-gacha-rates.active"));
+    return modals.find(m => {
+      const t = m.textContent || "";
+      return t.includes("戦術カードパック") && t.includes("排出一覧") && !t.includes("スカウト提供割合");
+    }) || null;
   }
 
   function buildUrDropSectionHtml() {
@@ -5463,129 +5574,118 @@
     }
   }
 
-  function patchCardDropModalIfOpen() {
-    if (patchingRateModal) return;
-    const modal = findActiveCardDropModal();
+  function patchCardDropListModal() {
+    const modal = findActiveCardDropListModal();
     if (!modal) {
       lastRateFilter = "ALL";
       return;
     }
-
     const urCards = getGachaUrCards();
-    if (urCards.length === 0) return;
+    if (!urCards.length) return;
 
-    patchingRateModal = true;
-    try {
-      // 1. 上部の確率表記へ UR : 0.30% を追加 ＆ N 47.00% → 46.70%
-      if (!modal.dataset.hf024RatesTextDone) {
-        const rateBox = Array.from(modal.querySelectorAll("div, p")).find(el => {
-          const t = el.textContent || "";
-          return t.includes("SSR") && t.includes("SR") && t.includes("46.50%");
-        });
-        if (rateBox) {
-          // 確率行
-          const rateLine = Array.from(rateBox.querySelectorAll("div, p, span")).find(el =>
-            (el.textContent || "").includes("SSR") && (el.textContent || "").includes("47.00%") && el.children.length <= 6
+    // 1. 確率サマリー枠（最小コンテナのみ対象）へ UR : 0.30%・46.70%・全117種 を反映
+    if (!modal.dataset.hf024DropHeaderDone) {
+      const rateCandidates = Array.from(modal.querySelectorAll("div, p")).filter(el => {
+        const t = el.textContent || "";
+        return t.includes("SSR") && t.includes("SR") && t.includes("46.50%") && !t.includes("閉じる");
+      });
+      const rateBox = rateCandidates.sort((a, b) => (a.textContent || "").length - (b.textContent || "").length)[0];
+
+      if (rateBox) {
+        if (!rateBox.textContent.includes("UR :")) {
+          const ssrLine = Array.from(rateBox.querySelectorAll("div, p, span")).find(el =>
+            (el.textContent || "").includes("SSR") && (el.textContent || "").includes("46.50%") && el.children.length <= 6
           ) || rateBox;
-          if (!rateLine.textContent.includes("UR :")) {
-            rateLine.innerHTML = `<span style="color:#db2777; font-weight:900; margin-right:6px;">UR : 0.30%</span>` +
-              rateLine.innerHTML.replace(/47\.00%/g, "46.70%");
+          const badge = document.createElement("span");
+          badge.style.cssText = "color:#db2777; font-weight:900; margin-right:6px;";
+          badge.textContent = "UR : 0.30%";
+          ssrLine.prepend(badge);
+        }
+
+        walkTextNodes(rateBox, node => {
+          let v = node.nodeValue || "";
+          if (v.includes("47.00%")) v = v.replace(/47\.00%/g, "46.70%");
+          const m = v.match(/^(\s*[（(]?)全(\d+)種([）)]?\s*)$/);
+          if (m) v = `${m[1]}全${Number(m[2]) + urCards.length}種${m[3]}`;
+          if (v.includes("月次パス限定・究極鍛造・イベント限定は排出対象外")) {
+            v = v.replace("月次パス限定・究極鍛造・イベント限定は排出対象外", "対人新UR4種も排出対象／月次パス・究極鍛造・イベント限定は対象外");
           }
-          // 総数表記（全XXX種）を+4補正
-          Array.from(rateBox.querySelectorAll("div, p, span, strong")).forEach(el => {
-            if (el.children.length > 0) return;
-            const m = (el.textContent || "").match(/^（?全(\d+)種）?$|^[(]全(\d+)種[)]$/);
-            if (m) {
-              const num = Number(m[1] || m[2] || 0);
-              if (num > 0) el.textContent = `(全${num + urCards.length}種)`;
-            }
-          });
-          // 注釈文を更新
-          Array.from(rateBox.querySelectorAll("div, p, span")).forEach(el => {
-            if (el.children.length > 0) return;
-            if ((el.textContent || "").includes("月次パス限定・究極鍛造・イベント限定は排出対象外")) {
-              el.textContent = "※タップで詳細確認（対人新UR4種が0.30%で排出！月次パス・究極鍛造・イベント限定は対象外）";
-            }
-          });
-          modal.dataset.hf024RatesTextDone = "1";
-        } else {
-          // 標準の gacha.js 確率モーダル（.rate-box）への対応
-          const stdBox = modal.querySelector(".rate-box");
-          if (stdBox && !stdBox.textContent.includes("UR 戦術カード")) {
-            const firstRow = stdBox.querySelector(".rate-row");
-            if (firstRow) {
-              const urRow = document.createElement("div");
-              urRow.className = "rate-row";
-              urRow.innerHTML = `<span style="color:#db2777; font-weight:900;">🌌 UR 戦術カード（${urCards.length}種）</span><strong style="color:#db2777;">0.30%</strong>`;
-              firstRow.parentElement.insertBefore(urRow, firstRow);
-            }
-            modal.dataset.hf024RatesTextDone = "1";
-          }
+          if (v !== node.nodeValue) node.nodeValue = v;
+        });
+
+        modal.dataset.hf024DropHeaderDone = "1";
+      }
+    }
+
+    // 2. タブ行へ「UR」ボタンを追加
+    const allTabBtn = Array.from(modal.querySelectorAll("button")).find(b => (b.textContent || "").trim() === "すべて");
+    const tabRow = allTabBtn?.parentElement;
+
+    if (tabRow && !modal.querySelector("#hf024-rate-tab-ur")) {
+      const ssrBtn = Array.from(tabRow.querySelectorAll("button")).find(b => (b.textContent || "").trim() === "SSR");
+      const urBtn = document.createElement("button");
+      urBtn.id = "hf024-rate-tab-ur";
+      urBtn.className = ssrBtn ? ssrBtn.className.replace(/\bbtn-primary\b|\bactive\b|\bselected\b/g, "").trim() : "btn-xs";
+      urBtn.textContent = "UR";
+      urBtn.addEventListener("click", e => {
+        e.stopPropagation();
+        playSfx?.("tap");
+        applyUrFilterVisibility(modal, "UR");
+      });
+      allTabBtn.insertAdjacentElement("afterend", urBtn);
+
+      Array.from(tabRow.querySelectorAll("button")).forEach(b => {
+        if (b === urBtn || b.dataset.hf024Bound) return;
+        b.dataset.hf024Bound = "1";
+        b.addEventListener("click", () => {
+          const t = (b.textContent || "").trim();
+          const key = t === "すべて" ? "ALL" : t.toUpperCase();
+          setTimeout(() => {
+            patchAllGachaUi();
+            applyUrFilterVisibility(modal, key);
+          }, 25);
+        });
+      });
+    }
+
+    // 3. SSR一覧の直前へURセクションを挿入
+    if (!modal.querySelector("#hf024-ur-rate-section")) {
+      const ssrSectionAnchor = Array.from(modal.querySelectorAll("div")).find(el => {
+        if (el.closest("#hf024-ur-rate-section")) return false;
+        if (tabRow && (el === tabRow || el.contains(tabRow))) return false;
+        const t = el.textContent || "";
+        return /SSR\s*[（(]\d+種[）)]/.test(t) && el.querySelectorAll("div").length < 80;
+      });
+
+      let insertBeforeEl = ssrSectionAnchor;
+      if (insertBeforeEl && insertBeforeEl.parentElement && insertBeforeEl.parentElement !== modal) {
+        if (insertBeforeEl.nextElementSibling && insertBeforeEl.parentElement.children.length <= 3) {
+          insertBeforeEl = insertBeforeEl.parentElement;
         }
       }
 
-      // 2. タブ行に「UR」ボタンを挿入 ＆ 一覧先頭にURセクションを挿入
-      const allTabBtn = Array.from(modal.querySelectorAll("button")).find(b => (b.textContent || "").trim() === "すべて");
-      const tabRow = allTabBtn?.parentElement;
+      const wrap = document.createElement("div");
+      wrap.innerHTML = buildUrDropSectionHtml();
+      const urSec = wrap.firstElementChild;
 
-      if (tabRow && !modal.querySelector("#hf024-rate-tab-ur")) {
-        const ssrBtn = Array.from(tabRow.querySelectorAll("button")).find(b => (b.textContent || "").trim() === "SSR");
-        const urBtn = document.createElement("button");
-        urBtn.id = "hf024-rate-tab-ur";
-        urBtn.className = ssrBtn ? ssrBtn.className.replace(/\bbtn-primary\b|\bactive\b|\bselected\b/g, "").trim() : "btn-xs";
-        urBtn.textContent = "UR";
-        urBtn.addEventListener("click", e => {
-          e.stopPropagation();
-          playSfx?.("tap");
-          applyUrFilterVisibility(modal, "UR");
-        });
-        allTabBtn.insertAdjacentElement("afterend", urBtn);
-
-        // 既存タブクリック時にURセクションの表示を連動
-        Array.from(tabRow.querySelectorAll("button")).forEach(b => {
-          if (b === urBtn || b.dataset.hf024Bound) return;
-          b.dataset.hf024Bound = "1";
-          b.addEventListener("click", () => {
-            const t = (b.textContent || "").trim();
-            const key = t === "すべて" ? "ALL" : t.toUpperCase();
-            setTimeout(() => {
-              patchCardDropModalIfOpen();
-              applyUrFilterVisibility(modal, key);
-            }, 25);
-          });
-        });
+      if (insertBeforeEl && insertBeforeEl.parentElement) {
+        insertBeforeEl.parentElement.insertBefore(urSec, insertBeforeEl);
+      } else if (tabRow && tabRow.parentElement) {
+        tabRow.insertAdjacentElement("afterend", urSec);
       }
+      applyUrFilterVisibility(modal, lastRateFilter);
+    }
+  }
 
-      // 3. URセクションが未挿入なら SSR見出しの直前に挿入
-      if (!modal.querySelector("#hf024-ur-rate-section")) {
-        const ssrSectionAnchor = Array.from(modal.querySelectorAll("div")).find(el => {
-          if (el.closest("#hf024-ur-rate-section")) return false;
-          if (tabRow && (el === tabRow || el.contains(tabRow))) return false;
-          const t = el.textContent || "";
-          return /SSR\s*[（(]\d+種[）)]/.test(t) && el.querySelectorAll("div").length < 80;
-        });
-
-        let insertBeforeEl = ssrSectionAnchor;
-        if (insertBeforeEl && insertBeforeEl.parentElement && insertBeforeEl.parentElement !== modal) {
-          // タイトル行の親がセクションコンテナならそのコンテナの前に置く
-          if (insertBeforeEl.nextElementSibling && insertBeforeEl.parentElement.children.length <= 3) {
-            insertBeforeEl = insertBeforeEl.parentElement;
-          }
-        }
-
-        const wrap = document.createElement("div");
-        wrap.innerHTML = buildUrDropSectionHtml();
-        const urSec = wrap.firstElementChild;
-
-        if (insertBeforeEl && insertBeforeEl.parentElement) {
-          insertBeforeEl.parentElement.insertBefore(urSec, insertBeforeEl);
-        } else if (tabRow && tabRow.parentElement) {
-          tabRow.insertAdjacentElement("afterend", urSec);
-        }
-        applyUrFilterVisibility(modal, lastRateFilter);
-      }
+  function patchAllGachaUi() {
+    if (patchingUi) return;
+    patchingUi = true;
+    try {
+      patchGachaCardBanner();
+      patchScoutRatesSpecModal();
+      patchCardDropListModal();
     } finally {
-      patchingRateModal = false;
+      patchingUi = false;
     }
   }
 
@@ -5593,26 +5693,13 @@
     ensureGachaUrStyle();
     hookGachaExecution();
 
-    if (typeof window.openGachaRatesModal === "function" && !window.openGachaRatesModal._hf024Hooked) {
-      const origOpen = window.openGachaRatesModal;
-      const wrappedOpen = function() {
-        lastRateFilter = "ALL";
-        const r = origOpen.apply(this, arguments);
-        setTimeout(patchCardDropModalIfOpen, 30);
-        setTimeout(patchCardDropModalIfOpen, 140);
-        return r;
-      };
-      wrappedOpen._hf024Hooked = true;
-      window.openGachaRatesModal = wrappedOpen;
-      try { openGachaRatesModal = wrappedOpen; } catch (_) {}
-    }
-
-    if (!window._hf024Timer) {
-      window._hf024Timer = setInterval(() => {
+    if (!window._hf024V2Timer) {
+      window._hf024V2Timer = setInterval(() => {
         hookGachaExecution();
-        patchCardDropModalIfOpen();
-      }, 300);
+        patchAllGachaUi();
+      }, 350);
     }
+    patchAllGachaUi();
   }
 
   const boot = () => {
@@ -5622,6 +5709,7 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();
+
 
 // ---------------------------------------------------------
 // [FIX #025] EX必殺カードの効果明記（隊員画面・ウィキ）＆ ウィキ後付け項目の折りたたみ統一
