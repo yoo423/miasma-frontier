@@ -2317,7 +2317,7 @@
   // =========================================================
   // PART 6: 🌐 ランク戦 / ルーム戦 / フレンド招待 / AI模擬戦
   // =========================================================
-  async function startRankMatchmaking() {
+    async function startRankMatchmaking() {
     if (!ensureLoadoutReadyOrWarn()) return;
     const baseUrl = getFirebaseBaseUrl();
     const myUid = getOrCreateUid();
@@ -2331,6 +2331,42 @@
     const myRec = getMyPvpRecord();
     const myDeck = compileNormalizedPvpDeck("standard");
 
+    const createRankRoomWithPeer = async (peer) => {
+      const roomId = `rank_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const peerPower = Math.max(100, Number(peer.partyPower || 1000));
+      const peerDeck = toSafeArray(peer.deck);
+
+      const hostState = createInitialFighterState(myRec, peerPower, "standard", myDeck, `${roomId}_H`);
+      const guestState = createInitialFighterState({
+        uid: peer.uid, name: peer.name, title: peer.title || "", rp: Number(peer.rp || 1000),
+        leadCharId: peer.leadCharId || "lunaria",
+        partyIds: toSafeArray(peer.partyIds).length ? toSafeArray(peer.partyIds) : [peer.leadCharId || "lunaria"],
+        resKey: peer.resKey || "neutral", partyPower: peerPower
+      }, myRec.partyPower, "standard", peerDeck.length === 24 ? peerDeck : myDeck, `${roomId}_G`);
+
+      const hRes = getResonanceDef(hostState.resKey);
+      const gRes = getResonanceDef(guestState.resKey);
+      const roomObj = normalizeRoomData({
+        roomId, mode: "rank", ruleMode: "standard",
+        hostUid: myUid, guestUid: peer.uid,
+        hostRp: myRec.rp, guestRp: Number(peer.rp || 1000),
+        phase: "select", turn: 1, turnStartedAt: Date.now(),
+        hostState, guestState,
+        lastTurnLogs: [`⚔️ マッチング成立！ ${hRes.icon}${hRes.name} vs ${gRes.icon}${gRes.name}（補正 ${hostState.scalePct}% vs ${guestState.scalePct}%）`],
+        createdAt: Date.now()
+      });
+
+      await fetch(`${baseUrl}/pvpRooms/${encodeURIComponent(roomId)}.json`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(roomObj)
+      });
+      await fetch(`${baseUrl}/pvpQueue/${encodeURIComponent(peer.uid)}.json`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ matchedRoomId: roomId })
+      });
+
+      stopMatchmaking(true);
+      enterOnlineRoom(roomId, "host", roomObj);
+    };
+
     try {
       const qRes = await fetch(`${baseUrl}/pvpQueue.json?t=${Date.now()}`, { cache: "no-store" });
       const qData = (qRes.ok ? await qRes.json() : null) || {};
@@ -2341,35 +2377,7 @@
 
       if (candidates.length > 0) {
         candidates.sort((a, b) => Math.abs(Number(a.rp || 1000) - myRec.rp) - Math.abs(Number(b.rp || 1000) - myRec.rp));
-        const peer = candidates[0];
-        const roomId = `rank_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-        const peerPower = Math.max(100, Number(peer.partyPower || 1000));
-
-        const hostState = createInitialFighterState(myRec, peerPower, "standard", myDeck, `${roomId}_H`);
-        const guestState = createInitialFighterState({
-          uid: peer.uid, name: peer.name, title: peer.title || "", rp: Number(peer.rp || 1000),
-          leadCharId: peer.leadCharId || "lunaria",
-          partyIds: Array.isArray(peer.partyIds) ? peer.partyIds : [peer.leadCharId || "lunaria"],
-          resKey: peer.resKey || "neutral", partyPower: peerPower
-        }, myRec.partyPower, "standard", Array.isArray(peer.deck) && peer.deck.length === 24 ? peer.deck : myDeck, `${roomId}_G`);
-
-        const hRes = getResonanceDef(hostState.resKey);
-        const gRes = getResonanceDef(guestState.resKey);
-        const roomObj = {
-          roomId, mode: "rank", ruleMode: "standard",
-          hostUid: myUid, guestUid: peer.uid,
-          hostRp: myRec.rp, guestRp: Number(peer.rp || 1000),
-          phase: "select", turn: 1, turnStartedAt: Date.now(),
-          hostState, guestState,
-          lastTurnLogs: [`⚔️ マッチング成立！ ${hRes.icon}${hRes.name} vs ${gRes.icon}${gRes.name}（補正 ${hostState.scalePct}% vs ${guestState.scalePct}%）`],
-          createdAt: Date.now()
-        };
-
-        await fetch(`${baseUrl}/pvpRooms/${encodeURIComponent(roomId)}.json`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(roomObj) });
-        await fetch(`${baseUrl}/pvpQueue/${encodeURIComponent(peer.uid)}.json`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ matchedRoomId: roomId }) });
-
-        isMatching = false;
-        enterOnlineRoom(roomId, "host", roomObj);
+        await createRankRoomWithPeer(candidates[0]);
         return;
       }
 
@@ -2378,30 +2386,59 @@
         partyPower: myRec.partyPower, resKey: myRec.resKey, leadCharId: myRec.leadCharId,
         partyIds: myRec.partyIds, deck: myDeck, heartbeat: Date.now(), matchedRoomId: ""
       };
-      await fetch(`${baseUrl}/pvpQueue/${encodeURIComponent(myUid)}.json`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(myQueueEntry) });
+      await fetch(`${baseUrl}/pvpQueue/${encodeURIComponent(myUid)}.json`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(myQueueEntry)
+      });
 
+      let pollBusy = false;
       matchmakingTimer = setInterval(async () => {
-        if (!isMatching) return;
+        if (!isMatching || pollBusy) return;
+        pollBusy = true;
         try {
-          const checkRes = await fetch(`${baseUrl}/pvpQueue/${encodeURIComponent(myUid)}.json?t=${Date.now()}`, { cache: "no-store" });
-          const curEntry = checkRes.ok ? await checkRes.json() : null;
+          // 1. キュー全体を再確認（自分がマッチ済みか＆同時待機相手がいるか）
+          const allRes = await fetch(`${baseUrl}/pvpQueue.json?t=${Date.now()}`, { cache: "no-store" });
+          const allData = (allRes.ok ? await allRes.json() : null) || {};
+          const curEntry = allData[myUid];
+
           if (curEntry && curEntry.matchedRoomId) {
             const matchedId = curEntry.matchedRoomId;
             stopMatchmaking(true);
             const rRes = await fetch(`${baseUrl}/pvpRooms/${encodeURIComponent(matchedId)}.json?t=${Date.now()}`, { cache: "no-store" });
-            const rData = rRes.ok ? await rRes.json() : null;
+            const rData = normalizeRoomData(rRes.ok ? await rRes.json() : null);
             if (rData && rData.roomId) enterOnlineRoom(matchedId, "guest", rData);
             return;
           }
-          await fetch(`${baseUrl}/pvpQueue/${encodeURIComponent(myUid)}.json`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ heartbeat: Date.now() }) });
+
+          // 2. 同時待機している相手を再検索（衝突防止のためUIDが小さい側だけがルーム作成）
+          const nowTs = Date.now();
+          const peers = Object.values(allData).filter(q =>
+            q && q.uid && String(q.uid) !== myUid && !q.matchedRoomId && (nowTs - Number(q.heartbeat || 0)) < 25000
+          );
+          if (peers.length > 0) {
+            peers.sort((a, b) => Math.abs(Number(a.rp || 1000) - myRec.rp) - Math.abs(Number(b.rp || 1000) - myRec.rp));
+            const target = peers[0];
+            if (String(myUid) < String(target.uid)) {
+              await createRankRoomWithPeer(target);
+              return;
+            }
+          }
+
+          // 3. ハートビート更新＆待機秒数のみ軽く反映
+          await fetch(`${baseUrl}/pvpQueue/${encodeURIComponent(myUid)}.json`, {
+            method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ heartbeat: Date.now() })
+          });
           renderPvpPageIfVisible();
-        } catch (_) {}
-      }, 2200);
+        } catch (_) {
+        } finally {
+          pollBusy = false;
+        }
+      }, 2000);
     } catch (_) {
       stopMatchmaking(true);
       showToast?.("⚠️ マッチング通信に失敗しました");
     }
   }
+
 
   async function stopMatchmaking(deleteQueue = true) {
     isMatching = false;
