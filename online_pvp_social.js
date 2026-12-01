@@ -2036,6 +2036,69 @@
     }, scale);
   }
 
+    function toSafeArray(val) {
+    if (Array.isArray(val)) return val.filter(x => x !== undefined && x !== null);
+    if (val && typeof val === "object") {
+      return Object.keys(val)
+        .sort((a, b) => Number(a) - Number(b))
+        .map(k => val[k])
+        .filter(x => x !== undefined && x !== null);
+    }
+    return [];
+  }
+
+  function normalizeFighterState(f) {
+    if (!f || typeof f !== "object") return f;
+    f.hand = toSafeArray(f.hand);
+    f.deck = toSafeArray(f.deck);
+    f.discard = toSafeArray(f.discard);
+    f.partyIds = toSafeArray(f.partyIds);
+    f.hp = Number(f.hp ?? 0);
+    f.maxHp = Math.max(1, Number(f.maxHp ?? BASE_HP));
+    f.shield = Number(f.shield ?? 0);
+    f.ap = Number(f.ap ?? 4);
+    f.ex = Number(f.ex ?? 0);
+    return f;
+  }
+
+  function normalizeRoomData(room) {
+    if (!room || typeof room !== "object") return room;
+    if (room.hostState) room.hostState = normalizeFighterState(room.hostState);
+    if (room.guestState) room.guestState = normalizeFighterState(room.guestState);
+    room.lastTurnLogs = toSafeArray(room.lastTurnLogs);
+    if (room.moves && typeof room.moves === "object") {
+      Object.values(room.moves).forEach(turnMoves => {
+        if (!turnMoves || typeof turnMoves !== "object") return;
+        if (turnMoves.host && typeof turnMoves.host === "object") {
+          turnMoves.host.indices = toSafeArray(turnMoves.host.indices);
+        }
+        if (turnMoves.guest && typeof turnMoves.guest === "object") {
+          turnMoves.guest.indices = toSafeArray(turnMoves.guest.indices);
+        }
+      });
+    }
+    return room;
+  }
+
+  function getRoomRenderSig(room, role) {
+    if (!room) return "";
+    const isHost = role === "host" || role === "ai_local";
+    const oppKey = isHost ? "guest" : "host";
+    const oppSubmitted = !!(room.moves?.[`t${room.turn}`]?.[oppKey]);
+    return [
+      room.roomId,
+      room.phase,
+      room.turn,
+      room.guestUid || "",
+      room.winnerUid || "",
+      oppSubmitted ? 1 : 0,
+      room.hostState?.hp ?? -1,
+      room.guestState?.hp ?? -1,
+      (room.lastTurnLogs || []).length
+    ].join("|");
+  }
+
+
   function drawCardsToFive(fighter, rng) {
     while (fighter.hand.length < 5) {
       if (fighter.deck.length === 0) {
