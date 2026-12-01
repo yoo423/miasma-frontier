@@ -5201,11 +5201,11 @@
 })();
 
 // ---------------------------------------------------------
-// [FIX #024] 対人新UR4枚のガチャ表記統合（バナー／提供割合／排出一覧）＆ 排出フック
+// [FIX #024] 戦術カードパック：対人新UR4種 0.30%実排出・UR演出・表記完全統一
 // ---------------------------------------------------------
-(function fix024_PvpUrGachaAndDropListV2() {
-  if (window._hf024V2Loaded) return;
-  window._hf024V2Loaded = true;
+(function fix024_GachaOverhaulUrComplete() {
+  if (window._hf024V3Loaded) return;
+  window._hf024V3Loaded = true;
 
   const GACHA_UR_IDS = [
     "pvp_ur_aegis_breaker",
@@ -5213,12 +5213,11 @@
     "pvp_ur_meteor_catastrophe",
     "pvp_ur_eternal_sanctuary"
   ];
-  const UR_RATE = 0.003;    // 全体 0.30%（4種・1種あたり約0.08%）
-  const N_BASE_RATE = 0.47; // N枠（47.00% → 46.70%）からUR枠を置換
+  const GACHA_UR_SET = new Set(GACHA_UR_IDS);
+  const UR_RATE = 0.003; // 0.30%
 
-  let prePullOwnedSnapshot = null;
-  let lastRateFilter = "ALL";
   let patchingUi = false;
+  let lastLineupFilter = "ALL";
 
   function esc(s) {
     if (typeof escapeHtml === "function") return escapeHtml(s);
@@ -5229,32 +5228,55 @@
 
   function getGachaUrCards() {
     const pool = window.MF_CARDS?.ensurePool?.() || window.MF_CARDS?.TACTIC_CARDS || {};
-    return GACHA_UR_IDS.map(id => pool[id]).filter(Boolean);
+    const list = [];
+    const seen = new Set();
+    GACHA_UR_IDS.forEach(id => {
+      const c = pool[id];
+      if (c && !seen.has(c.id)) {
+        seen.add(c.id);
+        list.push({ ...c, rarity: "UR", isUr: true });
+      }
+    });
+    return list;
   }
 
-  function ensureGachaUrStyle() {
-    if (document.getElementById("hf024-gacha-ur-style")) return;
+  function ensureUrGachaStyle() {
+    if (document.getElementById("hf024-v3-style")) return;
     const st = document.createElement("style");
-    st.id = "hf024-gacha-ur-style";
+    st.id = "hf024-v3-style";
     st.textContent = `
-      .pull-card.rarity-UR,
-      .spotlight-frame.rarity-UR {
+      .go-res-tile.rar-UR {
         border: 2px solid #f59e0b !important;
-        background: linear-gradient(160deg, rgba(254, 243, 199, 0.96), rgba(252, 231, 243, 0.96)) !important;
-        box-shadow: 0 0 14px rgba(245, 158, 11, 0.45) !important;
+        background: linear-gradient(155deg, rgba(147, 51, 234, 0.38), rgba(236, 72, 153, 0.32), rgba(245, 158, 11, 0.35)) !important;
+        box-shadow: 0 0 14px rgba(236, 72, 153, 0.55) !important;
       }
-      .hf024-ur-modal-card {
-        border: 1.5px solid #f59e0b;
-        background: linear-gradient(180deg, #fffbeb, #fdf2f8);
-        border-radius: 10px;
-        padding: 7px 8px;
+      .go-res-tile.rar-UR .go-res-rar {
+        background: linear-gradient(135deg, #9333ea, #ec4899, #f59e0b) !important;
+        color: #fff !important;
+        padding: 1px 6px;
+        border-radius: 999px;
+      }
+      .go-rev-dot.done.rar-UR {
+        background: linear-gradient(135deg, #ec4899, #f59e0b) !important;
+        box-shadow: 0 0 8px #ec4899 !important;
+      }
+      .go-crystal-core.rar-UR {
+        background: radial-gradient(circle, #fde047, #ec4899 55%, #7e22ce) !important;
+        box-shadow: 0 0 28px rgba(236, 72, 153, 0.85) !important;
+      }
+      .hf024-ur-tile {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
         text-align: left;
+        padding: 7px 8px;
+        border-radius: 9px;
+        border: 1.5px solid #ec4899;
+        background: linear-gradient(160deg, rgba(254, 243, 199, 0.25), rgba(244, 114, 182, 0.16));
+        color: var(--ink);
         cursor: pointer;
       }
-      .hf024-ur-modal-card:active {
-        transform: scale(0.98);
-      }
-      .hf024-rate-hidden {
+      .hf024-hidden {
         display: none !important;
       }
     `;
@@ -5274,437 +5296,523 @@
   }
 
   // =========================================================
-  // 1. 抽選フック（標準 gacha.js 経由時のUR排出）
+  // 1. 抽選本体（gacha_overhaul.js）へ UR 0.30% を直接組み込み
   // =========================================================
-  function hookGachaExecution() {
-    if (typeof window.executeScout === "function" && !window.executeScout._hf024Hooked) {
-      const origExec = window.executeScout;
-      const wrappedExec = function() {
-        prePullOwnedSnapshot = (typeof state !== "undefined" && state?.ownedCards)
-          ? { ...state.ownedCards }
-          : null;
-        return origExec.apply(this, arguments);
+  function patchOverhaulCoreLogic() {
+    // 確率・超過クレスト定義を更新
+    try {
+      if (typeof GO_CARD_RATES !== "undefined" && GO_CARD_RATES) {
+        GO_CARD_RATES.UR = UR_RATE;
+        GO_CARD_RATES.N = 0.467;
+      }
+      if (typeof GO_CARD_OVERFLOW_CRESTS !== "undefined" && GO_CARD_OVERFLOW_CRESTS) {
+        GO_CARD_OVERFLOW_CRESTS.UR = 60;
+      }
+    } catch (_) {}
+
+    // 排出プールへ新UR4種を確実に含める（他UR・鍛造・パス・イベントは除外維持）
+    if (typeof window.goGetGachaCardPool === "function" && !window.goGetGachaCardPool._hf024V3) {
+      const origGetPool = window.goGetGachaCardPool;
+      const wrappedPool = function() {
+        const baseList = origGetPool.apply(this, arguments) || [];
+        const filtered = baseList.filter(c => c && !GACHA_UR_SET.has(c.id));
+        const urCards = getGachaUrCards();
+        return [...urCards, ...filtered];
       };
-      wrappedExec._hf024Hooked = true;
-      window.executeScout = wrappedExec;
-      try { executeScout = wrappedExec; } catch (_) {}
+      wrappedPool._hf024V3 = true;
+      window.goGetGachaCardPool = wrappedPool;
+      try { goGetGachaCardPool = wrappedPool; } catch (_) {}
     }
 
-    if (typeof window.openGachaAnimation === "function" && !window.openGachaAnimation._hf024Hooked) {
-      const origAnim = window.openGachaAnimation;
-      const wrappedAnim = function(results) {
-        let upgradedToUr = false;
+    // 戦術カードパックの単発抽選を UR 0.30% 対応へ差し替え
+    if (typeof window.goRollOneCard === "function" && !window.goRollOneCard._hf024V3) {
+      const patchedRollOneCard = function(forceSrPlus = false) {
+        if (typeof goEnsureState === "function") goEnsureState();
+        const all = typeof window.goGetGachaCardPool === "function" ? window.goGetGachaCardPool() : [];
+        const urList = all.filter(c => GACHA_UR_SET.has(c.id) || String(c.rarity || "").toUpperCase() === "UR");
+        const byRar = {
+          UR:  urList,
+          SSR: all.filter(c => !GACHA_UR_SET.has(c.id) && c.rarity === "SSR"),
+          SR:  all.filter(c => !GACHA_UR_SET.has(c.id) && c.rarity === "SR"),
+          R:   all.filter(c => !GACHA_UR_SET.has(c.id) && c.rarity === "R"),
+          N:   all.filter(c => !GACHA_UR_SET.has(c.id) && c.rarity === "N")
+        };
 
-        if (Array.isArray(results) && results.length > 0 && results[0]?.isCard) {
-          const urCards = getGachaUrCards();
-          if (urCards.length > 0) {
-            results.forEach(item => {
-              if (item?.isCard && item.card && GACHA_UR_IDS.includes(item.card.id)) {
-                item.card = { ...item.card, rarity: "UR" };
-                item.rarity = "UR";
-                upgradedToUr = true;
-              }
-            });
+        const nextPity = (state.cardPity || 0) + 1;
+        const urProb = urList.length > 0 ? UR_RATE : 0;
+        const ssrProb = typeof goGetCardSsrProb === "function" ? goGetCardSsrProb(nextPity) : 0.007;
+        const srProb = (typeof GO_CARD_RATES !== "undefined" ? GO_CARD_RATES.SR : 0.058);
+        const rProb = (typeof GO_CARD_RATES !== "undefined" ? GO_CARD_RATES.R : 0.465);
+        const hardPity = (typeof GO_CARD_RATES !== "undefined" ? GO_CARD_RATES.HARD_PITY : 80);
 
-            const replaceProb = UR_RATE / N_BASE_RATE;
-            const nPulls = results.filter(r => r?.isCard && String(r.rarity || "").toUpperCase() === "N");
-            const removedCounts = {};
+        const r = Math.random();
+        let rarity = "N";
+        if (nextPity >= hardPity) {
+          rarity = r < urProb ? "UR" : "SSR";
+          state.cardPity = 0;
+        } else if (r < urProb) {
+          rarity = "UR";
+          // UR当選時はSSR天井カウントを維持（プレイヤー有利）
+          state.cardPity = nextPity;
+        } else if (r < urProb + ssrProb) {
+          rarity = "SSR";
+          state.cardPity = 0;
+        } else if (forceSrPlus || r < urProb + ssrProb + srProb) {
+          rarity = "SR";
+          state.cardPity = nextPity;
+        } else if (r < urProb + ssrProb + srProb + rProb) {
+          rarity = "R";
+          state.cardPity = nextPity;
+        } else {
+          rarity = "N";
+          state.cardPity = nextPity;
+        }
 
-            nPulls.forEach(item => {
-              if (Math.random() >= replaceProb) return;
-              const oldId = item.card?.id;
-              if (oldId) removedCounts[oldId] = (removedCounts[oldId] || 0) + 1;
+        const fallback = byRar.R[0] || byRar.SR[0] || byRar.N[0] || all[0];
+        const card = (typeof goPickRandom === "function" ? goPickRandom(byRar[rarity], fallback) : byRar[rarity]?.[0]) || fallback;
+        const outRarity = GACHA_UR_SET.has(card.id) ? "UR" : card.rarity;
 
-              const picked = urCards[Math.floor(Math.random() * urCards.length)];
-              state.ownedCards = state.ownedCards || {};
-              const prevLv = Number(state.ownedCards[picked.id] || 0);
-              const isNew = prevLv === 0;
-              const newLv = Math.min(5, prevLv + 1);
-              state.ownedCards[picked.id] = newLv;
+        state.ownedCards = state.ownedCards || {};
+        const prevLv = Number(state.ownedCards[card.id] || 0);
 
-              item.card = { ...picked, rarity: "UR" };
-              item.rarity = "UR";
-              item.isNew = isNew;
-              item.newLv = newLv;
-              upgradedToUr = true;
-            });
+        let statusTag = "";
+        let statusKind = "new";
+        if (prevLv === 0) {
+          state.ownedCards[card.id] = 1;
+          statusTag = "NEW! Lv.1";
+          statusKind = "new";
+        } else if (prevLv < 5) {
+          state.ownedCards[card.id] = prevLv + 1;
+          statusTag = `Lv.${prevLv} ▶ Lv.${prevLv + 1}`;
+          statusKind = "levelup";
+        } else {
+          const cr = outRarity === "UR"
+            ? 60
+            : (typeof GO_CARD_OVERFLOW_CRESTS !== "undefined" ? (GO_CARD_OVERFLOW_CRESTS[outRarity] || 2) : 2);
+          state.arcCrests = (state.arcCrests || 0) + cr;
+          statusTag = `MAX変換 💠+${cr}`;
+          statusKind = "crest";
+        }
 
-            if (prePullOwnedSnapshot && Object.keys(removedCounts).length > 0) {
-              Object.keys(removedCounts).forEach(oldId => {
-                const remainInPull = results.filter(r => r?.isCard && r.card?.id === oldId).length;
-                const baseLv = Number(prePullOwnedSnapshot[oldId] || 0);
-                const fixedLv = Math.min(5, baseLv + remainInPull);
-                if (fixedLv <= 0) delete state.ownedCards[oldId];
-                else state.ownedCards[oldId] = fixedLv;
-              });
-            }
+        return {
+          kind: "card",
+          rarity: outRarity,
+          item: { ...card, rarity: outRarity },
+          isPickupHit: outRarity === "UR",
+          statusTag,
+          statusKind
+        };
+      };
+      patchedRollOneCard._hf024V3 = true;
+      window.goRollOneCard = patchedRollOneCard;
+      try { goRollOneCard = patchedRollOneCard; } catch (_) {}
+    }
 
-            if (upgradedToUr && typeof saveGame === "function") {
-              try { saveGame(); } catch (_) {}
-              if (typeof renderTopBar === "function") try { renderTopBar(); } catch (_) {}
+    // 10連実行時にUR当選も「SR以上枠達成」とカウントする
+    if (typeof window.goExecCardScout === "function" && !window.goExecCardScout._hf024V3) {
+      const patchedExecCardScout = function(count) {
+        if (typeof goIsPulling !== "undefined" && goIsPulling) return;
+        if (typeof goEnsureState === "function") goEnsureState();
+        const cost = count === 10 ? 8 : 1;
+        if ((state.cardTickets || 0) < cost) {
+          showToast?.(`🎟️ 戦術パック券が不足しています（必要：${cost}枚）`);
+          return;
+        }
+        state.cardTickets -= cost;
+        state.totalCardPulls = (state.totalCardPulls || 0) + count;
+
+        const results = [];
+        let hasSrPlus = false;
+        for (let i = 0; i < count; i++) {
+          const force = count === 10 && i === 9 && !hasSrPlus;
+          const res = goRollOneCard(force);
+          if (res.rarity === "UR" || res.rarity === "SSR" || res.rarity === "SR") hasSrPlus = true;
+          results.push(res);
+        }
+
+        if (typeof saveGame === "function") saveGame();
+        if (typeof renderTopBar === "function") renderTopBar();
+        if (typeof updateTabletBadge === "function") updateTabletBadge();
+        if (typeof renderGachaView === "function") renderGachaView();
+        if (typeof goPlayOrbitalDropSequence === "function") {
+          goPlayOrbitalDropSequence(results, "TACTICAL DATA ARCHIVE");
+        }
+      };
+      patchedExecCardScout._hf024V3 = true;
+      window.goExecCardScout = patchedExecCardScout;
+      try { goExecCardScout = patchedExecCardScout; } catch (_) {}
+    }
+
+    // 演出の色・降下・昇格・結果ボードを UR 対応へ拡張
+    if (typeof window.goRarityColor === "function" && !window.goRarityColor._hf024V3) {
+      const origCol = window.goRarityColor;
+      const wrappedCol = function(rar) {
+        if (rar === "UR") return "#ec4899";
+        return origCol.apply(this, arguments);
+      };
+      wrappedCol._hf024V3 = true;
+      window.goRarityColor = wrappedCol;
+      try { goRarityColor = wrappedCol; } catch (_) {}
+    }
+
+    if (typeof window.goPlanIndividualPromotions === "function" && !window.goPlanIndividualPromotions._hf024V3) {
+      const origPlan = window.goPlanIndividualPromotions;
+      const wrappedPlan = function(results, dropWasGolden) {
+        const mapped = origPlan.call(this, results, dropWasGolden);
+        return mapped.map(entry => {
+          if (entry.rarity !== "UR") return entry;
+          const roll = Math.random();
+          if (roll < 0.45) return { ...entry, promoFrom: "SSR", promoMode: "mega_override" };
+          if (roll < 0.75) return { ...entry, promoFrom: "SR", promoMode: "mega_override" };
+          return { ...entry, promoFrom: null, promoMode: "pickup_direct" };
+        });
+      };
+      wrappedPlan._hf024V3 = true;
+      window.goPlanIndividualPromotions = wrappedPlan;
+      try { goPlanIndividualPromotions = wrappedPlan; } catch (_) {}
+    }
+
+    if (typeof window.goPlayOrbitalDropSequence === "function" && !window.goPlayOrbitalDropSequence._hf024V3) {
+      const origSeq = window.goPlayOrbitalDropSequence;
+      const wrappedSeq = function(results, protocolName) {
+        // UR当選時は最高演出（暗転・金軌道）に乗せるため一時的にフラグ連携
+        const hasUr = Array.isArray(results) && results.some(r => r && r.rarity === "UR");
+        if (hasUr) {
+          const patched = results.map(r => r.rarity === "UR" ? { ...r, isPickupHit: true } : r);
+          const ret = origSeq.call(this, patched, protocolName);
+          if (typeof goActiveSeq !== "undefined" && goActiveSeq && goActiveSeq.dropStyle === "blue_std") {
+            goActiveSeq.dropStyle = "blackout_pu";
+          }
+          return ret;
+        }
+        return origSeq.apply(this, arguments);
+      };
+      wrappedSeq._hf024V3 = true;
+      window.goPlayOrbitalDropSequence = wrappedSeq;
+      try { goPlayOrbitalDropSequence = wrappedSeq; } catch (_) {}
+    }
+
+    if (typeof window.goRenderSingleFinalCard === "function" && !window.goRenderSingleFinalCard._hf024V3) {
+      const origSingle = window.goRenderSingleFinalCard;
+      const wrappedSingle = function(idx, entry, wasPromoted) {
+        const ret = origSingle.apply(this, arguments);
+        if (entry && entry.rarity === "UR") {
+          const ov = document.getElementById("go-drop-overlay");
+          if (ov) {
+            ov.classList.add("go-mega-glow");
+            const pill = Array.from(ov.querySelectorAll(".rank-pill")).find(el => (el.textContent || "").includes("UR"));
+            if (pill) {
+              pill.style.background = "linear-gradient(135deg,#9333ea,#ec4899,#f59e0b)";
+              pill.style.color = "#fff";
             }
           }
         }
-        prePullOwnedSnapshot = null;
-
-        const ret = origAnim.apply(this, arguments);
-
-        if (upgradedToUr) {
-          setTimeout(() => {
-            const stage = document.getElementById("gacha-modal-stage");
-            if (!stage || stage.style.display === "none") return;
-            const beam = document.getElementById("pod-beam");
-            const orb = document.getElementById("pod-visual");
-            const lbl = document.getElementById("pod-label");
-            if (beam) beam.className = "sky-beam beam-rainbow";
-            if (orb) { orb.className = "pod-orb pod-rainbow"; orb.textContent = "🌌"; }
-            if (lbl) lbl.textContent = "🌌 極限突破！！UR戦術カード確定！！";
-            playSfx?.("gift");
-          }, 950);
-        }
-
         return ret;
       };
-      wrappedAnim._hf024Hooked = true;
-      window.openGachaAnimation = wrappedAnim;
-      try { openGachaAnimation = wrappedAnim; } catch (_) {}
+      wrappedSingle._hf024V3 = true;
+      window.goRenderSingleFinalCard = wrappedSingle;
+      try { goRenderSingleFinalCard = wrappedSingle; } catch (_) {}
     }
-  }
 
-  // =========================================================
-  // 2. 「戦術データパック招集」バナー表記（全種数・UR 0.30%・注釈）
-  // =========================================================
-  function patchGachaCardBanner() {
-    const urCards = getGachaUrCards();
-    if (!urCards.length) return;
-    const gachaView = document.getElementById("view-gacha");
-    if (!gachaView || gachaView.offsetParent === null) return;
-    if (!(gachaView.textContent || "").includes("戦術データパック招集")) return;
-
-    walkTextNodes(gachaView, node => {
-      const v = node.nodeValue || "";
-      const p = node.parentElement;
-      if (!p) return;
-
-      // 「全113種収録」→「全117種収録」（1回だけ加算）
-      const mCnt = v.match(/^(\s*)全(\d+)種収録(\s*)$/);
-      if (mCnt && p.dataset.hf024CountFixed !== "1") {
-        const nextNum = Number(mCnt[2]) + urCards.length;
-        node.nodeValue = `${mCnt[1]}全${nextNum}種収録${mCnt[3]}`;
-        p.dataset.hf024CountFixed = "1";
-        return;
-      }
-
-      // 「SSR 0.70% / SR 5.80%」→「UR 0.30% / SSR 0.70% / SR 5.80%」
-      if (v.includes("SSR 0.70%") && !v.includes("UR 0.30%")) {
-        node.nodeValue = v.replace("SSR 0.70%", "UR 0.30% / SSR 0.70%");
-        return;
-      }
-
-      // 注釈文を新UR4種対応へ更新
-      if (v.includes("月次開拓パス限定・究極鍛造・イベント限定・キャラ固有カードは排出されません")) {
-        node.nodeValue = v.replace(
-          /※?月次開拓パス限定・究極鍛造・イベント限定・キャラ固有カードは排出されません/,
-          "※対人新UR4種も排出対象（パス・究極鍛造・イベント限定・固有カードは対象外）"
-        );
-      }
-    });
-  }
-
-  // =========================================================
-  // 3. 「📊 スカウト提供割合 & 天井仕様」モーダルの戦術カードパック枠だけ綺麗に追記
-  // =========================================================
-  function patchScoutRatesSpecModal() {
-    const urCards = getGachaUrCards();
-    if (!urCards.length) return;
-
-    const modals = Array.from(document.querySelectorAll(".modal-overlay.active, .modal.active, #modal-gacha-rates.active"));
-    const specModal = modals.find(m => {
-      const t = m.textContent || "";
-      return t.includes("スカウト提供割合") && t.includes("戦術カードパック");
-    });
-    if (!specModal) return;
-
-    // 戦術カードパックの枠（他のスカウト名を含まない最小ブロック）だけを特定
-    const allDivs = Array.from(specModal.querySelectorAll("div, section"));
-    const candidates = allDivs.filter(el => {
-      const t = el.textContent || "";
-      return t.includes("戦術カードパック") && t.includes("46.50%") && !t.includes("恒常クリアラー") && !t.includes("限定URピックアップ");
-    });
-    const cardPackBox = candidates.sort((a, b) => (a.textContent || "").length - (b.textContent || "").length)[0];
-    if (!cardPackBox) return;
-
-    // UR：0.30% 行を SSR 行の直前に1行だけ挿入
-    if (!cardPackBox.querySelector("#hf024-spec-ur-row")) {
-      const ssrChild = Array.from(cardPackBox.querySelectorAll("div, p, li")).find(el => {
-        const t = el.textContent || "";
-        return /SSR\s*[：:]\s*0\.70%/.test(t) && !t.includes("SR：5.80%") && !t.includes("SR : 5.80%");
-      });
-
-      if (ssrChild && ssrChild.parentElement) {
-        const urDiv = document.createElement(ssrChild.tagName.toLowerCase());
-        urDiv.id = "hf024-spec-ur-row";
-        urDiv.style.cssText = "color:#db2777; font-weight:900;";
-        urDiv.textContent = `・UR：0.30%（対人新UR${urCards.length}種が対象）`;
-        ssrChild.parentElement.insertBefore(urDiv, ssrChild);
-      } else {
-        // <br>区切りで同一要素内に書かれているケースにも対応
-        let inserted = false;
-        walkTextNodes(cardPackBox, node => {
-          if (inserted) return;
-          if (/SSR\s*[：:]\s*0\.70%/.test(node.nodeValue || "")) {
-            const span = document.createElement("span");
-            span.id = "hf024-spec-ur-row";
-            span.style.cssText = "color:#db2777; font-weight:900;";
-            span.textContent = `・UR：0.30%（対人新UR${urCards.length}種が対象）`;
-            const br = document.createElement("br");
-            node.parentNode.insertBefore(span, node);
-            node.parentNode.insertBefore(br, node);
-            inserted = true;
+    if (typeof window.goShowResultBoard === "function" && !window.goShowResultBoard._hf024V3) {
+      const origBoard = window.goShowResultBoard;
+      const wrappedBoard = function() {
+        const ret = origBoard.apply(this, arguments);
+        if (typeof goActiveSeq !== "undefined" && goActiveSeq && Array.isArray(goActiveSeq.results)) {
+          const urCnt = goActiveSeq.results.filter(r => r.rarity === "UR").length;
+          if (urCnt > 0) {
+            const ov = document.getElementById("go-drop-overlay");
+            if (ov) {
+              ov.style.setProperty("--go-sig", "#ec4899");
+              ov.querySelectorAll(".ef-code").forEach(el => {
+                if ((el.textContent || "").startsWith("SSR:")) {
+                  el.textContent = `UR:${urCnt} / ${el.textContent}`;
+                }
+              });
+            }
           }
-        });
-      }
+        }
+        return ret;
+      };
+      wrappedBoard._hf024V3 = true;
+      window.goShowResultBoard = wrappedBoard;
+      try { goShowResultBoard = wrappedBoard; } catch (_) {}
     }
+  }
 
-    // N：47.00% → 46.70% ＆ 注釈文の補正（テキストノード単位で安全に置換）
-    walkTextNodes(cardPackBox, node => {
+  // =========================================================
+  // 2. バナー表記（戦術データパック招集）
+  // =========================================================
+  function patchCardBannerUi() {
+    const view = document.getElementById("view-gacha");
+    if (!view || view.offsetParent === null) return;
+    if (!(view.textContent || "").includes("戦術データパック招集")) return;
+
+    const exactCount = typeof window.goGetGachaCardPool === "function"
+      ? window.goGetGachaCardPool().length
+      : 117;
+
+    view.querySelectorAll(".rank-pill").forEach(el => {
+      if (/^全\d+種収録$/.test((el.textContent || "").trim())) {
+        el.textContent = `全${exactCount}種収録`;
+      }
+    });
+
+    walkTextNodes(view, node => {
       let v = node.nodeValue || "";
-      if (v.includes("47.00%")) v = v.replace(/47\.00%/g, "46.70%");
-      if (v.includes("限定UR・究極鍛造【極】カードは対象外")) {
-        v = v.replace("限定UR・究極鍛造【極】カードは対象外", "パス限定・究極鍛造【極】・イベント限定は対象外");
+      if (v.includes("SSR 0.70%") && !v.includes("UR 0.30%")) {
+        v = v.replace("SSR 0.70%", "UR 0.30% / SSR 0.70%");
+      }
+      if (v.includes("SSR 1.2%") && !v.includes("UR 0.30%")) {
+        v = v.replace("SSR 1.2% ／ SR 7.8%", "UR 0.30% / SSR 0.70% / SR 5.80%");
+      }
+      if (v.includes("月次開拓パス限定・究極鍛造・イベント限定・キャラ固有カードは排出されません")) {
+        v = v.replace(
+          /※?月次開拓パス限定・究極鍛造・イベント限定・キャラ固有カードは排出されません/,
+          "※対人新UR4種も排出対象（パス・究極鍛造・イベント限定・キャラ固有カードは対象外）"
+        );
       }
       if (v !== node.nodeValue) node.nodeValue = v;
     });
   }
 
   // =========================================================
-  // 4. 「戦術カードパック・排出一覧」モーダルへ UR枠・URタブを追加
+  // 3. 「📊 確率（スカウト提供割合 & 天井仕様）」モーダル（#modal-go-rates のみ対象）
   // =========================================================
-  function findActiveCardDropListModal() {
-    const modals = Array.from(document.querySelectorAll(".modal-overlay.active, .modal.active, #modal-gacha-rates.active"));
-    return modals.find(m => {
-      const t = m.textContent || "";
-      return t.includes("戦術カードパック") && t.includes("排出一覧") && !t.includes("スカウト提供割合");
-    }) || null;
+  function patchRatesSpecModal() {
+    const modal = document.getElementById("modal-go-rates");
+    if (!modal || !modal.classList.contains("active")) return;
+
+    const urCount = getGachaUrCards().length || 4;
+
+    // 「戦術カードパック」の枠（.wk-step 等）だけを正確に特定
+    const steps = Array.from(modal.querySelectorAll(".wk-step"));
+    const cardBox = steps.find(el => (el.textContent || "").includes("戦術カードパック"));
+    if (cardBox && !cardBox.querySelector("#hf024-rates-ur-line")) {
+      let inserted = false;
+      walkTextNodes(cardBox, node => {
+        if (inserted) return;
+        if (/・\s*SSR[：:]/.test(node.nodeValue || "")) {
+          const sp = document.createElement("span");
+          sp.id = "hf024-rates-ur-line";
+          sp.style.cssText = "color:#db2777; font-weight:900;";
+          sp.textContent = `・UR：0.30%（対人新UR${urCount}種が対象）`;
+          const br = document.createElement("br");
+          node.parentNode.insertBefore(sp, node);
+          node.parentNode.insertBefore(br, node);
+          inserted = true;
+        }
+      });
+
+      walkTextNodes(cardBox, node => {
+        let v = node.nodeValue || "";
+        v = v.replace(/47\.00%/g, "46.70%").replace(/47\.0%/g, "46.7%");
+        if (v.includes("限定UR・究極鍛造【極】カードは対象外")) {
+          v = v.replace("限定UR・究極鍛造【極】カードは対象外", "パス限定・究極鍛造【極】・イベント限定は対象外");
+        }
+        if (v !== node.nodeValue) node.nodeValue = v;
+      });
+    }
+
+    // 重複・完凸変換ルール枠にカードUR:+60を追記
+    const dupBox = steps.find(el => (el.textContent || "").includes("Lv.5到達済みカード"));
+    if (dupBox) {
+      walkTextNodes(dupBox, node => {
+        const v = node.nodeValue || "";
+        if (v.includes("SSR:+30") && !v.includes("UR:+60")) {
+          node.nodeValue = v.replace("SSR:+30", "UR:+60 / SSR:+30");
+        }
+      });
+    }
   }
 
-  function buildUrDropSectionHtml() {
+  // =========================================================
+  // 4. 「🔍 排出一覧」モーダル（#modal-go-lineup のみ厳密対象）
+  // =========================================================
+  function buildUrSectionHtml() {
     const urCards = getGachaUrCards();
+    const eachPct = urCards.length > 0 ? ((UR_RATE / urCards.length) * 100).toFixed(2) : "0.08";
     const elMap = window.MF_DATA?.ELEMENTS || {};
-    const tilesHtml = urCards.map(c => {
-      const el = elMap[c.element] || { icon: "✨" };
-      const lv = window.MF_CARDS?.getCardLevel?.(c.id) || 0;
-      const ownedTxt = lv > 0
-        ? `<span style="color:#10b981; font-weight:900;">所持 Lv.${lv}/5</span>`
-        : `<span style="color:#94a3b8; font-weight:800;">未所持</span>`;
-      return `
-        <div class="hf024-ur-modal-card" onclick="openTacticCardDetail('${c.id}')">
-          <div style="display:flex; justify-content:space-between; align-items:center; font-size:10px; margin-bottom:3px;">
-            <strong style="color:#d97706;">${el.icon} AP${c.cost}</strong>
-            ${ownedTxt}
-          </div>
-          <div style="font-size:11.5px; font-weight:900; color:#1e293b; line-height:1.3; margin-bottom:3px;">
-            ${c.icon} ${esc(c.name)}
-          </div>
-          <div style="font-size:9.5px; font-weight:800; color:#b45309; line-height:1.3;">
-            ${esc(c.summary)}
-          </div>
-        </div>
-      `;
-    }).join("");
 
     return `
-      <div id="hf024-ur-rate-section" style="margin:10px 0 12px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; padding:0 2px;">
+      <div id="hf024-lineup-ur-sec" style="margin-bottom:12px;">
+        <div class="top-row" style="margin-bottom:6px; padding:4px 8px; border-radius:8px; background:var(--surface-sub);">
           <strong style="font-size:12px; color:#db2777;">🌌 UR（${urCards.length}種）</strong>
-          <span style="font-size:10.5px; font-weight:900; color:#0d9488;">枠 0.30% / 1種あたり 0.08%</span>
+          <span style="font-size:10.5px; color:var(--accent); font-weight:900;">枠 0.30% ／ 1種あたり ${eachPct}%</span>
         </div>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:7px;">
-          ${tilesHtml}
+        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:6px;">
+          ${urCards.map(c => {
+            const el = elMap[c.element] || { icon: "✨" };
+            const lv = window.MF_CARDS?.getCardLevel ? window.MF_CARDS.getCardLevel(c.id) : Number(state?.ownedCards?.[c.id] || 0);
+            const copies = window.MF_CARDS?.getCardCopies ? window.MF_CARDS.getCardCopies(c.id) : (lv > 0 ? 1 : 0);
+            return `
+              <button type="button" class="hf024-ur-tile" onclick="openGachaCardPreview('${c.id}')">
+                <div style="display:flex; justify-content:space-between; align-items:center; width:100%; font-size:10px;">
+                  <span>${el.icon} AP${c.cost ?? 1}</span>
+                  <span style="font-weight:900; color:${lv > 0 ? "#18b88a" : "var(--muted)"};">${lv > 0 ? `所持${copies}/3` : "未所持"}</span>
+                </div>
+                <div style="font-size:11.5px; font-weight:900; line-height:1.25;">${c.icon || "🃏"} ${esc(c.name)}</div>
+                <div style="font-size:9.5px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; width:100%;">${esc(c.summary || "")}</div>
+              </button>
+            `;
+          }).join("")}
         </div>
       </div>
     `;
   }
 
-  function applyUrFilterVisibility(modal, filterKey) {
-    lastRateFilter = filterKey;
-    const urSec = modal.querySelector("#hf024-ur-rate-section");
+  function applyLineupUrFilter(modal, key) {
+    lastLineupFilter = key;
+    const urSec = modal.querySelector("#hf024-lineup-ur-sec");
     if (!urSec) return;
-
-    const listParent = urSec.parentElement;
-    const urBtn = modal.querySelector("#hf024-rate-tab-ur");
+    const listWrap = urSec.parentElement;
+    const urBtn = modal.querySelector("#hf024-lineup-tab-ur");
     const tabRow = urBtn?.parentElement;
 
-    if (filterKey === "UR") {
-      urSec.classList.remove("hf024-rate-hidden");
-      Array.from(listParent.children).forEach(ch => {
-        if (ch === urSec) return;
-        if (tabRow && (ch === tabRow || ch.contains(tabRow))) return;
-        const t = ch.textContent || "";
-        if (t.includes("SSR") && t.includes("46.50%")) return;
-        ch.classList.add("hf024-rate-hidden");
+    if (key === "UR") {
+      urSec.classList.remove("hf024-hidden");
+      Array.from(listWrap.children).forEach(ch => {
+        if (ch !== urSec) ch.classList.add("hf024-hidden");
       });
       if (tabRow) {
-        Array.from(tabRow.querySelectorAll("button")).forEach(b => {
-          const isUr = b === urBtn;
-          b.classList.toggle("btn-primary", isUr);
-          b.classList.toggle("active", isUr);
-          b.classList.toggle("selected", isUr);
-          if (isUr) {
-            b.style.background = "#18b88a";
-            b.style.color = "#ffffff";
-            b.style.borderColor = "#111827";
-          } else {
-            b.style.background = "";
-            b.style.color = "";
-          }
-        });
+        tabRow.querySelectorAll("button").forEach(b => b.classList.toggle("btn-primary", b === urBtn));
       }
     } else {
-      Array.from(listParent.children).forEach(ch => {
-        if (ch !== urSec) ch.classList.remove("hf024-rate-hidden");
+      Array.from(listWrap.children).forEach(ch => {
+        if (ch !== urSec) ch.classList.remove("hf024-hidden");
       });
-      if (urBtn) {
-        urBtn.classList.remove("btn-primary", "active", "selected");
-        urBtn.style.background = "";
-        urBtn.style.color = "";
-      }
-      if (filterKey === "ALL") urSec.classList.remove("hf024-rate-hidden");
-      else urSec.classList.add("hf024-rate-hidden");
+      if (urBtn) urBtn.classList.remove("btn-primary");
+      urSec.classList.toggle("hf024-hidden", key !== "ALL");
     }
   }
 
-  function patchCardDropListModal() {
-    const modal = findActiveCardDropListModal();
-    if (!modal) {
-      lastRateFilter = "ALL";
-      return;
+  function patchLineupModal() {
+    const modal = document.getElementById("modal-go-lineup");
+    if (!modal || !modal.classList.contains("active")) {
+
+      // 1. ヘッダー確率行へ UR：0.30% を追加 & 注釈補正
+    const ssrSpan = Array.from(modal.querySelectorAll("span")).find(s => /^SSR[：:]/.test((s.textContent || "").trim()));
+    if (ssrSpan && ssrSpan.parentElement && !modal.querySelector("#hf024-lineup-ur-pct")) {
+      const urSp = document.createElement("span");
+      urSp.id = "hf024-lineup-ur-pct";
+      urSp.style.cssText = "color:#db2777; font-weight:900;";
+      urSp.textContent = "UR：0.30%";
+      ssrSpan.parentElement.insertBefore(urSp, ssrSpan);
     }
-    const urCards = getGachaUrCards();
-    if (!urCards.length) return;
 
-    // 1. 確率サマリー枠（最小コンテナのみ対象）へ UR : 0.30%・46.70%・全117種 を反映
-    if (!modal.dataset.hf024DropHeaderDone) {
-      const rateCandidates = Array.from(modal.querySelectorAll("div, p")).filter(el => {
-        const t = el.textContent || "";
-        return t.includes("SSR") && t.includes("SR") && t.includes("46.50%") && !t.includes("閉じる");
-      });
-      const rateBox = rateCandidates.sort((a, b) => (a.textContent || "").length - (b.textContent || "").length)[0];
-
-      if (rateBox) {
-        if (!rateBox.textContent.includes("UR :")) {
-          const ssrLine = Array.from(rateBox.querySelectorAll("div, p, span")).find(el =>
-            (el.textContent || "").includes("SSR") && (el.textContent || "").includes("46.50%") && el.children.length <= 6
-          ) || rateBox;
-          const badge = document.createElement("span");
-          badge.style.cssText = "color:#db2777; font-weight:900; margin-right:6px;";
-          badge.textContent = "UR : 0.30%";
-          ssrLine.prepend(badge);
-        }
-
-        walkTextNodes(rateBox, node => {
-          let v = node.nodeValue || "";
-          if (v.includes("47.00%")) v = v.replace(/47\.00%/g, "46.70%");
-          const m = v.match(/^(\s*[（(]?)全(\d+)種([）)]?\s*)$/);
-          if (m) v = `${m[1]}全${Number(m[2]) + urCards.length}種${m[3]}`;
-          if (v.includes("月次パス限定・究極鍛造・イベント限定は排出対象外")) {
-            v = v.replace("月次パス限定・究極鍛造・イベント限定は排出対象外", "対人新UR4種も排出対象／月次パス・究極鍛造・イベント限定は対象外");
-          }
-          if (v !== node.nodeValue) node.nodeValue = v;
-        });
-
-        modal.dataset.hf024DropHeaderDone = "1";
+    walkTextNodes(modal, node => {
+      let v = node.nodeValue || "";
+      if (v.includes("N：47.00%")) v = v.replace("N：47.00%", "N：46.70%");
+      if (v.includes("月次パス限定・究極鍛造・イベント限定は排出対象外")) {
+        v = v.replace("月次パス限定・究極鍛造・イベント限定は排出対象外", "対人新UR4種も排出対象／月次パス・究極鍛造・イベント限定は対象外");
       }
-    }
+      if (v !== node.nodeValue) node.nodeValue = v;
+    });
 
-    // 2. タブ行へ「UR」ボタンを追加
-    const allTabBtn = Array.from(modal.querySelectorAll("button")).find(b => (b.textContent || "").trim() === "すべて");
-    const tabRow = allTabBtn?.parentElement;
-
-    if (tabRow && !modal.querySelector("#hf024-rate-tab-ur")) {
-      const ssrBtn = Array.from(tabRow.querySelectorAll("button")).find(b => (b.textContent || "").trim() === "SSR");
+    // 2. フィルタ行へ「UR」ボタンを追加
+    const allBtn = Array.from(modal.querySelectorAll("button")).find(b => (b.textContent || "").trim() === "すべて");
+    const tabRow = allBtn?.parentElement;
+    if (tabRow && !modal.querySelector("#hf024-lineup-tab-ur")) {
       const urBtn = document.createElement("button");
-      urBtn.id = "hf024-rate-tab-ur";
-      urBtn.className = ssrBtn ? ssrBtn.className.replace(/\bbtn-primary\b|\bactive\b|\bselected\b/g, "").trim() : "btn-xs";
+      urBtn.id = "hf024-lineup-tab-ur";
+      urBtn.className = "btn-xs";
       urBtn.textContent = "UR";
       urBtn.addEventListener("click", e => {
         e.stopPropagation();
         playSfx?.("tap");
-        applyUrFilterVisibility(modal, "UR");
+        applyLineupUrFilter(modal, "UR");
       });
-      allTabBtn.insertAdjacentElement("afterend", urBtn);
+      allBtn.insertAdjacentElement("afterend", urBtn);
 
       Array.from(tabRow.querySelectorAll("button")).forEach(b => {
         if (b === urBtn || b.dataset.hf024Bound) return;
         b.dataset.hf024Bound = "1";
         b.addEventListener("click", () => {
           const t = (b.textContent || "").trim();
-          const key = t === "すべて" ? "ALL" : t.toUpperCase();
-          setTimeout(() => {
-            patchAllGachaUi();
-            applyUrFilterVisibility(modal, key);
-          }, 25);
+          lastLineupFilter = t === "すべて" ? "ALL" : t.toUpperCase();
+          setTimeout(patchAllUi, 20);
         });
       });
     }
 
-    // 3. SSR一覧の直前へURセクションを挿入
-    if (!modal.querySelector("#hf024-ur-rate-section")) {
-      const ssrSectionAnchor = Array.from(modal.querySelectorAll("div")).find(el => {
-        if (el.closest("#hf024-ur-rate-section")) return false;
-        if (tabRow && (el === tabRow || el.contains(tabRow))) return false;
-        const t = el.textContent || "";
-        return /SSR\s*[（(]\d+種[）)]/.test(t) && el.querySelectorAll("div").length < 80;
-      });
-
-      let insertBeforeEl = ssrSectionAnchor;
-      if (insertBeforeEl && insertBeforeEl.parentElement && insertBeforeEl.parentElement !== modal) {
-        if (insertBeforeEl.nextElementSibling && insertBeforeEl.parentElement.children.length <= 3) {
-          insertBeforeEl = insertBeforeEl.parentElement;
-        }
-      }
-
+    // 3. スクロールリスト先頭に UR セクションを挿入
+    const scrollBox = modal.querySelector(".modal-box > div[style*='overflow-y']");
+    if (scrollBox && !scrollBox.querySelector("#hf024-lineup-ur-sec")) {
       const wrap = document.createElement("div");
-      wrap.innerHTML = buildUrDropSectionHtml();
-      const urSec = wrap.firstElementChild;
-
-      if (insertBeforeEl && insertBeforeEl.parentElement) {
-        insertBeforeEl.parentElement.insertBefore(urSec, insertBeforeEl);
-      } else if (tabRow && tabRow.parentElement) {
-        tabRow.insertAdjacentElement("afterend", urSec);
-      }
-      applyUrFilterVisibility(modal, lastRateFilter);
+      wrap.innerHTML = buildUrSectionHtml();
+      scrollBox.prepend(wrap.firstElementChild);
+      applyLineupUrFilter(modal, lastLineupFilter);
     }
   }
 
-  function patchAllGachaUi() {
+  function patchAllUi() {
     if (patchingUi) return;
     patchingUi = true;
     try {
-      patchGachaCardBanner();
-      patchScoutRatesSpecModal();
-      patchCardDropListModal();
+      patchCardBannerUi();
+      patchRatesSpecModal();
+      patchLineupModal();
     } finally {
       patchingUi = false;
     }
   }
 
-  function installFix024() {
-    ensureGachaUrStyle();
-    hookGachaExecution();
+  function install() {
+    ensureUrGachaStyle();
+    patchOverhaulCoreLogic();
 
-    if (!window._hf024V2Timer) {
-      window._hf024V2Timer = setInterval(() => {
-        hookGachaExecution();
-        patchAllGachaUi();
-      }, 350);
+    if (typeof window.renderGachaView === "function" && !window.renderGachaView._hf024V3Ui) {
+      const orig = window.renderGachaView;
+      const wrapped = function() {
+        const r = orig.apply(this, arguments);
+        setTimeout(patchAllUi, 20);
+        return r;
+      };
+      wrapped._hf024V3Ui = true;
+      window.renderGachaView = wrapped;
+      try { renderGachaView = wrapped; } catch (_) {}
     }
-    patchAllGachaUi();
+
+    if (typeof window.goOpenRatesModal === "function" && !window.goOpenRatesModal._hf024V3Ui) {
+      const orig = window.goOpenRatesModal;
+      const wrapped = function() {
+        const r = orig.apply(this, arguments);
+        setTimeout(patchRatesSpecModal, 20);
+        return r;
+      };
+      wrapped._hf024V3Ui = true;
+      window.goOpenRatesModal = wrapped;
+      try { goOpenRatesModal = wrapped; } catch (_) {}
+    }
+
+    if (typeof window.openGachaLineupModal === "function" && !window.openGachaLineupModal._hf024V3Ui) {
+      const orig = window.openGachaLineupModal;
+      const wrapped = function() {
+        const r = orig.apply(this, arguments);
+        setTimeout(patchLineupModal, 20);
+        return r;
+      };
+      wrapped._hf024V3Ui = true;
+      window.openGachaLineupModal = wrapped;
+    }
+
+    if (typeof window.setGachaLineupRarFilter === "function" && !window.setGachaLineupRarFilter._hf024V3Ui) {
+      const orig = window.setGachaLineupRarFilter;
+      window.setGachaLineupRarFilter = function(rar) {
+        lastLineupFilter = rar || "ALL";
+        const r = orig.apply(this, arguments);
+        setTimeout(patchLineupModal, 20);
+        return r;
+      };
+      window.setGachaLineupRarFilter._hf024V3Ui = true;
+    }
+
+    patchAllUi();
   }
 
   const boot = () => {
-    installFix024();
-    setTimeout(installFix024, 500);
+    install();
+    setTimeout(install, 450);
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
