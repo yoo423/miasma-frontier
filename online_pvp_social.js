@@ -1648,71 +1648,139 @@
   }
 
   function openPvpCardDetail(cardId) {
-    const pv = buildNormalizedCardStatsPreview(cardId, "standard");
-    if (!pv) return;
-    const modal = ensureInspectModal();
-    const box = document.getElementById("modal-pvp-inspect-box");
-    const map = getPvpTacticMap();
-    const cnt = map[cardId] || 0;
-    const total = Object.values(map).reduce((s, n) => s + n, 0);
-    const maxC = Math.min(3, Math.max(1, getOwnedCardCopies(cardId)));
-    const em = ELEM_META[pv.elem] || ELEM_META.fire;
-
-    const typeLabel = pv.type === "break" ? "💥 崩し" : pv.type === "defense" ? "🛡️ 防御" : pv.type === "support" ? "💚 支援" : "⚔️ 攻撃";
-    const pvpEffects = [];
-    if (pv.power > 0) pvpEffects.push(`威力倍率：<strong>×${pv.power}</strong>`);
-    if (pv.type === "break") pvpEffects.push(`防壁特効：<strong>×${pv.breakMult}（破壊時に相手攻撃-35%）</strong>`);
-    if (pv.shield > 0) pvpEffects.push(`防壁付与：<strong>+${pv.shield.toLocaleString()}</strong>`);
-    if (pv.heal > 0) pvpEffects.push(`HP回復：<strong>+${pv.heal.toLocaleString()}</strong>`);
-    if (pv.buff > 0) pvpEffects.push(`次撃攻撃バフ：<strong>+${Math.round(pv.buff * 100)}%</strong>`);
-    if (pv.apGain > 0) pvpEffects.push(`追加効果：<strong>AP +${pv.apGain}</strong>`);
-
-    const rarCol = pv.rarity === "UR" ? "linear-gradient(135deg,#9333ea,#ec4899)"
-      : (pv.rarity === "SSR" ? "linear-gradient(135deg,#f59e0b,#ef4444)"
-      : (pv.rarity === "SR" ? "#3b82f6" : "#10b981"));
-
-    box.innerHTML = `
-      <div class="top-row" style="margin-bottom:8px;">
-        <strong style="font-size:14.5px;">🃏 戦術カード詳細</strong>
-        <button class="btn-xs" onclick="document.getElementById('modal-pvp-inspect').classList.remove('active')">閉じる ✕</button>
-      </div>
-
-      <div class="card" style="padding:10px; margin-bottom:9px; border:1.5px solid #38bdf8; background:var(--surface-sub);">
-        <div class="top-row" style="gap:6px; margin-bottom:5px;">
-          <strong style="font-size:14px;">${pv.icon} ${esc(pv.name)}</strong>
-          <span class="tag" style="background:${rarCol}; color:#fff; font-weight:900; flex-shrink:0;">${pv.rarity}</span>
-        </div>
-        <div style="display:flex; gap:6px; flex-wrap:wrap; font-size:10.5px; margin-bottom:7px;">
-          <span class="tag">${typeLabel}</span>
-          <span class="tag">${em.icon} ${em.name}属性</span>
-          <span class="tag">⚡ AP ${pv.cost}</span>
-          <span class="tag">Lv.${pv.lv}</span>
-        </div>
-        ${pv.desc ? `<div style="font-size:11px; color:var(--muted); line-height:1.5; margin-bottom:8px;">${esc(pv.desc)}</div>` : ""}
-
-        <div style="padding:8px 9px; border-radius:8px; background:var(--surface); border:1px solid var(--border); font-size:11px; line-height:1.55;">
-          <div style="font-size:10.5px; font-weight:900; color:#0284c7; margin-bottom:3px;">⚔️ オンライン対戦時の性能（100%基準）</div>
-          ${pvpEffects.map(e => `<div>・${e}</div>`).join("")}
-        </div>
-      </div>
-
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:11.5px; margin-bottom:8px;">
-        <span>対戦デッキ採用：<strong>${cnt} / ${maxC}枚</strong></span>
-        <span style="color:var(--muted);">全体：${total} / ${PVP_REQ_TACTICS}枚</span>
-      </div>
-
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:7px;">
-        <button class="btn-xs" style="padding:9px; font-size:12px;" ${cnt <= 0 ? "disabled" : ""} onclick="pvpAdjustCardInDeck('${escAttr(cardId)}', -1); pvpOpenCardDetail('${escAttr(cardId)}')">
-          － 1枚外す
-        </button>
-        <button class="btn-xs btn-primary" style="padding:9px; font-size:12px;" ${cnt >= maxC || total >= PVP_REQ_TACTICS ? "disabled" : ""} onclick="pvpAdjustCardInDeck('${escAttr(cardId)}', 1); pvpOpenCardDetail('${escAttr(cardId)}')">
-          ＋ 1枚採用する
-        </button>
-      </div>
-    `;
-    modal.classList.add("active");
-    playSfx?.("tap");
+    function closePvpInspectModalSafe() {
+    const modal = document.getElementById("modal-pvp-inspect");
+    if (!modal) return;
+    modal.classList.remove("active");
+    modal.style.removeProperty("display");
   }
+  window.pvpCloseInspectModal = closePvpInspectModalSafe;
+
+  function openPvpCardDetail(cardId) {
+    try {
+      const pool = (typeof window.MF_CARDS?.ensurePool === "function"
+        ? window.MF_CARDS.ensurePool()
+        : window.MF_CARDS?.TACTIC_CARDS) || {};
+      const base = pool[cardId];
+      if (!base) {
+        showToast?.("カード情報が見つかりませんでした");
+        return;
+      }
+
+      let scaled = base;
+      try {
+        if (typeof window.MF_CARDS?.getLeveledTacticCard === "function") {
+          const s = window.MF_CARDS.getLeveledTacticCard(cardId);
+          if (s) scaled = s;
+        }
+      } catch (_) {}
+
+      const isUr = !!(base.isUr || String(base.rarity || "").toUpperCase() === "UR" || /【極】/.test(base.name || ""));
+      const rarity = isUr ? "UR" : String(base.rarity || "R").toUpperCase();
+      const rawType = String(base.type || "attack");
+      const pvType = rawType === "guard" ? "defense" : (rawType === "buff" || rawType === "heal" ? "support" : (rawType === "break" ? "break" : "attack"));
+      const lv = Math.max(1, Number(scaled.level || scaled.cardLv || window.MF_CARDS?.getCardLevel?.(cardId) || 1));
+      const baseHpRef = typeof BASE_HP === "number" && BASE_HP > 0 ? BASE_HP : 8000;
+
+      const pv = {
+        name: base.name || cardId,
+        icon: base.icon || "🃏",
+        desc: base.desc || "",
+        summary: scaled.summary || base.summary || "",
+        rarity,
+        type: pvType,
+        elem: base.element || "fire",
+        cost: Number(base.cost ?? 1),
+        lv,
+        power: Number(scaled.power || 0),
+        breakMult: Number(scaled.guardBreakMult || 2.4),
+        shield: scaled.shield ? Math.round(Number(scaled.shield) * baseHpRef * 0.28) : 0,
+        heal: scaled.healRatio ? Math.round(Number(scaled.healRatio) * baseHpRef * 0.75) : 0,
+        buff: scaled.nextAtkMult > 1 ? Number((Number(scaled.nextAtkMult) - 1).toFixed(2)) : 0,
+        apGain: Number(scaled.apGain || 0)
+      };
+
+      const modal = ensureInspectModal();
+      const box = document.getElementById("modal-pvp-inspect-box");
+      if (!modal || !box) return;
+
+      if (!modal.dataset.pvpBgCloseBound) {
+        modal.dataset.pvpBgCloseBound = "1";
+        modal.addEventListener("click", (e) => {
+          if (e.target === modal) closePvpInspectModalSafe();
+        });
+      }
+
+      const map = getPvpTacticMap();
+      const cnt = Number(map[cardId] || 0);
+      const total = Object.values(map).reduce((s, n) => s + Number(n || 0), 0);
+      const maxC = Math.min(3, Math.max(1, Number(getOwnedCardCopies(cardId) || 1)));
+      const em = ELEM_META[pv.elem] || ELEM_META.fire;
+
+      const typeLabel = pv.type === "break" ? "💥 崩し" : pv.type === "defense" ? "🛡️ 防御" : pv.type === "support" ? "💚 支援" : "⚔️ 攻撃";
+      const pvpEffects = [];
+      if (pv.power > 0) pvpEffects.push(`威力倍率：<strong>×${pv.power}</strong>`);
+      if (pv.type === "break") pvpEffects.push(`防壁特効：<strong>×${pv.breakMult}（破壊時に相手攻撃-35%）</strong>`);
+      if (pv.shield > 0) pvpEffects.push(`防壁付与：<strong>+${pv.shield.toLocaleString()}</strong>`);
+      if (pv.heal > 0) pvpEffects.push(`HP回復：<strong>+${pv.heal.toLocaleString()}</strong>`);
+      if (pv.buff > 0) pvpEffects.push(`次撃攻撃バフ：<strong>+${Math.round(pv.buff * 100)}%</strong>`);
+      if (pv.apGain > 0) pvpEffects.push(`追加効果：<strong>AP +${pv.apGain}</strong>`);
+      if (pvpEffects.length === 0 && pv.summary) pvpEffects.push(esc(pv.summary));
+
+      const rarCol = pv.rarity === "UR" ? "linear-gradient(135deg,#9333ea,#ec4899)"
+        : (pv.rarity === "SSR" ? "linear-gradient(135deg,#f59e0b,#ef4444)"
+        : (pv.rarity === "SR" ? "#3b82f6" : "#10b981"));
+
+      box.innerHTML = `
+        <div class="top-row" style="margin-bottom:8px;">
+          <strong style="font-size:14.5px;">🃏 戦術カード詳細</strong>
+          <button class="btn-xs" onclick="pvpCloseInspectModal()">閉じる ✕</button>
+        </div>
+
+        <div class="card" style="padding:10px; margin-bottom:9px; border:1.5px solid #38bdf8; background:var(--surface-sub);">
+          <div class="top-row" style="gap:6px; margin-bottom:5px;">
+            <strong style="font-size:14px;">${pv.icon} ${esc(pv.name)}</strong>
+            <span class="tag" style="background:${rarCol}; color:#fff; font-weight:900; flex-shrink:0;">${pv.rarity}</span>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; font-size:10.5px; margin-bottom:7px;">
+            <span class="tag">${typeLabel}</span>
+            <span class="tag">${em.icon} ${em.name}属性</span>
+            <span class="tag">⚡ AP ${pv.cost}</span>
+            <span class="tag">Lv.${pv.lv}</span>
+          </div>
+          ${pv.desc ? `<div style="font-size:11px; color:var(--muted); line-height:1.5; margin-bottom:8px;">${esc(pv.desc)}</div>` : ""}
+
+          <div style="padding:8px 9px; border-radius:8px; background:var(--surface); border:1px solid var(--border); font-size:11px; line-height:1.55;">
+            <div style="font-size:10.5px; font-weight:900; color:#0284c7; margin-bottom:3px;">⚔️ オンライン対戦時の性能（100%基準）</div>
+            ${pvpEffects.map(e => `<div>・${e}</div>`).join("")}
+          </div>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:11.5px; margin-bottom:8px;">
+          <span>対戦デッキ採用：<strong>${cnt} / ${maxC}枚</strong></span>
+          <span style="color:var(--muted);">全体：${total} / ${PVP_REQ_TACTICS}枚</span>
+        </div>
+
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:7px;">
+          <button class="btn-xs" style="padding:9px; font-size:12px;" ${cnt <= 0 ? "disabled" : ""} onclick="pvpAdjustCardInDeck('${escAttr(cardId)}', -1); setTimeout(() => pvpOpenCardDetail('${escAttr(cardId)}'), 0);">
+            － 1枚外す
+          </button>
+          <button class="btn-xs btn-primary" style="padding:9px; font-size:12px;" ${cnt >= maxC || total >= PVP_REQ_TACTICS ? "disabled" : ""} onclick="pvpAdjustCardInDeck('${escAttr(cardId)}', 1); setTimeout(() => pvpOpenCardDetail('${escAttr(cardId)}'), 0);">
+            ＋ 1枚採用する
+          </button>
+        </div>
+      `;
+
+      modal.style.removeProperty("display");
+      modal.style.zIndex = "99999";
+      modal.classList.add("active");
+      playSfx?.("tap");
+    } catch (err) {
+      closePvpInspectModalSafe();
+      showToast?.("⚠️ カード詳細の表示でエラーが発生しました");
+    }
+  }
+
 
   function openPvpCharDetail(charId) {
     const ch = window.MF_DATA?.CHARACTERS?.[charId];
