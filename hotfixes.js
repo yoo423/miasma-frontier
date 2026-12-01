@@ -4919,62 +4919,74 @@
 })();
 
 // ---------------------------------------------------------
-// [FIX #023] カード図鑑：UR/SSRタブの完全分離 ＆ 所持済みURカード視認性修正
+// [FIX #023] カード図鑑：UR/SSRタブ完全分離 ＆ 所持済みURカード視認性修正（確定版）
 // ---------------------------------------------------------
-(function fix023_CardDexUrSeparation() {
-  if (window._hf023Loaded) return;
-  window._hf023Loaded = true;
+(function fix023_CardDexUrSeparationV2() {
+  if (window._hf023V2Loaded) return;
+  window._hf023V2Loaded = true;
 
   let isPatching = false;
+  let lastClickedTab = null;
 
   function ensureDexFixStyle() {
-    if (document.getElementById("hf023-dex-ur-style")) return;
+    document.getElementById("hf023-dex-ur-style")?.remove();
     const st = document.createElement("style");
     st.id = "hf023-dex-ur-style";
     st.textContent = `
       #dex-card-grid .dex-card.hf023-owned-ur {
-        color: #ffffff !important;
         border: 2px solid #fde047 !important;
-        box-shadow: 0 0 12px rgba(250, 204, 21, 0.5) !important;
-      }
-      #dex-card-grid .dex-card.hf023-owned-ur .hc-title,
-      #dex-card-grid .dex-card.hf023-owned-ur > div:not(.hc-top) {
+        box-shadow: 0 0 10px rgba(250, 204, 21, 0.45) !important;
         color: #ffffff !important;
-        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9) !important;
+      }
+      #dex-card-grid .dex-card.hf023-owned-ur *:not(.hc-cost):not(.tag):not(.hc-type-pill) {
+        color: #ffffff !important;
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95), 0 0 8px rgba(0, 0, 0, 0.75) !important;
+      }
+      #dex-card-grid .dex-card.hf023-owned-ur .hc-title {
+        background: rgba(15, 23, 42, 0.62) !important;
+        border-radius: 6px !important;
+        padding: 2px 5px !important;
+        color: #ffffff !important;
       }
       #dex-card-grid .dex-card.hf023-owned-ur .hc-type-pill,
       #dex-card-grid .dex-card.hf023-owned-ur .hf023-ur-pill {
         background: linear-gradient(90deg, #f59e0b, #ec4899) !important;
         color: #ffffff !important;
-        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55) !important;
-        border: 1px solid rgba(255, 255, 255, 0.55) !important;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6) !important;
+        border: 1px solid rgba(255, 255, 255, 0.65) !important;
       }
     `;
     document.head.appendChild(st);
   }
 
+  function parseTabKeyFromButton(btn) {
+    if (!btn) return "";
+    const oc = btn.getAttribute("onclick") || "";
+    const m = oc.match(/['"](ALL|UR|SSR|SR|R|N)['"]/i);
+    if (m) return m[1].toUpperCase();
+    const txt = (btn.textContent || "").trim().toUpperCase();
+    if (txt.includes("全")) return "ALL";
+    if (txt.includes("SSR")) return "SSR";
+    if (txt.includes("UR")) return "UR";
+    if (txt.includes("SR")) return "SR";
+    if (txt === "R") return "R";
+    if (txt === "N") return "N";
+    return "";
+  }
+
   function detectActiveRarityTab() {
-    const tabs = document.querySelectorAll("#dex-filter-tabs button");
-    for (const btn of tabs) {
-      const cls = btn.className || "";
-      const bg = btn.style.background || btn.style.backgroundColor || "";
-      const isSelected =
-        cls.includes("btn-primary") ||
-        cls.includes("btn-accent") ||
-        cls.includes("active") ||
-        (bg && bg !== "transparent" && bg !== "none");
-      if (!isSelected) continue;
-      const oc = btn.getAttribute("onclick") || "";
-      const m = oc.match(/['"](ALL|UR|SSR|SR|R|N)['"]/i);
-      if (m) return m[1].toUpperCase();
-      const txt = (btn.textContent || "").trim().toUpperCase();
-      if (txt.includes("全")) return "ALL";
-      if (txt.includes("UR")) return "UR";
-      if (txt.includes("SSR")) return "SSR";
-      if (txt.includes("SR")) return "SR";
-      if (txt === "R") return "R";
-      if (txt === "N") return "N";
+    // 1. btn-primary（緑色の選択中ボタン）だけを厳密にチェック
+    const tabs = Array.from(document.querySelectorAll("#dex-filter-tabs button"));
+    const primaryBtn = tabs.find(b => b.classList.contains("btn-primary"));
+    if (primaryBtn) {
+      const k = parseTabKeyFromButton(primaryBtn);
+      if (k) return k;
     }
+    // 2. フォールバック：直近クリックまたはグローバル変数
+    if (lastClickedTab) return lastClickedTab;
+    try {
+      if (typeof dexRarityFilter === "string" && dexRarityFilter) return dexRarityFilter.toUpperCase();
+    } catch (_) {}
     return "ALL";
   }
 
@@ -4988,13 +5000,13 @@
     const cid = extractCardIdFromTile(tile);
     const card = cid ? window.MF_CARDS?.TACTIC_CARDS?.[cid] : null;
     if (card) {
-      if (typeof window.isUrCard === "function" && window.isUrCard(card)) return true;
       if (card.isUr || String(card.rarity || "").toUpperCase() === "UR") return true;
       if (/【極】/.test(card.name || "")) return true;
+      if (typeof window.isUrCard === "function" && window.isUrCard(card)) return true;
     }
     if (tile.classList.contains("is-ur") || tile.classList.contains("ur-card")) return true;
     const txt = tile.textContent || "";
-    if (/【極】/.test(txt)) return true;
+    if (/【極】|究極鍛造限定|パス限定/.test(txt)) return true;
     const badges = tile.querySelectorAll(".tag, .hc-type-pill, span");
     for (const b of badges) {
       if (/^\s*(?:🌌|🌈)?\s*UR(?:\s*Lv\.\d+)?\s*$/i.test(b.textContent || "")) return true;
@@ -5006,7 +5018,6 @@
     if (tile.classList.contains("locked")) return;
     tile.classList.add("hf023-owned-ur");
 
-    // 誤って "SSR Lv.X" になっている表記を "UR Lv.X" へ補正
     tile.querySelectorAll(".hc-type-pill, .tag, span").forEach(el => {
       if (el.children.length > 0) return;
       const t = (el.textContent || "").trim();
@@ -5048,7 +5059,19 @@
   function installFix023() {
     ensureDexFixStyle();
 
-    if (typeof window.renderCardDexView === "function" && !window.renderCardDexView._hf023Hooked) {
+    if (!document._hf023ClickBound) {
+      document._hf023ClickBound = true;
+      document.addEventListener("click", e => {
+        const btn = e.target?.closest?.("#dex-filter-tabs button");
+        if (!btn) return;
+        const k = parseTabKeyFromButton(btn);
+        if (k) lastClickedTab = k;
+        setTimeout(applyDexFixNow, 20);
+        setTimeout(applyDexFixNow, 100);
+      }, true);
+    }
+
+    if (typeof window.renderCardDexView === "function" && !window.renderCardDexView._hf023V2Hooked) {
       const orig = window.renderCardDexView;
       const wrapped = function() {
         const r = orig.apply(this, arguments);
@@ -5057,12 +5080,12 @@
         setTimeout(applyDexFixNow, 120);
         return r;
       };
-      wrapped._hf023Hooked = true;
+      wrapped._hf023V2Hooked = true;
       window.renderCardDexView = wrapped;
       try { renderCardDexView = wrapped; } catch (_) {}
     }
 
-    if (!document._hf023Obs && typeof MutationObserver !== "undefined") {
+    if (!document._hf023V2Obs && typeof MutationObserver !== "undefined") {
       let t = null;
       const obs = new MutationObserver(() => {
         if (isPatching) return;
@@ -5073,7 +5096,7 @@
       });
       if (document.body) {
         obs.observe(document.body, { childList: true, subtree: true });
-        document._hf023Obs = obs;
+        document._hf023V2Obs = obs;
       }
     }
 
