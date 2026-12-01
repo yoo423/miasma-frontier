@@ -111,14 +111,18 @@
     return localStorage.getItem(LS_PVP_BGM_MUTE) === "1";
   }
 
-  function getAc() {
+    function getAc() {
     if (isMuted()) return null;
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
-    if (!audioCtx) audioCtx = new AC();
+    if (!audioCtx) {
+      audioCtx = new AC();
+      audioCtx._mfPvpDedicated = true;
+    }
     if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
     return audioCtx;
   }
+
 
   function playVfxSfx(kind) {
     const ac = getAc();
