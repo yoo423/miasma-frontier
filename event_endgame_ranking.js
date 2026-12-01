@@ -286,6 +286,7 @@
       window.startBattle(boss.id, {
         isEventEndgame: true,
         eventEndgameDepth: depth,
+        returnView: "event",
         enCost: 0,
         noEnCost: true,
         freeEnergy: true,
@@ -297,6 +298,7 @@
         questTitle: titleText,
         battleTitle: titleText
       });
+
     } catch (_) {
       activeEventRun = null;
       showToast?.("出撃の初期化に失敗しました");
@@ -315,6 +317,11 @@
       btl.isEventEndgame = true;
       btl.eventEndgameDepth = depth;
       btl.eventEndgameId = ev.id;
+    　btl.isEventEndgame = true;
+      btl.eventEndgameDepth = depth;
+      btl.eventEndgameId = ev.id;
+      btl.ctx = { ...(btl.ctx || {}), returnView: "event" };
+
 
       const realMaxHp = Number(btl.maxHp || btl.enemy?.maxHp || 0);
       if (realMaxHp > 0) {
