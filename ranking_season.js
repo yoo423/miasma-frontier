@@ -1,6 +1,7 @@
 // =========================================================
 // 🏆 全ランキング統合ページ ＆ トップバー「🏆」ボタン
-//   ・今シーズン総合 / イベント / オンライン対戦 / これまでの記録
+//   ・総合（シーズン別［開催中・過去各シーズン］／通算ランキング切替）
+//   ・イベント / オンライン対戦 / 過去記録
 //   ・プレイヤー名タップでIDカード表示＆フレンド申請対応
 // =========================================================
 (function installUnifiedRankingHub() {
@@ -8,13 +9,15 @@
   const LS_SEASON_SEEN_PREFIX = "mf_dot_seen_season_rank_";
 
   const SEASON_TABS = [
-    { id: "tower", label: "🗼 タワー", title: "無限の瘴霧タワー 今季最高到達階" },
-    { id: "raid",  label: "☄️ レイド", title: "極限レイド 今季最高ダメージ" },
-    { id: "abyss", label: "🌀 アビス", title: "終焉アビス 今季最高WAVE" },
-    { id: "power", label: "⚔️ 総戦力", title: "主力小隊 今季最高戦力" }
+    { id: "tower", label: "🗼 タワー", title: "無限の瘴霧タワー", unitLabel: "最高到達階" },
+    { id: "raid",  label: "☄️ レイド", title: "極限レイド",       unitLabel: "最高ダメージ" },
+    { id: "abyss", label: "🌀 アビス", title: "終焉アビス",       unitLabel: "最高WAVE" },
+    { id: "power", label: "⚔️ 総戦力", title: "主力小隊",         unitLabel: "最高戦力" }
   ];
 
   let mainCat = "season";        // "season" | "event" | "pvp" | "archive"
+  let seasonScope = "season";    // "season" | "alltime"
+  let selectedSeasonId = "";     // "" = 現在の開催中シーズン
   let seasonSubTab = "tower";
   let eventSubTab = "points";
   let archiveKind = "season";    // "season" | "event" | "pvp"
@@ -23,6 +26,9 @@
   let selectedPvpArchiveId = "";
 
   let currentSeasonRows = [];
+  let allSeasonMap = {};         // { "2026_12": [...], "2026_11": [...] }
+  let allSeasonKeys = [];        // 開催中含む全シーズンキー（降順）
+  let allTimeRows = [];          // 通算ランキング（/ranking.json）
   let archiveMap = { legacy: [] };
   let archiveSeasonKeys = [];
   let evArchiveMap = {};
@@ -58,7 +64,8 @@
 
   function formatShortDate(ts) {
     if (!ts) return "";
-    const d = new Date(ts);
+    if (typeof ts === "string" && !/^\d+$/.test(ts)) return ts.slice(0, 16);
+    const d = new Date(Number(ts));
     if (Number.isNaN(d.getTime())) return String(ts).slice(0, 16);
     return `${String(d.getMonth() + 1).padStart(2, "0")}/${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   }
@@ -92,10 +99,16 @@
   }
 
   function formatSeasonLabel(seasonId) {
-    if (seasonId === "legacy") return "👑 これまでのランキング";
+    if (seasonId === "legacy") return "👑 通算ランキング";
     const m = String(seasonId || "").match(/(\d{4})[_-](\d{2})/);
     if (m) return `🗓️ ${m[1]}年${Number(m[2])}月シーズン`;
     return String(seasonId);
+  }
+
+  function formatSeasonChipLabel(seasonId, curSid) {
+    const m = String(seasonId || "").match(/(\d{4})[_-](\d{2})/);
+    const base = m ? `${m[1]}年${Number(m[2])}月` : String(seasonId);
+    return seasonId === curSid ? `🗓️ ${base}（開催中）` : `🗓️ ${base}`;
   }
 
   function formatEventArchiveLabel(evId) {
@@ -129,10 +142,26 @@
   }
 
   function getPlayerLevel() {
+    let lv = 1;
     if (typeof state !== "undefined" && state) {
-      return Math.max(1, Number(state.pioneerLevel || state.level || state.rank || 1));
+      lv = Math.max(
+        1,
+        Number(state.pioneerLv || 0),
+        Number(state.pioneerLevel || 0),
+        Number(state.commanderLv || 0),
+        Number(state.commanderLevel || 0),
+        Number(state.playerLv || 0),
+        Number(state.playerLevel || 0),
+        Number(state.level || 0),
+        Number(state.rank || 0)
+      );
     }
-    return 1;
+    if (lv <= 1) {
+      const topText = document.body?.textContent?.slice(0, 200) || "";
+      const m = topText.match(/開拓Lv\.(\d+)/);
+      if (m) lv = Math.max(lv, Number(m[1]));
+    }
+    return lv;
   }
 
   function calcCurrentPartyPower() {
@@ -164,15 +193,76 @@
         if (typeof saveGame === "function") try { saveGame(); } catch (_) {}
       }
     }
+    const lv = getPlayerLevel();
     return {
       uid: getOrCreateUid(),
       name: getPlayerName(),
       title: getPlayerTitle(),
-      pioneerLv: getPlayerLevel(),
+      pioneerLv: lv,
+      rank: lv,
       towerFloor: Math.max(0, Math.floor(Number(sc.towerFloor || 0))),
       raidDamage: Math.max(0, Math.floor(Number(sc.raidDamage || 0))),
       abyssWave:  Math.max(0, Math.floor(Number(sc.abyssWave || 0))),
       partyPower: Math.max(0, Math.floor(Number(sc.partyPower || 0))),
+      updatedAt: Date.now()
+    };
+  }
+
+  function buildMyAllTimeRecord() {
+    const uid = getOrCreateUid();
+    const prev = allTimeRows.find(r => String(r?.uid) === uid) || {};
+    const eg = (typeof state !== "undefined" && state?.endgame) || {};
+    const tw = (typeof state !== "undefined" && state?.tower && typeof state.tower === "object") ? state.tower : {};
+    const rd = (typeof state !== "undefined" && state?.raid && typeof state.raid === "object") ? state.raid : {};
+    const seasonsObj = (typeof state !== "undefined" && state?.seasonalRanking && typeof state.seasonalRanking === "object")
+      ? Object.values(state.seasonalRanking) : [];
+
+    const towerVals = [
+      prev.towerFloor, eg.towerClearedFloor, eg.towerBest, eg.towerMaxFloor, eg.towerBestFloor, eg.maxFloor, eg.towerFloor,
+      tw.clearedFloor, tw.maxFloor, tw.bestFloor, tw.best,
+      state?.towerClearedFloor, state?.towerMaxFloor, state?.towerBestFloor, state?.towerBest,
+      ...seasonsObj.map(s => s?.towerFloor)
+    ];
+
+    const raidVals = [
+      prev.raidDamage, eg.raidBestScore, eg.raidBest, eg.raidBestDamage, eg.raidHighScore, eg.raidMaxDamage,
+      rd.bestScore, rd.bestDamage, rd.highScore, rd.best, rd.maxDamage,
+      state?.raidBestScore, state?.raidBestDamage, state?.raidHighScore, state?.raidBest,
+      ...seasonsObj.map(s => s?.raidDamage)
+    ];
+    [eg.raidRecords, eg.raidBestByBoss, rd.records, state?.raidRecords].forEach(obj => {
+      if (!obj || typeof obj !== "object") return;
+      Object.values(obj).forEach(v => {
+        if (typeof v === "number") raidVals.push(v);
+        else if (v && typeof v === "object") raidVals.push(v.best, v.bestDamage, v.bestScore, v.score, v.damage);
+      });
+    });
+
+    const abyssVals = [
+      prev.abyssWave,
+      state?.endgameInf?.abyssBestWave,
+      ...seasonsObj.map(s => s?.abyssWave)
+    ];
+
+    const powerVals = [
+      prev.partyPower,
+      calcCurrentPartyPower(),
+      ...seasonsObj.map(s => s?.partyPower)
+    ];
+
+    const maxInt = arr => Math.max(0, ...arr.map(v => Math.floor(Number(v || 0))).filter(n => !Number.isNaN(n)));
+    const lv = Math.max(Number(prev.pioneerLv || prev.rank || 1), getPlayerLevel());
+
+    return {
+      uid,
+      name: getPlayerName(),
+      title: getPlayerTitle(),
+      pioneerLv: lv,
+      rank: lv,
+      towerFloor: maxInt(towerVals),
+      raidDamage: maxInt(raidVals),
+      abyssWave:  maxInt(abyssVals),
+      partyPower: maxInt(powerVals),
       updatedAt: Date.now()
     };
   }
@@ -201,11 +291,12 @@
 
   function buildMyEventRecordSafe() {
     if (window.MF_EVENT_RANKING?.buildMyEventRankRecord) return window.MF_EVENT_RANKING.buildMyEventRankRecord();
+    const lv = getPlayerLevel();
     return {
       uid: getOrCreateUid(),
       name: getPlayerName(),
       title: getPlayerTitle(),
-      pioneerLv: getPlayerLevel(),
+      pioneerLv: lv,
       eventPoints: 0,
       bestDepth: 0,
       bestTurns: 0,
@@ -217,25 +308,76 @@
   // =========================================================
   // Firebase 通信
   // =========================================================
-  async function fetchCurrentSeasonRanking(silent = false) {
+  function rebuildSeasonKeyList(curSid) {
+    const keys = new Set([curSid]);
+    Object.keys(allSeasonMap).forEach(k => {
+      if (Array.isArray(allSeasonMap[k]) && allSeasonMap[k].length > 0) keys.add(k);
+    });
+    allSeasonKeys = Array.from(keys).sort().reverse();
+    if (!selectedSeasonId || !allSeasonKeys.includes(selectedSeasonId)) {
+      selectedSeasonId = curSid;
+    }
+  }
+
+  async function fetchCurrentSeasonRanking(silent = false, includeAllSeasonsAndTotal = false) {
     const baseUrl = getFirebaseBaseUrl();
     const season = getCurrentSeasonMeta();
     const myRec = buildMySeasonRecord(false);
     if (!baseUrl) {
       currentSeasonRows = [myRec];
+      allSeasonMap[season.id] = currentSeasonRows;
+      allTimeRows = [buildMyAllTimeRecord()];
+      rebuildSeasonKeyList(season.id);
       return currentSeasonRows;
     }
 
     if (!silent) isLoading = true;
     try {
+      // 1. 今シーズン取得
       const res = await fetch(`${baseUrl}/seasonalRanking/${encodeURIComponent(season.id)}.json?t=${Date.now()}`, { cache: "no-store" });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      const rows = (data && typeof data === "object") ? Object.values(data).filter(r => r && r.uid) : [];
-      currentSeasonRows = rows;
+      if (res.ok) {
+        const data = await res.json();
+        currentSeasonRows = (data && typeof data === "object") ? Object.values(data).filter(r => r && r.uid) : [];
+        allSeasonMap[season.id] = currentSeasonRows;
+      }
+
+      // 2. 画面表示時は過去シーズン一覧＆通算ランキングも取得
+      if (includeAllSeasonsAndTotal) {
+        await Promise.all([
+          (async () => {
+            try {
+              const rAll = await fetch(`${baseUrl}/seasonalRanking.json?t=${Date.now()}`, { cache: "no-store" });
+              if (rAll.ok) {
+                const allData = await rAll.json();
+                if (allData && typeof allData === "object") {
+                  Object.keys(allData).forEach(sid => {
+                    if (allData[sid] && typeof allData[sid] === "object") {
+                      const rows = Object.values(allData[sid]).filter(r => r && r.uid);
+                      if (rows.length > 0 || sid === season.id) allSeasonMap[sid] = rows;
+                    }
+                  });
+                  if (Array.isArray(allSeasonMap[season.id])) currentSeasonRows = allSeasonMap[season.id];
+                }
+              }
+            } catch (_) {}
+          })(),
+          (async () => {
+            try {
+              const rTot = await fetch(`${baseUrl}/ranking.json?t=${Date.now()}`, { cache: "no-store" });
+              if (rTot.ok) {
+                const tData = await rTot.json();
+                allTimeRows = (tData && typeof tData === "object") ? Object.values(tData).filter(r => r && r.uid) : [];
+                archiveMap.legacy = allTimeRows;
+              }
+            } catch (_) {}
+          })()
+        ]);
+      }
+
+      rebuildSeasonKeyList(season.id);
 
       const myUid = String(myRec.uid);
-      const sig = rows
+      const sig = currentSeasonRows
         .filter(r => String(r.uid) !== myUid)
         .map(r => `${r.uid}:${r.towerFloor || 0}:${r.raidDamage || 0}:${r.abyssWave || 0}:${r.partyPower || 0}:${r.updatedAt || 0}`)
         .sort()
@@ -250,9 +392,38 @@
       refreshAllRankingDots();
       return currentSeasonRows;
     } catch (_) {
+      rebuildSeasonKeyList(season.id);
       return currentSeasonRows;
     } finally {
       isLoading = false;
+    }
+  }
+
+  async function submitAllTimeRankingScore(silent = false) {
+    const baseUrl = getFirebaseBaseUrl();
+    const rec = buildMyAllTimeRecord();
+    if (!baseUrl || !rec.uid) {
+      if (!silent) showToast?.("オンライン接続設定を確認してください");
+      return false;
+    }
+    try {
+      const res = await fetch(`${baseUrl}/ranking/${encodeURIComponent(rec.uid)}.json`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(rec)
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      window.MF_PVP_SOCIAL?.publishMyProfile?.();
+      if (!silent) {
+        if (typeof playSfx === "function") playSfx("gift");
+        showToast?.("👑 通算ランキングへ記録を登録・更新しました！");
+        await fetchCurrentSeasonRanking(true, true);
+        renderRankingHubIfVisible();
+      }
+      return true;
+    } catch (_) {
+      if (!silent) showToast?.("⚠️ 通算記録の登録に失敗しました");
+      return false;
     }
   }
 
@@ -272,12 +443,14 @@
         body: JSON.stringify(rec)
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      // 通算ランキングにも最大値を自動同期
+      await submitAllTimeRankingScore(true);
       window.MF_PVP_SOCIAL?.publishMyProfile?.();
       if (!silent) {
         if (typeof playSfx === "function") playSfx("gift");
-        showToast?.(`🏆 ${season.label}のランキングへ記録を登録しました！`);
+        showToast?.(`🏆 ${season.label}＆通算ランキングへ記録を登録しました！`);
       }
-      await fetchCurrentSeasonRanking(true);
+      await fetchCurrentSeasonRanking(true, true);
       renderRankingHubIfVisible();
       return true;
     } catch (_) {
@@ -305,7 +478,10 @@
         const resLegacy = await fetch(`${baseUrl}/ranking.json?t=${Date.now()}`, { cache: "no-store" });
         if (resLegacy.ok) {
           const data = await resLegacy.json();
-          if (data && typeof data === "object") archiveMap.legacy = Object.values(data).filter(r => r && r.uid);
+          if (data && typeof data === "object") {
+            archiveMap.legacy = Object.values(data).filter(r => r && r.uid);
+            allTimeRows = archiveMap.legacy;
+          }
         }
       } catch (_) {}
 
@@ -315,12 +491,19 @@
           const allData = await resSeasons.json();
           if (allData && typeof allData === "object") {
             Object.keys(allData)
-              .filter(k => k !== curSid && allData[k] && typeof allData[k] === "object")
+              .filter(k => allData[k] && typeof allData[k] === "object")
               .sort().reverse()
               .forEach(sid => {
                 const rows = Object.values(allData[sid]).filter(r => r && r.uid);
-                if (rows.length > 0) { archiveMap[sid] = rows; archiveSeasonKeys.push(sid); }
+                if (rows.length > 0) {
+                  allSeasonMap[sid] = rows;
+                  if (sid !== curSid) {
+                    archiveMap[sid] = rows;
+                    archiveSeasonKeys.push(sid);
+                  }
+                }
               });
+            rebuildSeasonKeyList(curSid);
           }
         }
       } catch (_) {}
@@ -386,6 +569,7 @@
       const uid = String(r.uid || "");
       rowLookupMap[uid] = r;
       const isMe = uid === String(myUid);
+      const dispLv = Number(r.pioneerLv || r.rank || 1);
       return `
         <div onclick="rhubOpenPlayerCard('${escAttr(uid)}')" style="cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 9px; margin-bottom:6px; border-radius:10px; border:1.5px solid ${isMe ? "#10b981" : "var(--border)"}; background:${isMe ? "rgba(16,185,129,0.12)" : "var(--surface-sub)"}; text-align:left;">
           <div style="display:flex; align-items:center; gap:8px; min-width:0;">
@@ -397,7 +581,7 @@
                 ${isMe ? `<span class="tag" style="background:#10b981; color:#fff; font-size:9px;">YOU</span>` : ""}
               </div>
               <div style="font-size:9.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-                開拓Lv.${Number(r.pioneerLv || 1)} ｜ ${esc(r.title || "")}
+                開拓Lv.${dispLv}${r.title ? ` ｜ ${esc(r.title)}` : ""}
               </div>
             </div>
           </div>
@@ -417,6 +601,9 @@
     const connected = !!getFirebaseBaseUrl();
     const myUid = getOrCreateUid();
     rowLookupMap = {};
+
+    if (!selectedSeasonId) selectedSeasonId = season.id;
+    rebuildSeasonKeyList(season.id);
 
     const mainTabsHtml = `
       <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:4px; margin-bottom:8px;">
@@ -438,20 +625,21 @@
     let bodyHtml = "";
 
     if (mainCat === "season") {
-      const myRec = buildMySeasonRecord(false);
       const tabMeta = SEASON_TABS.find(t => t.id === seasonSubTab) || SEASON_TABS[0];
-      const listWithMe = [...currentSeasonRows];
-      if (!listWithMe.some(r => String(r.uid) === String(myRec.uid))) listWithMe.push(myRec);
-      const sorted = listWithMe.sort((a, b) => getScoreValue(b, seasonSubTab) - getScoreValue(a, seasonSubTab));
-      const myRankNum = sorted.findIndex(r => String(r.uid) === String(myRec.uid)) + 1;
-      const myRegistered = currentSeasonRows.some(r => String(r.uid) === String(myRec.uid));
 
-      bodyHtml = `
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:10.5px; color:var(--muted); margin-bottom:7px; text-align:left;">
-          <span>開催中：<strong>${esc(season.label)}</strong></span>
-          <span class="tag" style="background:rgba(139,92,246,0.18); color:#7c3aed; font-weight:900;">毎月1日リセット・残り${season.daysLeft}日</span>
+      // シーズン別 ⇔ 通算ランキング 切替バー
+      const scopeBarHtml = `
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-bottom:7px;">
+          <button class="btn-xs ${seasonScope === "season" ? "btn-primary" : ""}" style="padding:7px 4px; font-size:11px;" onclick="rhubSwitchSeasonScope('season')">
+            🗓️ シーズン別
+          </button>
+          <button class="btn-xs ${seasonScope === "alltime" ? "btn-primary" : ""}" style="padding:7px 4px; font-size:11px;" onclick="rhubSwitchSeasonScope('alltime')">
+            👑 通算ランキング
+          </button>
         </div>
+      `;
 
+      const catTabsHtml = `
         <div style="display:grid; grid-template-columns:repeat(4,1fr); gap:4px; margin-bottom:8px;">
           ${SEASON_TABS.map(t => `
             <button class="btn-xs ${seasonSubTab === t.id ? "btn-accent2" : ""}" style="padding:7px 2px; font-size:10.5px;" onclick="rhubSwitchSeasonSub('${t.id}')">
@@ -459,38 +647,126 @@
             </button>
           `).join("")}
         </div>
-
-        <div class="card" style="padding:9px; margin-bottom:9px; border:1.5px solid #10b981; background:rgba(16,185,129,0.08); text-align:left;">
-          <div class="top-row" style="margin-bottom:4px;">
-            <strong style="font-size:11.5px;">${tabMeta.title}</strong>
-            <span class="tag" style="background:#10b981; color:#fff; font-weight:900;">現在：${myRankNum}位 / ${sorted.length}人</span>
-          </div>
-          <div style="font-size:12px; font-weight:900; margin-bottom:7px;">
-            あなた（${esc(myRec.name)}）：<span style="color:#0d9488;">${formatTabScore(getScoreValue(myRec, seasonSubTab), seasonSubTab)}</span>
-            ${!myRegistered ? `<span style="font-size:9.5px; color:var(--muted); margin-left:4px;">未登録</span>` : ""}
-          </div>
-          <div style="display:grid; grid-template-columns:1.25fr 1fr; gap:6px;">
-            <button class="btn-xs btn-accent2" style="padding:7px;" onclick="rhubSubmitSeason()">🚀 自分の記録を登録・更新</button>
-            <button class="btn-xs btn-primary" style="padding:7px;" onclick="rhubRefreshCurrent()">🔄 最新を取得</button>
-          </div>
-        </div>
-
-        <div style="font-size:10px; color:var(--muted); text-align:left; margin-bottom:5px;">
-          ※プレイヤー名をタップするとIDカードの確認＆フレンド申請ができます
-        </div>
-
-        <div>
-          ${isLoading
-            ? `<div style="padding:20px; text-align:center; font-size:11.5px; color:var(--muted);">ランキングを読み込み中……</div>`
-            : renderRankingRowsHtml(sorted, myUid, r => formatTabScore(getScoreValue(r, seasonSubTab), seasonSubTab))}
-        </div>
-
-        <div style="margin-top:10px; padding-top:8px; border-top:1.5px dashed var(--border);">
-          <button class="btn-xs" style="width:100%; padding:9px; font-size:11.5px; font-weight:900;" onclick="rhubOpenArchive('season')">
-            📜 これまでのランキングを見る
-          </button>
-        </div>
       `;
+
+      if (seasonScope === "alltime") {
+        // --- 👑 通算ランキング ---
+        const myAllRec = buildMyAllTimeRecord();
+        const listWithMe = [...allTimeRows];
+        if (!listWithMe.some(r => String(r.uid) === String(myAllRec.uid))) listWithMe.push(myAllRec);
+        const sorted = listWithMe.sort((a, b) => getScoreValue(b, seasonSubTab) - getScoreValue(a, seasonSubTab));
+        const myRankNum = sorted.findIndex(r => String(r.uid) === String(myAllRec.uid)) + 1;
+        const myRegistered = allTimeRows.some(r => String(r.uid) === String(myAllRec.uid));
+
+        bodyHtml = `
+          ${scopeBarHtml}
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:10.5px; color:var(--muted); margin-bottom:7px; text-align:left;">
+            <span>表示中：<strong>👑 通算ランキング（全期間）</strong></span>
+            <span class="tag" style="background:rgba(245,158,11,0.2); color:#d97706; font-weight:900;">リセットなし</span>
+          </div>
+          ${catTabsHtml}
+
+          <div class="card" style="padding:9px; margin-bottom:9px; border:1.5px solid #f59e0b; background:rgba(245,158,11,0.08); text-align:left;">
+            <div class="top-row" style="margin-bottom:4px;">
+              <strong style="font-size:11.5px;">${tabMeta.title} 通算${tabMeta.unitLabel}</strong>
+              <span class="tag" style="background:#f59e0b; color:#111; font-weight:900;">現在：${myRankNum}位 / ${sorted.length}人</span>
+            </div>
+            <div style="font-size:12px; font-weight:900; margin-bottom:7px;">
+              あなた（${esc(myAllRec.name)}）：<span style="color:#d97706;">${formatTabScore(getScoreValue(myAllRec, seasonSubTab), seasonSubTab)}</span>
+              ${!myRegistered ? `<span style="font-size:9.5px; color:var(--muted); margin-left:4px;">未登録</span>` : ""}
+            </div>
+            <div style="display:grid; grid-template-columns:1.25fr 1fr; gap:6px;">
+              <button class="btn-xs btn-accent2" style="padding:7px;" onclick="rhubSubmitAllTime()">🚀 通算記録を登録・更新</button>
+              <button class="btn-xs btn-primary" style="padding:7px;" onclick="rhubRefreshCurrent()">🔄 最新を取得</button>
+            </div>
+          </div>
+
+          <div style="font-size:10px; color:var(--muted); text-align:left; margin-bottom:5px;">
+            ※プレイヤー名をタップするとIDカードの確認＆フレンド申請ができます
+          </div>
+
+          <div>
+            ${isLoading
+              ? `<div style="padding:20px; text-align:center; font-size:11.5px; color:var(--muted);">通算ランキングを読み込み中……</div>`
+              : renderRankingRowsHtml(sorted, myUid, r => formatTabScore(getScoreValue(r, seasonSubTab), seasonSubTab))}
+          </div>
+        `;
+      } else {
+        // --- 🗓️ シーズン別（開催中＋過去各シーズン切替） ---
+        const isCurrentSeason = selectedSeasonId === season.id;
+        const seasonChipsHtml = `
+          <div style="display:flex; gap:5px; overflow-x:auto; padding-bottom:4px; margin-bottom:7px;">
+            ${allSeasonKeys.map(sid => `
+              <button class="btn-xs ${selectedSeasonId === sid ? "btn-accent2" : ""}" style="flex-shrink:0; padding:5px 9px; font-size:10.5px;" onclick="rhubSelectSeason('${escAttr(sid)}')">
+                ${formatSeasonChipLabel(sid, season.id)}
+              </button>
+            `).join("")}
+          </div>
+        `;
+
+        const rawRows = isCurrentSeason ? currentSeasonRows : (allSeasonMap[selectedSeasonId] || []);
+        const myRec = isCurrentSeason
+          ? buildMySeasonRecord(false)
+          : (rawRows.find(r => String(r.uid) === myUid) || null);
+        const listWithMe = [...rawRows];
+        if (isCurrentSeason && myRec && !listWithMe.some(r => String(r.uid) === String(myRec.uid))) {
+          listWithMe.push(myRec);
+        }
+        const sorted = listWithMe.sort((a, b) => getScoreValue(b, seasonSubTab) - getScoreValue(a, seasonSubTab));
+        const myRankIdx = sorted.findIndex(r => String(r.uid) === myUid);
+        const myRegistered = rawRows.some(r => String(r.uid) === myUid);
+
+        bodyHtml = `
+          ${scopeBarHtml}
+          ${seasonChipsHtml}
+
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:10.5px; color:var(--muted); margin-bottom:7px; text-align:left;">
+            <span>${isCurrentSeason ? "開催中" : "終了済"}：<strong>${esc(formatSeasonLabel(selectedSeasonId).replace(/^🗓️\s*/, ""))}</strong></span>
+            ${isCurrentSeason
+              ? `<span class="tag" style="background:rgba(139,92,246,0.18); color:#7c3aed; font-weight:900;">毎月1日リセット・残り${season.daysLeft}日</span>`
+              : `<span class="tag" style="background:rgba(148,163,184,0.22); color:var(--muted); font-weight:900;">確定アーカイブ</span>`}
+          </div>
+
+          ${catTabsHtml}
+
+          <div class="card" style="padding:9px; margin-bottom:9px; border:1.5px solid #10b981; background:rgba(16,185,129,0.08); text-align:left;">
+            <div class="top-row" style="margin-bottom:4px;">
+              <strong style="font-size:11.5px;">${tabMeta.title} ${isCurrentSeason ? "今季" : ""}${tabMeta.unitLabel}</strong>
+              <span class="tag" style="background:#10b981; color:#fff; font-weight:900;">
+                ${myRankIdx >= 0 ? `順位：${myRankIdx + 1}位 / ${sorted.length}人` : `全${sorted.length}人`}
+              </span>
+            </div>
+            <div style="font-size:12px; font-weight:900; margin-bottom:7px;">
+              あなた（${esc(getPlayerName())}）：<span style="color:#0d9488;">${myRec ? formatTabScore(getScoreValue(myRec, seasonSubTab), seasonSubTab) : "記録なし"}</span>
+              ${isCurrentSeason && !myRegistered ? `<span style="font-size:9.5px; color:var(--muted); margin-left:4px;">未登録</span>` : ""}
+            </div>
+            ${isCurrentSeason ? `
+              <div style="display:grid; grid-template-columns:1.25fr 1fr; gap:6px;">
+                <button class="btn-xs btn-accent2" style="padding:7px;" onclick="rhubSubmitSeason()">🚀 自分の記録を登録・更新</button>
+                <button class="btn-xs btn-primary" style="padding:7px;" onclick="rhubRefreshCurrent()">🔄 最新を取得</button>
+              </div>
+            ` : `
+              <button class="btn-xs btn-primary" style="width:100%; padding:7px;" onclick="rhubRefreshCurrent()">🔄 このシーズンの最新を取得</button>
+            `}
+          </div>
+
+          <div style="font-size:10px; color:var(--muted); text-align:left; margin-bottom:5px;">
+            ※プレイヤー名をタップするとIDカードの確認＆フレンド申請ができます
+          </div>
+
+          <div>
+            ${isLoading
+              ? `<div style="padding:20px; text-align:center; font-size:11.5px; color:var(--muted);">ランキングを読み込み中……</div>`
+              : renderRankingRowsHtml(sorted, myUid, r => formatTabScore(getScoreValue(r, seasonSubTab), seasonSubTab))}
+          </div>
+
+          <div style="margin-top:10px; padding-top:8px; border-top:1.5px dashed var(--border);">
+            <button class="btn-xs" style="width:100%; padding:9px; font-size:11.5px; font-weight:900;" onclick="rhubSwitchSeasonScope('alltime')">
+              👑 通算ランキングを見る
+            </button>
+          </div>
+        `;
+      }
     } else if (mainCat === "event") {
       const myEvRec = buildMyEventRecordSafe();
       const rawCache = window.MF_EVENT_RANKING?.getCache?.() || [];
@@ -788,7 +1064,7 @@
 
     renderRankingHubPage();
 
-    if (mainCat === "season") await fetchCurrentSeasonRanking(false);
+    if (mainCat === "season") await fetchCurrentSeasonRanking(false, true);
     else if (mainCat === "event") await window.MF_EVENT_RANKING?.fetchEventRankingList?.(getActiveEventSafe().id, false);
     else if (mainCat === "pvp") await window.MF_PVP_SOCIAL?.fetchPvpRankingList?.(getCurrentSeasonMeta().id, false);
     else await fetchAllArchives();
@@ -962,8 +1238,8 @@
 
     if (!window._srPollingStarted) {
       window._srPollingStarted = true;
-      setTimeout(() => fetchCurrentSeasonRanking(true), 2000);
-      setInterval(() => { if (!document.hidden) fetchCurrentSeasonRanking(true); }, 90000);
+      setTimeout(() => fetchCurrentSeasonRanking(true, false), 2000);
+      setInterval(() => { if (!document.hidden) fetchCurrentSeasonRanking(true, false); }, 90000);
     }
 
     ensureSeasonScoreObj();
@@ -985,7 +1261,7 @@
       if (seasonLatestSig !== "") localStorage.setItem(LS_SEASON_SEEN_PREFIX + getCurrentSeasonMeta().id, seasonLatestSig);
       refreshAllRankingDots();
       renderRankingHubPage();
-      await fetchCurrentSeasonRanking(false);
+      await fetchCurrentSeasonRanking(false, true);
     } else if (cat === "event") {
       window.MF_EVENT_RANKING?.markEventRankingSeen?.();
       renderRankingHubPage();
@@ -999,6 +1275,21 @@
       await fetchAllArchives();
     }
     renderRankingHubIfVisible();
+  };
+  window.rhubSwitchSeasonScope = async (scope) => {
+    seasonScope = scope === "alltime" ? "alltime" : "season";
+    playSfx?.("tap");
+    renderRankingHubPage();
+    if (seasonScope === "alltime" && allTimeRows.length === 0) {
+      await fetchCurrentSeasonRanking(false, true);
+      renderRankingHubIfVisible();
+    }
+  };
+  window.rhubSelectSeason = (sid) => {
+    selectedSeasonId = sid;
+    seasonScope = "season";
+    playSfx?.("tap");
+    renderRankingHubPage();
   };
   window.rhubSwitchSeasonSub = (tab) => { seasonSubTab = tab; playSfx?.("tap"); renderRankingHubPage(); };
   window.rhubSwitchEventSub = (tab) => { eventSubTab = tab; playSfx?.("tap"); renderRankingHubPage(); };
@@ -1015,11 +1306,12 @@
     renderRankingHubIfVisible();
   };
   window.rhubSubmitSeason = () => submitSeasonRankingScore(false);
+  window.rhubSubmitAllTime = () => submitAllTimeRankingScore(false);
   window.rhubSubmitEvent = () => window.MF_EVENT_RANKING?.submitEventRankingScore?.(false);
   window.rhubSubmitPvp = () => window.MF_PVP_SOCIAL?.submitPvpRanking?.(false);
   window.rhubRefreshCurrent = async () => {
     playSfx?.("tap");
-    if (mainCat === "season") await fetchCurrentSeasonRanking(false);
+    if (mainCat === "season") await fetchCurrentSeasonRanking(false, true);
     else if (mainCat === "event") await window.MF_EVENT_RANKING?.fetchEventRankingList?.(getActiveEventSafe().id, false);
     else if (mainCat === "pvp") await window.MF_PVP_SOCIAL?.fetchPvpRankingList?.(getCurrentSeasonMeta().id, false);
     else await fetchAllArchives();
@@ -1040,5 +1332,3 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();
-
-       
