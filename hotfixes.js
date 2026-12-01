@@ -4919,41 +4919,22 @@
 })();
 
 // ---------------------------------------------------------
-// [FIX #023] カード図鑑：UR/SSRタブ完全分離 ＆ 所持済みURカード視認性修正（確定版）
+// [FIX #023] カード図鑑：UR/SSRタブ完全分離（自然な見た目維持版）
 // ---------------------------------------------------------
-(function fix023_CardDexUrSeparationV2() {
-  if (window._hf023V2Loaded) return;
-  window._hf023V2Loaded = true;
+(function fix023_CardDexUrSeparationClean() {
+  if (window._hf023V3Loaded) return;
+  window._hf023V3Loaded = true;
 
   let isPatching = false;
   let lastClickedTab = null;
 
-  function ensureDexFixStyle() {
+  function ensureDexHideStyle() {
     document.getElementById("hf023-dex-ur-style")?.remove();
     const st = document.createElement("style");
     st.id = "hf023-dex-ur-style";
     st.textContent = `
-      #dex-card-grid .dex-card.hf023-owned-ur {
-        border: 2px solid #fde047 !important;
-        box-shadow: 0 0 10px rgba(250, 204, 21, 0.45) !important;
-        color: #ffffff !important;
-      }
-      #dex-card-grid .dex-card.hf023-owned-ur *:not(.hc-cost):not(.tag):not(.hc-type-pill) {
-        color: #ffffff !important;
-        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95), 0 0 8px rgba(0, 0, 0, 0.75) !important;
-      }
-      #dex-card-grid .dex-card.hf023-owned-ur .hc-title {
-        background: rgba(15, 23, 42, 0.62) !important;
-        border-radius: 6px !important;
-        padding: 2px 5px !important;
-        color: #ffffff !important;
-      }
-      #dex-card-grid .dex-card.hf023-owned-ur .hc-type-pill,
-      #dex-card-grid .dex-card.hf023-owned-ur .hf023-ur-pill {
-        background: linear-gradient(90deg, #f59e0b, #ec4899) !important;
-        color: #ffffff !important;
-        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6) !important;
-        border: 1px solid rgba(255, 255, 255, 0.65) !important;
+      #dex-card-grid > .dex-card.hf023-hidden {
+        display: none !important;
       }
     `;
     document.head.appendChild(st);
@@ -4974,15 +4955,29 @@
     return "";
   }
 
+  function isButtonVisuallySelected(btn) {
+    if (!btn) return false;
+    if (btn.classList.contains("btn-primary") || btn.classList.contains("active") || btn.classList.contains("is-active")) {
+      return true;
+    }
+    const bg = window.getComputedStyle(btn).backgroundColor || "";
+    const m = bg.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\s*\)/i);
+    if (!m) return false;
+    const r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
+    const a = m[4] !== undefined ? Number(m[4]) : 1;
+    if (a < 0.2) return false;
+    // 白・薄いグレー系は未選択、色付き背景（緑・オレンジ等）なら選択中
+    const isLightNeutral = r > 225 && g > 225 && b > 225;
+    return !isLightNeutral;
+  }
+
   function detectActiveRarityTab() {
-    // 1. btn-primary（緑色の選択中ボタン）だけを厳密にチェック
     const tabs = Array.from(document.querySelectorAll("#dex-filter-tabs button"));
-    const primaryBtn = tabs.find(b => b.classList.contains("btn-primary"));
-    if (primaryBtn) {
-      const k = parseTabKeyFromButton(primaryBtn);
+    const selectedBtn = tabs.find(isButtonVisuallySelected);
+    if (selectedBtn) {
+      const k = parseTabKeyFromButton(selectedBtn);
       if (k) return k;
     }
-    // 2. フォールバック：直近クリックまたはグローバル変数
     if (lastClickedTab) return lastClickedTab;
     try {
       if (typeof dexRarityFilter === "string" && dexRarityFilter) return dexRarityFilter.toUpperCase();
@@ -5009,21 +5004,18 @@
     if (/【極】|究極鍛造限定|パス限定/.test(txt)) return true;
     const badges = tile.querySelectorAll(".tag, .hc-type-pill, span");
     for (const b of badges) {
-      if (/^\s*(?:🌌|🌈)?\s*UR(?:\s*Lv\.\d+)?\s*$/i.test(b.textContent || "")) return true;
+      if (/\bUR\b/i.test(b.textContent || "")) return true;
     }
     return false;
   }
 
-  function fixOwnedUrTileVisual(tile) {
+  function fixUrTextOnly(tile) {
     if (tile.classList.contains("locked")) return;
-    tile.classList.add("hf023-owned-ur");
-
     tile.querySelectorAll(".hc-type-pill, .tag, span").forEach(el => {
       if (el.children.length > 0) return;
       const t = (el.textContent || "").trim();
-      if (/^SSR(\s*Lv\.\d+)?$/i.test(t)) {
+      if (/^SSR(\b|\s)/i.test(t)) {
         el.textContent = t.replace(/^SSR/i, "UR");
-        el.classList.add("hf023-ur-pill");
       }
     });
   }
@@ -5034,21 +5026,23 @@
     const view = document.getElementById("view-card_dex");
     if (view && view.offsetParent === null) return;
 
+    const activeRar = detectActiveRarityTab();
+    const tiles = Array.from(grid.querySelectorAll(":scope > .dex-card"));
+
     isPatching = true;
     try {
-      const activeRar = detectActiveRarityTab();
-      const tiles = Array.from(grid.querySelectorAll(":scope > .dex-card"));
-
       tiles.forEach(tile => {
         const isUr = isTileUrCard(tile);
-        if (isUr) fixOwnedUrTileVisual(tile);
+        if (isUr) fixUrTextOnly(tile);
 
-        if (activeRar === "SSR" && isUr) {
-          tile.style.display = "none";
-        } else if (activeRar === "UR" && !isUr) {
-          tile.style.display = "none";
+        const shouldHide =
+          (activeRar === "SSR" && isUr) ||
+          (activeRar === "UR" && !isUr);
+
+        if (shouldHide) {
+          if (!tile.classList.contains("hf023-hidden")) tile.classList.add("hf023-hidden");
         } else {
-          tile.style.removeProperty("display");
+          if (tile.classList.contains("hf023-hidden")) tile.classList.remove("hf023-hidden");
         }
       });
     } finally {
@@ -5057,47 +5051,39 @@
   }
 
   function installFix023() {
-    ensureDexFixStyle();
+    ensureDexHideStyle();
 
-    if (!document._hf023ClickBound) {
-      document._hf023ClickBound = true;
+    if (!document._hf023V3ClickBound) {
+      document._hf023V3ClickBound = true;
       document.addEventListener("click", e => {
-        const btn = e.target?.closest?.("#dex-filter-tabs button");
+        const btn = e.target?.closest?.("#dex-filter-tabs button, #dex-el-tabs button");
         if (!btn) return;
-        const k = parseTabKeyFromButton(btn);
-        if (k) lastClickedTab = k;
-        setTimeout(applyDexFixNow, 20);
-        setTimeout(applyDexFixNow, 100);
+        if (btn.closest("#dex-filter-tabs")) {
+          const k = parseTabKeyFromButton(btn);
+          if (k) lastClickedTab = k;
+        }
+        setTimeout(applyDexFixNow, 15);
+        setTimeout(applyDexFixNow, 90);
       }, true);
     }
 
-    if (typeof window.renderCardDexView === "function" && !window.renderCardDexView._hf023V2Hooked) {
+    if (typeof window.renderCardDexView === "function" && !window.renderCardDexView._hf023V3Hooked) {
       const orig = window.renderCardDexView;
       const wrapped = function() {
         const r = orig.apply(this, arguments);
         applyDexFixNow();
         setTimeout(applyDexFixNow, 30);
-        setTimeout(applyDexFixNow, 120);
         return r;
       };
-      wrapped._hf023V2Hooked = true;
+      wrapped._hf023V3Hooked = true;
       window.renderCardDexView = wrapped;
       try { renderCardDexView = wrapped; } catch (_) {}
     }
 
-    if (!document._hf023V2Obs && typeof MutationObserver !== "undefined") {
-      let t = null;
-      const obs = new MutationObserver(() => {
-        if (isPatching) return;
-        const view = document.getElementById("view-card_dex");
-        if (!view || view.offsetParent === null) return;
-        if (t) clearTimeout(t);
-        t = setTimeout(applyDexFixNow, 25);
-      });
-      if (document.body) {
-        obs.observe(document.body, { childList: true, subtree: true });
-        document._hf023V2Obs = obs;
-      }
+    if (!window._hf023V3Interval) {
+      window._hf023V3Interval = setInterval(() => {
+        if (!isPatching) applyDexFixNow();
+      }, 300);
     }
 
     applyDexFixNow();
