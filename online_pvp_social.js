@@ -2494,7 +2494,7 @@
 
     try {
       const res = await fetch(`${baseUrl}/pvpRooms/${encodeURIComponent(roomId)}.json?t=${Date.now()}`, { cache: "no-store" });
-      const room = res.ok ? await res.json() : null;
+      const room = normalizeRoomData(res.ok ? await res.json() : null);
       if (!room || !room.roomId) { showToast?.("そのルームIDは見つかりませんでした"); return; }
       if (room.phase !== "waiting" || (room.guestUid && room.guestUid !== myUid)) { showToast?.("このルームはすでに対戦中または満員です"); return; }
       if (room.hostUid === myUid) { enterOnlineRoom(roomId, "host", room); return; }
