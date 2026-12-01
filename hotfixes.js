@@ -4919,21 +4919,27 @@
 })();
 
 // ---------------------------------------------------------
-// [FIX #023] カード図鑑：UR/SSRタブ完全分離（自然な見た目・強制非表示版）
+// [FIX #023] カード図鑑：UR/SSRタブ完全分離 ＆ URタブ確実表示（自然な見た目版）
 // ---------------------------------------------------------
-(function fix023_CardDexUrSeparationFinal() {
-  if (window._hf023FinalLoaded) return;
-  window._hf023FinalLoaded = true;
+(function fix023_CardDexUrSeparationAndRender() {
+  if (window._hf023V4Loaded) return;
+  window._hf023V4Loaded = true;
 
   let isPatching = false;
-  let lastClickedTab = null;
+  let activeRarityOverride = null;
+
+  function esc(s) {
+    if (typeof escapeHtml === "function") return escapeHtml(s);
+    return String(s || "").replace(/[&<>"']/g, c => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+    }[c]));
+  }
 
   function ensureDexHideStyle() {
     document.getElementById("hf023-dex-ur-style")?.remove();
     const st = document.createElement("style");
     st.id = "hf023-dex-ur-style";
     st.textContent = `
-      #dex-card-grid .dex-card.hf023-hidden,
       #dex-card-grid > .hf023-hidden {
         display: none !important;
       }
@@ -4956,12 +4962,14 @@
     return "";
   }
 
-  function isButtonVisuallySelected(btn) {
+  function isButtonSelected(btn) {
     if (!btn) return false;
     if (btn.classList.contains("btn-primary") || btn.classList.contains("selected") || btn.classList.contains("active")) {
       return true;
     }
-    const bg = window.getComputedStyle(btn).backgroundColor || "";
+    const cs = window.getComputedStyle(btn);
+    if (cs.backgroundImage && cs.backgroundImage !== "none") return true;
+    const bg = cs.backgroundColor || "";
     const m = bg.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\s*\)/i);
     if (!m) return false;
     const r = Number(m[1]), g = Number(m[2]), b = Number(m[3]);
@@ -4970,47 +4978,65 @@
     return !(r > 220 && g > 220 && b > 220);
   }
 
-  function getRarityTabButtons() {
-    const direct = Array.from(document.querySelectorAll("#dex-filter-tabs button"));
-    if (direct.length > 0) return direct;
-    const view = document.getElementById("view-card_dex");
-    if (!view) return [];
-    return Array.from(view.querySelectorAll("button")).filter(b => !!parseTabKeyFromButton(b));
-  }
-
   function detectActiveRarityTab() {
-    const tabs = getRarityTabButtons();
-    const sel = tabs.find(isButtonVisuallySelected);
+    if (activeRarityOverride) return activeRarityOverride;
+    const tabs = Array.from(document.querySelectorAll("#dex-filter-tabs button"));
+    const sel = tabs.find(isButtonSelected);
     if (sel) {
       const k = parseTabKeyFromButton(sel);
       if (k) return k;
     }
-    if (lastClickedTab) return lastClickedTab;
     try {
       if (typeof dexRarityFilter === "string" && dexRarityFilter) return dexRarityFilter.toUpperCase();
     } catch (_) {}
     return "ALL";
   }
 
+  function detectActiveElFilter() {
+    const btns = Array.from(document.querySelectorAll("#dex-el-tabs button"));
+    const sel = btns.find(b => b.classList.contains("btn-accent2") || isButtonSelected(b));
+    if (sel) {
+      const oc = sel.getAttribute("onclick") || "";
+      const m = oc.match(/['"](ALL|fire|water|volt|ice|wind|arc)['"]/i);
+      if (m) return m[1] === "ALL" ? "ALL" : m[1].toLowerCase();
+    }
+    try {
+      if (typeof dexElFilter === "string" && dexElFilter) return dexElFilter;
+    } catch (_) {}
+    return "ALL";
+  }
+
+  function isCardDefUr(card) {
+    if (!card) return false;
+    if (card.isUr || card.isUltimate || card.forgeOnly || card.passOnly || card.isPassOnly) return true;
+    if (String(card.rarity || "").toUpperCase() === "UR") return true;
+    if (/【極】/.test(card.name || "")) return true;
+    if (typeof window.isUrCard === "function") {
+      try { if (window.isUrCard(card)) return true; } catch (_) {}
+    }
+    return false;
+  }
+
   function extractCardIdFromTile(tile) {
+    if (tile.dataset?.hf023CardId) return tile.dataset.hf023CardId;
     const oc = tile.getAttribute("onclick") || "";
     const m = oc.match(/openTacticCardDetail\(\s*['"]([^'"]+)['"]\s*\)/);
-    return m ? m[1] : "";
+    if (m) return m[1];
+    // onclickから取れない場合はカード名から逆引き
+    const pool = window.MF_CARDS?.TACTIC_CARDS || {};
+    const txt = tile.textContent || "";
+    const hit = Object.values(pool).find(c => c && c.name && txt.includes(c.name));
+    return hit ? hit.id : "";
   }
 
   function isTileUrCard(tile) {
     const cid = extractCardIdFromTile(tile);
     const card = cid ? window.MF_CARDS?.TACTIC_CARDS?.[cid] : null;
-    if (card) {
-      if (card.isUr || String(card.rarity || "").toUpperCase() === "UR") return true;
-      if (/【極】/.test(card.name || "")) return true;
-      if (typeof window.isUrCard === "function" && window.isUrCard(card)) return true;
-    }
+    if (card && isCardDefUr(card)) return true;
     if (tile.classList.contains("is-ur") || tile.classList.contains("ur-card")) return true;
     const txt = tile.textContent || "";
     if (/【極】|究極鍛造限定|パス限定/.test(txt)) return true;
-    const badges = tile.querySelectorAll(".tag, .hc-type-pill, span");
-    for (const b of badges) {
+    for (const b of tile.querySelectorAll(".tag, .hc-type-pill, span")) {
       if (/\bUR\b/i.test(b.textContent || "")) return true;
     }
     return false;
@@ -5027,6 +5053,35 @@
     });
   }
 
+  function buildNaturalUrTileElement(c) {
+    const lv = window.MF_CARDS?.getCardLevel?.(c.id) || 0;
+    const owned = lv > 0;
+    const el = (window.MF_DATA?.ELEMENTS?.[c.element]) || { icon: "✨", name: "煌" };
+    const div = document.createElement("div");
+    div.dataset.hf023Injected = "1";
+    div.dataset.hf023CardId = c.id;
+    div.setAttribute("onclick", `openTacticCardDetail('${c.id}')`);
+
+    if (!owned) {
+      div.className = "dex-card locked";
+      div.innerHTML = `
+        <div class="hc-top"><span class="tag">UR</span><span>${el.icon} AP${c.cost}</span></div>
+        <div style="font-size:26px; filter:grayscale(1) opacity(0.5); margin:5px 0;">${c.icon || "🃏"}</div>
+        <div style="font-size:11px; font-weight:900;">🔒 ${esc(c.name)}</div>
+        <div style="font-size:9px; color:var(--muted);">タップで性能確認</div>
+      `;
+    } else {
+      div.className = `dex-card el-pat-${c.element}`;
+      div.innerHTML = `
+        <div class="hc-top"><span class="hc-cost">${c.cost}</span><span class="hc-type-pill">UR Lv.${lv}</span></div>
+        <div style="font-size:26px; margin:4px 0;">${c.icon || "🃏"}</div>
+        <div class="hc-title">${esc(c.name)}</div>
+        <div style="font-size:9.5px; color:#f2f4ff; margin-top:2px;">${esc(c.summary || "")}</div>
+      `;
+    }
+    return div;
+  }
+
   function applyDexFixNow() {
     const grid = document.getElementById("dex-card-grid");
     if (!grid) return;
@@ -5034,13 +5089,25 @@
     if (view && view.offsetParent === null) return;
 
     const activeRar = detectActiveRarityTab();
-    const tiles = Array.from(grid.children).filter(el => el.classList.contains("dex-card"));
+    const activeEl = detectActiveElFilter();
 
     isPatching = true;
     try {
+      // URタブ以外のときは前回補完したタイルを片付ける
+      if (activeRar !== "UR") {
+        grid.querySelectorAll('[data-hf023-injected="1"]').forEach(el => el.remove());
+      }
+
+      const tiles = Array.from(grid.children).filter(el => el.classList.contains("dex-card"));
+      const presentUrIds = new Set();
+
       tiles.forEach(tile => {
         const isUr = isTileUrCard(tile);
-        if (isUr) fixUrBadgeTextOnly(tile);
+        if (isUr) {
+          fixUrBadgeTextOnly(tile);
+          const cid = extractCardIdFromTile(tile);
+          if (cid) presentUrIds.add(cid);
+        }
 
         const shouldHide =
           (activeRar === "SSR" && isUr) ||
@@ -5048,12 +5115,33 @@
 
         if (shouldHide) {
           tile.classList.add("hf023-hidden");
-          tile.style.setProperty("display", "none", "important");
         } else {
           tile.classList.remove("hf023-hidden");
           if (tile.style.display === "none") tile.style.removeProperty("display");
         }
       });
+
+      // URタブ選択時：元の図鑑処理でURカードが描画されなかった／不足している分を自然なスタイルで補完
+      if (activeRar === "UR") {
+        const pool = window.MF_CARDS?.ensurePool?.() || window.MF_CARDS?.TACTIC_CARDS || {};
+        const expectedUrs = Object.values(pool).filter(c =>
+          isCardDefUr(c) && (activeEl === "ALL" || c.element === activeEl)
+        );
+
+        if (expectedUrs.length > 0) {
+          // 「該当するカードがありません」プレースホルダが出ていれば隠す
+          Array.from(grid.children).forEach(ch => {
+            if (!ch.classList.contains("dex-card") && (ch.textContent || "").includes("該当するカード")) {
+              ch.classList.add("hf023-hidden");
+            }
+          });
+
+          expectedUrs.forEach(c => {
+            if (presentUrIds.has(c.id)) return;
+            grid.appendChild(buildNaturalUrTileElement(c));
+          });
+        }
+      }
     } finally {
       isPatching = false;
     }
@@ -5062,19 +5150,27 @@
   function installFix023() {
     ensureDexHideStyle();
 
-    if (!document._hf023FinalClick) {
-      document._hf023FinalClick = true;
+    if (!document._hf023V4Click) {
+      document._hf023V4Click = true;
       document.addEventListener("click", e => {
-        const btn = e.target?.closest?.("#view-card_dex button");
+        const view = e.target?.closest?.("#view-card_dex");
+        if (!view) return;
+        const btn = e.target.closest("button");
         if (!btn) return;
-        const k = parseTabKeyFromButton(btn);
-        if (k && btn.closest("#dex-filter-tabs")) lastClickedTab = k;
+
+        if (btn.closest("#dex-filter-tabs")) {
+          const k = parseTabKeyFromButton(btn);
+          if (k) activeRarityOverride = k;
+        } else if ((btn.textContent || "").includes("全条件リセット")) {
+          activeRarityOverride = "ALL";
+        }
+
         setTimeout(applyDexFixNow, 15);
-        setTimeout(applyDexFixNow, 80);
+        setTimeout(applyDexFixNow, 90);
       }, true);
     }
 
-    if (typeof window.renderCardDexView === "function" && !window.renderCardDexView._hf023FinalHooked) {
+    if (typeof window.renderCardDexView === "function" && !window.renderCardDexView._hf023V4Hooked) {
       const orig = window.renderCardDexView;
       const wrapped = function() {
         const r = orig.apply(this, arguments);
@@ -5082,13 +5178,13 @@
         setTimeout(applyDexFixNow, 30);
         return r;
       };
-      wrapped._hf023FinalHooked = true;
+      wrapped._hf023V4Hooked = true;
       window.renderCardDexView = wrapped;
       try { renderCardDexView = wrapped; } catch (_) {}
     }
 
-    if (!window._hf023FinalTimer) {
-      window._hf023FinalTimer = setInterval(() => {
+    if (!window._hf023V4Timer) {
+      window._hf023V4Timer = setInterval(() => {
         if (!isPatching) applyDexFixNow();
       }, 250);
     }
