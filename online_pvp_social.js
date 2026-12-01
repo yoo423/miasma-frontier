@@ -3189,18 +3189,19 @@
     // バトルログ
     const logsHtml = (room.lastTurnLogs || []).slice(-5).map(l => `<div style="margin-bottom:2px;">${esc(l)}</div>`).join("");
 
-    // 手札カード（ソロの縦長TCGカードスタイル）
-    const typeLabelText = t => t === "break" ? "💥崩し" : t === "defense" ? "🛡️防御" : t === "support" ? "💚支援" : "⚔️攻撃";
+        // 手札カード（ソロの縦長TCGカードスタイル＋EX必殺カード対応）
+    const typeLabelText = t => t === "ult" ? "🌟EX必殺" : t === "break" ? "💥崩し" : t === "defense" ? "🛡️防御" : t === "support" ? "💚支援" : "⚔️攻撃";
     const handCardsHtml = me.hand.map((c, idx) => {
       const order = selectedQueueIndices.indexOf(idx);
       const isSel = order >= 0;
-      const canPick = isSel || (selectedQueueIndices.length < 3 && c.cost <= remAp);
+      const isUltCard = !!(c.isUlt || c.type === "ult");
+      const canPick = isSel || (selectedQueueIndices.length < 3 && Number(c.cost || 0) <= remAp);
       const em = ELEM_META[c.element] || ELEM_META.fire;
-      const isUr = String(c.rarity || "").toUpperCase() === "UR";
+      const isUr = isUltCard || String(c.rarity || "").toUpperCase() === "UR";
       const rarLower = String(c.rarity || "").toLowerCase();
-      const rarBadge = ["ur", "ssr", "sr", "r"].includes(rarLower)
-        ? `<span class="pvp-tcg-rar ${rarLower}">${c.rarity}</span>`
-        : "";
+      const rarBadge = isUltCard
+        ? `<span class="pvp-tcg-rar ur" style="background:linear-gradient(90deg,#f59e0b,#ec4899); color:#fff;">EX</span>`
+        : (["ur", "ssr", "sr", "r"].includes(rarLower) ? `<span class="pvp-tcg-rar ${rarLower}">${c.rarity}</span>` : "");
 
       let artHtml = "";
       if (c.charId) {
@@ -3214,13 +3215,14 @@
       }
 
       const summaryTxt = c.summary || (c.power ? `${em.name}${Math.round(c.power * 100)}%` : (c.shield ? `防壁+${c.shield}` : (c.heal ? `回復+${c.heal}` : "")));
+      const ultCardStyle = isUltCard ? `style="border-color:#fde047; background:linear-gradient(180deg, rgba(124,58,237,0.45), rgba(245,158,11,0.35)); box-shadow:0 0 12px rgba(250,204,21,0.55);"` : "";
 
       return `
-        <div class="pvp-tcg-card type-${c.type} ${isUr ? "is-ur" : ""} ${isSel ? "is-selected" : ""} ${(!canPick && !isSel) || waitingOpp ? "is-dim" : ""}" onclick="pvpToggleHandCard(${idx})">
-          ${isSel ? `<span style="position:absolute; top:-7px; left:50%; transform:translateX(-50%); background:#fde047; color:#111; border-radius:999px; font-size:9.5px; font-weight:900; padding:1px 8px; z-index:5; box-shadow:0 2px 6px rgba(0,0,0,0.45);">${order + 1}st</span>` : ""}
+        <div class="pvp-tcg-card type-${c.type} ${isUr ? "is-ur" : ""} ${isSel ? "is-selected" : ""} ${(!canPick && !isSel) || waitingOpp ? "is-dim" : ""}" ${ultCardStyle} onclick="pvpToggleHandCard(${idx})">
+          ${isSel ? `<span style="position:absolute; top:-7px; left:50%; transform:translateX(-50%); background:#fde047; color:#111; border-radius:999px; font-size:9.5px; font-weight:900; padding:1px 8px; z-index:5; box-shadow:0 2px 6px rgba(0,0,0,0.45);">${slotLabels[order] || `${order + 1}`}</span>` : ""}
           <div style="display:flex; align-items:center; justify-content:space-between; gap:3px;">
             <span style="font-size:10px; font-weight:900; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(c.name)}</span>
-            <span class="pvp-tcg-cost">${c.cost}</span>
+            <span class="pvp-tcg-cost" ${isUltCard ? `style="background:#fde047; color:#111;"` : ""}>${Number(c.cost || 0)}</span>
           </div>
 
           <div class="pvp-tcg-art">
@@ -3230,7 +3232,7 @@
           </div>
 
           <div style="display:flex; justify-content:space-between; align-items:center; font-size:9px; font-weight:900; margin-bottom:2px;">
-            <span style="color:#93c5fd;">${typeLabelText(c.type)}</span>
+            <span style="color:${isUltCard ? "#fde047" : "#93c5fd"};">${typeLabelText(c.type)}</span>
             <span style="color:#facc15; max-width:54px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${esc(c.owner || "")}</span>
           </div>
 
@@ -3243,6 +3245,7 @@
         </div>
       `;
     }).join("");
+
 
     view.innerHTML = `
       <div class="pvp-arena-shell">
