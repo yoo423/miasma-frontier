@@ -4074,3 +4074,201 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 })();
+
+// ---------------------------------------------------------
+// [FIX #020] キャラ／主人公画像の全画面同期 ＆ 破損画像の自動修復
+// ---------------------------------------------------------
+(function fix020_CharImageSyncAndRepair() {
+  if (window._hf020Loaded) return;
+  window._hf020Loaded = true;
+
+  const resolvedMap = {};
+
+  function getImgVer() {
+    return window.MF_IMG_VER || "536";
+  }
+
+  function extractSrcFromHtml(html) {
+    if (!html || typeof html !== "string") return "";
+    const m = html.match(/<img[^>]+src=["']([^"']+)["']/i);
+    return m ? m[1] : "";
+  }
+
+  function findWorkingProtagonistCandidates() {
+    const out = [];
+    const v = getImgVer();
+    const pushUnique = (u) => { if (u && !out.includes(u)) out.push(u); };
+
+    // 1. すでに本体側で解決済みの主人公画像を最優先
+    if (window.MF_RESOLVED_IMG_SRC && typeof window.MF_RESOLVED_IMG_SRC === "object") {
+      Object.entries(window.MF_RESOLVED_IMG_SRC).forEach(([k, val]) => {
+        if (/protagonist|captain|commander|hero/i.test(k) && val) pushUnique(val);
+      });
+    }
+
+    // 2. 現在のページ上で正常表示できている主人公系 img を最優先参照
+    document.querySelectorAll("img").forEach(im => {
+      const s = im.getAttribute("src") || "";
+      if (/protagonist/i.test(s) && im.complete && im.naturalWidth > 0) pushUnique(s);
+    });
+
+    // 3. state 内の主人公見た目・性別設定から候補生成
+    const gender = String(state?.protagonistGender || state?.gender || state?.avatarGender || "m").toLowerCase();
+    const style = String(state?.protagonistStyle || state?.avatarStyle || "cool").toLowerCase();
+    const gShort = gender.startsWith("f") ? "f" : "m";
+    const bases = [
+      `assets/protagonist_${gShort}_${style}`,
+      `assets/protagonist_${gShort}_cool`,
+      `assets/protagonist_${gShort}_cute`,
+      `assets/protagonist_${gShort}`,
+      "assets/protagonist_m_cool",
+      "assets/protagonist_f_cool",
+      "assets/protagonist"
+    ];
+    bases.forEach(b => {
+      pushUnique(`${b}.png?v=${v}`);
+      pushUnique(`${b}.jpg?v=${v}`);
+      pushUnique(`${b}.webp?v=${v}`);
+    });
+    return out;
+  }
+
+  function resolveCharImgSynced(charId) {
+    if (!charId) return "";
+    const id = String(charId);
+    if (resolvedMap[id]) return resolvedMap[id];
+
+    const v = getImgVer();
+    const ch = (typeof window.getCharProfile === "function" ? window.getCharProfile(id) : null) ||
+      window.MF_DATA?.CHARACTERS?.[id] || null;
+
+    // 1. 本体の MF_SPRITES.portraitHTML が返す実URLを優先同期
+    if (ch && typeof window.MF_SPRITES?.portraitHTML === "function") {
+      try {
+        const html = window.MF_SPRITES.portraitHTML(ch, "thumb");
+        const src = extractSrcFromHtml(html);
+        if (src) {
+          resolvedMap[id] = src;
+          return src;
+        }
+      } catch (_) {}
+    }
+
+    // 2. 主人公は解決済みキャッシュを探索
+    if (id === "protagonist") {
+      const cands = findWorkingProtagonistCandidates();
+      if (cands.length > 0) return cands[0];
+    }
+
+    // 3. キャラ定義＆解決済みマップ
+    if (ch?.image) return ch.image;
+    const base = `assets/${id}`;
+    if (window.MF_RESOLVED_IMG_SRC?.[base]) return window.MF_RESOLVED_IMG_SRC[base];
+    return `${base}.jpg?v=${v}`;
+  }
+
+  function buildFallbackCandidatesForBrokenImg(img) {
+    const rawSrc = img.getAttribute("src") || "";
+    const alt = (img.getAttribute("alt") || "").trim();
+    const playerName = String(state?.playerName || state?.captainName || state?.name || "").trim();
+    const isProtag = /protagonist/i.test(rawSrc) || (playerName && alt === playerName);
+
+    const list = [];
+    const add = (u) => { if (u && u !== rawSrc && !list.includes(u)) list.push(u); };
+
+    if (isProtag) {
+      findWorkingProtagonistCandidates().forEach(add);
+    }
+
+    // 拡張子バリエーション（.png / .webp / .jpg / .jpeg）を自動試行
+    const clean = rawSrc.split("?")[0];
+    const query = rawSrc.includes("?") ? "?" + rawSrc.split("?")[1] : `?v=${getImgVer()}`;
+    const noExt = clean.replace(/\.(png|jpe?g|webp|gif)$/i, "");
+    if (noExt && noExt.includes("assets/")) {
+      [".png", ".webp", ".jpg", ".jpeg"].forEach(ext => add(`${noExt}${ext}${query}`));
+    }
+    return list;
+  }
+
+  function repairBrokenImg(img) {
+    if (!img || img.tagName !== "IMG") return;
+    if (img.dataset.hf020Fixed === "1") return;
+
+    const tried = (img.dataset.hf020Tried || "").split("|").filter(Boolean);
+    const curSrc = img.getAttribute("src") || "";
+    if (curSrc && !tried.includes(curSrc)) tried.push(curSrc);
+
+    const cands = buildFallbackCandidatesForBrokenImg(img).filter(u => !tried.includes(u));
+    if (cands.length > 0) {
+      const nextUrl = cands[0];
+      tried.push(nextUrl);
+      img.dataset.hf020Tried = tried.join("|");
+      img.src = nextUrl;
+      return;
+    }
+
+    // 全候補NGなら壊れアイコン＆altテキストが出ないよう綺麗に非表示化（フォールバック絵文字のみ見せる）
+    img.dataset.hf020Fixed = "1";
+    img.style.display = "none";
+    if (img.nextElementSibling && img.nextElementSibling.style.display === "none") {
+      img.nextElementSibling.style.display = "flex";
+    }
+  }
+
+  function recordLoadedImg(img) {
+    if (!img || !img.complete || img.naturalWidth <= 0) return;
+    const src = img.getAttribute("src") || "";
+    if (!src) return;
+    const m = src.match(/assets\/([^/.?]+)/i);
+    if (!m) return;
+    const key = m[1];
+    window.MF_RESOLVED_IMG_SRC = window.MF_RESOLVED_IMG_SRC || {};
+    window.MF_RESOLVED_IMG_SRC[`assets/${key}`] = src;
+
+    if (/^protagonist/i.test(key)) {
+      resolvedMap.protagonist = src;
+      window.MF_RESOLVED_IMG_SRC["assets/protagonist_m_cool"] = src;
+    } else {
+      resolvedMap[key] = src;
+    }
+  }
+
+  function scanImages() {
+    document.querySelectorAll("img").forEach(img => {
+      if (img.complete) {
+        if (img.naturalWidth > 0) recordLoadedImg(img);
+        else if (img.getAttribute("src")) repairBrokenImg(img);
+      }
+    });
+  }
+
+  function installFix020() {
+    window.addEventListener("error", e => {
+      if (e.target && e.target.tagName === "IMG") {
+        repairBrokenImg(e.target);
+      }
+    }, true);
+
+    window.addEventListener("load", e => {
+      if (e.target && e.target.tagName === "IMG") {
+        recordLoadedImg(e.target);
+      }
+    }, true);
+
+    let t = null;
+    const obs = new MutationObserver(() => {
+      if (t) clearTimeout(t);
+      t = setTimeout(scanImages, 60);
+    });
+    if (document.body) obs.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
+    scanImages();
+  }
+
+  window.MF_SYNC_CHAR_IMG = {
+    resolve: resolveCharImgSynced,
+    scan: scanImages
+  };
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", installFix020);
+  else installFix020();
+})();
