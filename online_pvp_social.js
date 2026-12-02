@@ -1466,8 +1466,8 @@
                 <div style="display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:999px; border:1px solid #f59e0b; background:rgba(245,158,11,0.16); color:#fde68a; font-size:9.5px; font-weight:900; margin-bottom:4px; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
                   🏅 ${esc(prof.title || "第7小隊・新任隊長")}
                 </div>
-                <div style="font-size:17px; font-weight:900; color:#ffffff; line-height:1.2; margin-bottom:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-                  ${esc(prof.name || "隊長")}
+               <div style="font-size:10.5px; color:#cbd5e1; font-weight:800; margin-bottom:7px;">
+                  開拓 <span style="color:#38bdf8; font-weight:900;">Lv.${Math.max(1, Number(prof.playerRank || prof.pioneerLv || prof.lv || 1))}</span>
                 </div>
                 <div style="font-size:10.5px; color:#cbd5e1; font-weight:800; margin-bottom:7px;">
                   開拓 <span style="color:#38bdf8; font-weight:900;">Lv.${Number(prof.pioneerLv || 1)}</span>
