@@ -2115,6 +2115,7 @@
   }
 
   function applyScaleAndResonanceToFighter(fighter, scale) {
+    if (window.MF_PVP_CORE?.applyStatsToFighter) return window.MF_PVP_CORE.applyStatsToFighter(fighter, scale, getResonanceDef);
     const sc = Math.max(0.50, Math.min(1.50, Number(scale || 1.0)));
     const res = getResonanceDef(fighter.resKey);
     const st = res.stats || {};
