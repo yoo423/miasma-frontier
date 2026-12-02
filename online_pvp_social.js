@@ -2149,6 +2149,7 @@
 
 
   function compileNormalizedPvpDeck(ruleMode) {
+    if (window.MF_PVP_CORE?.compileDeck) return window.MF_PVP_CORE.compileDeck(ruleMode, getPvpPartyIds(), getPvpTacticMap());
     const fixedCards = [];
     const tacticCards = [];
     const party = getPvpPartyIds();
