@@ -5686,12 +5686,16 @@
     }
   }
 
-  function patchLineupModal() {
+    function patchLineupModal() {
     const modal = document.getElementById("modal-go-lineup");
     if (!modal || !modal.classList.contains("active")) {
+      lastLineupFilter = "ALL";
+      return;
+    }
+    if (!(modal.textContent || "").includes("戦術カードパック・排出一覧")) return;
 
-      // 1. ヘッダー確率行へ UR：0.30% を追加 & 注釈補正
-    const ssrSpan = Array.from(modal.querySelectorAll("span")).find(s => /^SSR[：:]/.test((s.textContent || "").trim()));
+    // 1. ヘッダー確率行へ UR：0.30% を追加 & 注釈補正
+   const ssrSpan = Array.from(modal.querySelectorAll("span")).find(s => /^SSR[：:]/.test((s.textContent || "").trim()));
     if (ssrSpan && ssrSpan.parentElement && !modal.querySelector("#hf024-lineup-ur-pct")) {
       const urSp = document.createElement("span");
       urSp.id = "hf024-lineup-ur-pct";
