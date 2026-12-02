@@ -2232,6 +2232,7 @@
   }
 
   function createInitialFighterState(meta, oppPower, ruleMode, deckCards, seedStr) {
+    if (window.MF_PVP_CORE?.createFighterState) return window.MF_PVP_CORE.createFighterState(meta, oppPower, ruleMode, deckCards, seedStr, getResonanceDef);
     const scale = calcRelativePowerScale(meta.partyPower, oppPower, ruleMode);
     const rng = makeRng(seedStr);
     const shuffled = shuffleWithRng(deckCards, rng);
