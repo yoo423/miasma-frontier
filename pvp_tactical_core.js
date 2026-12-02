@@ -1114,4 +1114,185 @@
     resolveTurn,
     openFieldInspector
   };
+    // =========================================================
+  // 7. 📖 アリーナ内「ルール・勝つコツ」解説モーダル（Shadow DOM・3タブ）
+  // =========================================================
+  function ensureGuideShadowHost() {
+    let host = document.getElementById("pvp-guide-shadow-host");
+    if (!host) {
+      host = document.createElement("div");
+      host.id = "pvp-guide-shadow-host";
+      host.style.cssText = "position:fixed; inset:0; z-index:99997; display:none;";
+      host.attachShadow({ mode: "open" });
+      document.body.appendChild(host);
+    }
+    return host;
+  }
+
+  function openPvpGuideModal(initialTab = "basic") {
+    const host = ensureGuideShadowHost();
+    const sr = host.shadowRoot;
+    let activeTab = initialTab;
+
+    const render = () => {
+      const contentMap = {
+        basic: `
+          <div class="sec" style="border-color:#38bdf8;">
+            <h4>🃏 全員24枚固定の同時選択バトル</h4>
+            <p>・<strong>隊員4名の固有カード12枚</strong>（各3枚）＋ <strong>戦術カード12枚</strong>＝計24枚で戦います。</p>
+            <p>・毎ターン最大3枚までカードを伏せて「決定」し、両者の行動が順番に解決されます。</p>
+            <p>・<strong>3枚出し切り（3連チェイン）</strong>すると、3枚目の効果が <strong>+25%</strong> ＆ EXゲージ <strong>+15%</strong> 加速！</p>
+          </div>
+          <div class="sec" style="border-color:#facc15;">
+            <h4>⚙️ 解決の順番とAPルール</h4>
+            <p>1. <strong>🛡️ 防御・💚 支援</strong>（先に防壁・回復・バフを展開）</p>
+            <p>2. <strong>💥 崩し</strong>（防壁へ2.4倍ダメージ・割ると相手の攻撃-35%）</p>
+            <p>3. <strong>⚔️ 攻撃</strong>（元素反応や防御貫通を含めてHPへ攻撃）</p>
+            <p>4. <strong>🌟 EX必殺</strong>（EX100%で手札に降臨・AP0＆防壁50%貫通）</p>
+            <p style="margin-top:6px;">・<strong>AP繰り越し</strong>：使い残したAPは最大<strong>+1</strong>だけ次ターンへ持ち越せます（上限6）。</p>
+            <p>・<strong>開幕マリガン</strong>：1ターン目だけ1回限り、不要な手札を引き直せます。</p>
+            <p>・<strong>瘴霧暴走</strong>：6ターン目から毎ターン双方の与ダメ<strong>+20%</strong>・回復<strong>-25%</strong>が累積し、長期戦に決着がつきます。</p>
+          </div>
+        `,
+        tips: `
+          <div class="sec" style="border-color:#10b981;">
+            <h4>🔺 勝敗を分ける「完全三すくみ」</h4>
+            <p>・<strong>⚔️ 攻撃 ＞ 💥 崩し</strong>：崩しは素の倍率が控えめなので、防壁がない場面は攻撃の殴り合いが有利。</p>
+            <p>・<strong>💥 崩し ＞ 🛡️ 防御</strong>：防壁に2.4倍特効！割り切ると相手の同ターン攻撃力を<strong>-35%</strong>下げて大優勢に。</p>
+            <p>・<strong>🛡️ 防御 ＞ ⚔️ 攻撃（ジャストガード）</strong>：防御を構えたターンに相手が崩しを出さず攻撃してくると、<strong>被ダメ-25%＋カウンター反撃＋EX+15%＋次ターンAP+1</strong>が炸裂！</p>
+          </div>
+          <div class="sec" style="border-color:#f59e0b;">
+            <h4>⚡ 先制権 ＆ キルストップを狙え！</h4>
+            <p>・同じフェーズでは<strong>合計消費APが軽い側が先手</strong>を取ります（同APは防御＞崩し＞攻撃の順）。</p>
+            <p>・先に相手のHPを0にすると<strong>💀 キルストップ</strong>が発動し、相手の残り攻撃をすべてキャンセルして即勝利できます。</p>
+            <p>・終盤のお互い瀕死の場面では、重い大技より<strong>AP1〜2の軽量札で先手を取って倒し切る</strong>判断が強力です。</p>
+          </div>
+          <div class="sec" style="border-color:#ec4899;">
+            <h4>👁️ 相手の捨て札・元素反応を読もう</h4>
+            <p>・バトル右上の<strong>「👁️ 戦況」</strong>から相手の捨て札・残り山札・現在AP・リーダーパッシブをいつでも確認できます。「崩し札を何枚使い切ったか」を数えると防御が通しやすくなります。</p>
+            <p>・<strong>元素反応</strong>：🔥❄️融解(1.75倍)／🔥💧蒸発(1.6倍)／💧❄️凍結(次T AP-1)／⚡🔥過負荷(防壁粉砕)を2〜3枚目で狙いましょう。</p>
+            <p>・<strong>共鳴相性</strong>：🔥紅蓮 ＞ ❄️極氷 ＞ 🌪️烈風 ＞ 🪨磐石 ＞ ⚡迅雷 ＞ 💧蒼海 ＞ 🔥紅蓮（有利で与ダメ+12%・被ダメ-8%）。</p>
+          </div>
+        `,
+        growth: `
+          <div class="sec" style="border-color:#a855f7;">
+            <h4>👤 隊員育成の反映（標準ルール）</h4>
+            <p>・編成4名の<strong>Lv・凸・絆・実ステ配分</strong>（攻撃型／耐久型）が小隊ステと固有カード3枚に反映されます。</p>
+            <p>・<strong>3凸以上</strong>：その隊員の固有カード使用時、EX獲得<strong>+5%</strong>。</p>
+            <p>・<strong>完凸（5凸）</strong>：崩し特効<strong>+0.4倍</strong> ＆ 攻撃に<strong>防御10%貫通</strong>。</p>
+            <p>・<strong>絆Lv5以上</strong>：防御・支援カードで<strong>追加HP+250回復＆凍結浄化</strong>。</p>
+            <p style="margin-top:5px; color:#94a3b8;">※ルーム戦の「🎯 完全フラット」を選ぶと全育成がLv1均一になります。</p>
+          </div>
+          <div class="sec" style="border-color:#facc15;">
+            <h4>🃏 戦術カードLv.5 マスター効果</h4>
+            <p>・カードLvが上がるほど威力・防壁・回復が成長し、<strong>Lv.5</strong>で種別ボーナスが解放されます。</p>
+            <p>・<strong>⚔️ 攻撃Lv.5</strong>：防御<strong>15%貫通</strong></p>
+            <p>・<strong>💥 崩しLv.5</strong>：防壁破壊時に<strong>EX+10%</strong></p>
+            <p>・<strong>🛡️ 防御Lv.5</strong>：ジャストガード反撃<strong>+25%</strong></p>
+            <p>・<strong>💚 支援Lv.5</strong>：追加で<strong>HP+450回復</strong></p>
+          </div>
+          <div class="sec" style="border-color:#14b8a6;">
+            <h4>👑 リーダー（1枠目）の選び方</h4>
+            <p>・対戦小隊の<strong>一番左（1枠目）</strong>に編成した隊員のリーダーパッシブが発動します。</p>
+            <p>・限定キャラは固有パッシブ（開幕防壁・開幕AP+1・毎ターン回復など）、通常キャラは武器・役割に応じた4系統パッシブが発動するため、デッキ方針に合わせて先頭を決めましょう。</p>
+          </div>
+        `
+      };
+
+      sr.innerHTML = `
+        <style>
+          .ov { position:fixed; inset:0; background:rgba(2,6,23,0.78); display:flex; align-items:center; justify-content:center; padding:12px; box-sizing:border-box; }
+          .box { width:100%; max-width:440px; max-height:88dvh; display:flex; flex-direction:column; background:#0f172a; color:#f8fafc; border:2px solid #facc15; border-radius:14px; padding:13px; box-sizing:border-box; text-align:left; font-family:inherit; box-shadow:0 14px 36px rgba(0,0,0,0.65); }
+          .top { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-shrink:0; }
+          .tabs { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-bottom:10px; flex-shrink:0; }
+          .tab { background:#1e293b; color:#cbd5e1; border:1.5px solid #334155; border-radius:9px; padding:7px 4px; font-size:11px; font-weight:900; cursor:pointer; }
+          .tab.on { background:linear-gradient(135deg,#f59e0b,#eab308); color:#111827; border-color:#fde047; }
+          .body { overflow-y:auto; flex:1; padding-right:2px; }
+          .sec { background:#141a2e; border:1.5px solid #334155; border-radius:10px; padding:10px 11px; margin-bottom:9px; }
+          .sec h4 { margin:0 0 6px; font-size:12.5px; color:#fde047; }
+          .sec p { margin:0 0 5px; font-size:11px; line-height:1.55; color:#e2e8f0; }
+          .sec p:last-child { margin-bottom:0; }
+          .btn { background:#1e293b; color:#f8fafc; border:1.5px solid #facc15; border-radius:8px; padding:5px 10px; font-size:11px; font-weight:900; cursor:pointer; }
+        </style>
+        <div class="ov" id="pvp-guide-ov">
+          <div class="box" id="pvp-guide-box">
+            <div class="top">
+              <strong style="font-size:14.5px; color:#fde047;">📖 オンライン対戦 攻略＆ルール</strong>
+              <button class="btn" id="pvp-guide-close">閉じる ✕</button>
+            </div>
+            <div class="tabs">
+              <button class="tab ${activeTab === "basic" ? "on" : ""}" data-tab="basic">🔰 基本ルール</button>
+              <button class="tab ${activeTab === "tips" ? "on" : ""}" data-tab="tips">🧠 勝つコツ</button>
+              <button class="tab ${activeTab === "growth" ? "on" : ""}" data-tab="growth">💪 育成・編成</button>
+            </div>
+            <div class="body">${contentMap[activeTab] || contentMap.basic}</div>
+          </div>
+        </div>
+      `;
+
+      sr.getElementById("pvp-guide-ov")?.addEventListener("click", (e) => {
+        if (e.target.id === "pvp-guide-ov") host.style.display = "none";
+      });
+      sr.getElementById("pvp-guide-box")?.addEventListener("click", e => e.stopPropagation());
+      sr.getElementById("pvp-guide-close")?.addEventListener("click", () => { host.style.display = "none"; });
+      sr.querySelectorAll(".tab").forEach(btn => {
+        btn.addEventListener("click", () => {
+          activeTab = btn.getAttribute("data-tab") || "basic";
+          playSfx?.("tap");
+          render();
+        });
+      });
+    };
+
+    render();
+    host.style.display = "block";
+    playSfx?.("switch");
+  }
+
+  window.pvpOpenGuideModal = openPvpGuideModal;
+  if (window.MF_PVP_CORE) window.MF_PVP_CORE.openGuideModal = openPvpGuideModal;
+
+  // アリーナロビー画面のヘッダーに「📖 ルール・コツ」ボタンを自動配置（チカチカなし）
+  let guideBtnBusy = false;
+  function injectArenaGuideButton() {
+    if (guideBtnBusy) return;
+    guideBtnBusy = true;
+    try {
+      const container = document.getElementById("mf-online-pvp-container") || document.getElementById("view-online-pvp");
+      if (!container || container.querySelector(".pvp-arena-shell")) return;
+      if (container.querySelector("#pvp-arena-guide-btn")) return;
+
+      const topRow = container.querySelector(".top-row");
+      const homeBtn = topRow && Array.from(topRow.querySelectorAll("button")).find(b => (b.textContent || "").includes("拠点"));
+      if (!topRow || !homeBtn) return;
+
+      const btn = document.createElement("button");
+      btn.id = "pvp-arena-guide-btn";
+      btn.className = "btn-xs";
+      btn.style.cssText = "margin-left:auto; border-color:#f59e0b; font-weight:900;";
+      btn.textContent = "📖 ルール・コツ";
+      btn.onclick = (e) => {
+        e?.stopPropagation?.();
+        openPvpGuideModal("basic");
+      };
+      topRow.insertBefore(btn, homeBtn);
+    } finally {
+      guideBtnBusy = false;
+    }
+  }
+
+  function installGuideBtnObserver() {
+    injectArenaGuideButton();
+    if (!document._pvpGuideBtnObs && typeof MutationObserver !== "undefined" && document.body) {
+      const obs = new MutationObserver(() => {
+        if (!guideBtnBusy) injectArenaGuideButton();
+      });
+      obs.observe(document.body, { childList: true, subtree: true });
+      document._pvpGuideBtnObs = obs;
+    }
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", installGuideBtnObserver);
+  else installGuideBtnObserver();
+
 })();
