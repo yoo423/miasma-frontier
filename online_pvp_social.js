@@ -2105,6 +2105,7 @@
   // PART 5: ⚖️ 戦力差50%〜150%補正・共鳴適用・24枚固定コンパイラ
   // =========================================================
   function calcRelativePowerScale(myPower, oppPower, ruleMode) {
+    if (window.MF_PVP_CORE?.calcCompetitiveScale) return window.MF_PVP_CORE.calcCompetitiveScale(myPower, oppPower, ruleMode);
     if (ruleMode === "flat") return 1.0;
     const pMe = Math.max(100, Number(myPower || 1000));
     const pOpp = Math.max(100, Number(oppPower || 1000));
