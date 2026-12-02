@@ -3337,8 +3337,7 @@
     }
 
     // バトルログ
-    const logsHtml = (room.lastTurnLogs || []).slice(-5).map(l => `<div style="margin-bottom:2px;">${esc(l)}</div>`).join("");
-
+    const logsHtml = (room.lastTurnLogs || []).slice(-14).map(l => `<div style="margin-bottom:2px;">${esc(l)}</div>`).join("");
         // 手札カード（ソロの縦長TCGカードスタイル＋EX必殺カード対応）
     const typeLabelText = t => t === "ult" ? "🌟EX必殺" : t === "break" ? "💥崩し" : t === "defense" ? "🛡️防御" : t === "support" ? "💚支援" : "⚔️攻撃";
     const handCardsHtml = me.hand.map((c, idx) => {
@@ -3410,6 +3409,7 @@
           <div style="display:flex; gap:4px; align-items:center; flex-shrink:0;">
           ${room.phase === "select" && activeRole !== "ai_local" ? `<span id="pvp-turn-sec-tag" class="tag" style="background:#1e293b; color:#fde047; border:1px solid #facc15; font-size:9.5px;">残${secLeft}s</span>` : ""}
             <button class="pvp-top-btn" onclick="pvpToggleBattleBgm()">${bgmMuted ? "🔇" : "🔊"}</button>
+            <button class="pvp-top-btn" onclick="pvpOpenFieldInspector()">👁️ 戦況</button>
             <button class="pvp-top-btn" onclick="pvpSurrenderMatch()">${room.phase === "finished" ? "戻る" : "降参"}</button>
           </div>
         </div>
@@ -3513,6 +3513,11 @@
           ${me.ex >= 100 ? `
             <button class="pvp-top-btn" style="width:100%; padding:7px; margin-bottom:7px; background:${useExThisTurn ? "linear-gradient(90deg,#f59e0b,#ef4444)" : "#1c1930"}; color:#fff; font-size:11.5px;" ${waitingOpp ? "disabled" : ""} onclick="pvpToggleExUlt()">
               ${useExThisTurn ? "🌟 EX必殺技：このターン全力解放する！（ON）" : "🌟 EX必殺技を発動予約する（EX 100% READY）"}
+            </button>
+          ` : ""}
+          ${room.turn === 1 && !me.mulliganDone && !waitingOpp ? `
+            <button class="pvp-top-btn" style="width:100%; padding:7px; margin-bottom:7px; border-color:#38bdf8; color:#7dd3fc; font-size:11px;" onclick="pvpDoMulligan()">
+              🔄 開幕マリガン（${selectedQueueIndices.length > 0 ? `選択中の${selectedQueueIndices.length}枚を引き直す` : "全手札を引き直す"}・1回限り）
             </button>
           ` : ""}
 
@@ -4073,6 +4078,36 @@
   window.pvpClearQueue = () => { selectedQueueIndices = []; useExThisTurn = false; playSfx?.("tap"); renderPvpPage(); };
   window.pvpToggleExUlt = () => { useExThisTurn = !useExThisTurn; playSfx?.("tap"); renderPvpPage(); };
   window.pvpCommitTurn = submitPvpTurnAction;
+    window.pvpOpenFieldInspector = () => {
+    window.MF_PVP_CORE?.openFieldInspector?.(activeRoomData, activeRole, getResonanceDef);
+  };
+  window.pvpDoMulligan = async () => {
+    if (!activeRoomData || activeRoomData.phase !== "select" || activeRoomData.turn !== 1) return;
+    if (hasSubmittedTurn === 1) return;
+    const isHost = activeRole === "host" || activeRole === "ai_local";
+    const stateKey = isHost ? "hostState" : "guestState";
+    const me = activeRoomData[stateKey];
+    if (!me || me.mulliganDone) return;
+
+    const res = window.MF_PVP_CORE?.executeMulligan?.(me, selectedQueueIndices, activeRoomData.roomId);
+    if (!res?.ok) { showToast?.("引き直せるカードがありません"); return; }
+    selectedQueueIndices = [];
+    playSfx?.("switch");
+    showToast?.(`🔄 開幕マリガン完了！${res.count}枚を引き直しました`);
+
+    if (activeRole !== "ai_local" && activeRoomId) {
+      const baseUrl = getFirebaseBaseUrl();
+      if (baseUrl) {
+        fetch(`${baseUrl}/pvpRooms/${encodeURIComponent(activeRoomId)}/${stateKey}.json`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(me)
+        }).catch(() => {});
+      }
+    }
+    renderPvpPageIfVisible();
+  };
+
 
   window.MF_PVP_SOCIAL = {
     openPlayerIdCard,
