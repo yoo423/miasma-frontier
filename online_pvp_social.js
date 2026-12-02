@@ -771,10 +771,11 @@
 
   function getPlayerLevel() {
     if (typeof state !== "undefined" && state) {
-      return Math.max(1, Number(state.pioneerLevel || state.level || state.rank || 1));
+      return Math.max(1, Number(state.playerRank || state.pioneerLevel || state.level || state.rank || 1));
     }
     return 1;
   }
+
 
   function calcPowerForParty(partyIds) {
     const list = Array.isArray(partyIds) ? partyIds.filter(Boolean) : [];
