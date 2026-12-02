@@ -1567,7 +1567,6 @@
   }
 
   function buildNormalizedCardStatsPreview(cardId, ruleMode = "standard") {
-    function buildNormalizedCardStatsPreview(cardId, ruleMode = "standard") {
     const base = window.MF_CARDS?.TACTIC_CARDS?.[cardId];
     if (!base) return null;
     const lv = ruleMode === "flat"
