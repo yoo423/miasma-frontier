@@ -85,56 +85,58 @@
     return Math.pow(1.035, overLv) * Math.pow(1.15, overDupe);
   }
 
-  // ---------- 💰 素材コスト計算 ----------
-  function ucGetCharLvCost(curLv) {
-    const over = Math.max(0, Number(curLv || 100) - 100);
-    const nextLv = curLv + 1;
-    const isBreakthrough = nextLv % 10 === 0;
-    return {
-      books:   Math.round(80 * Math.pow(1.14, over)),
-      cores:   Math.round(15 * Math.pow(1.15, over)),
-      crests:  Math.round(12 * Math.pow(1.14, over)),
-      credits: Math.round(45000 * Math.pow(1.16, over)),
-      rainbow: isBreakthrough ? (1 + Math.floor(Math.max(0, nextLv - 110) / 40)) : 0,
-      isBreakthrough
-    };
-  }
+   // ---------- 💰 素材コスト計算（厳しめ2.15乗カーブ：手応え維持＆桁爆発防止） ----------
+ function ucGetCharLvCost(curLv) {
+   const over = Math.max(0, Number(curLv || 100) - 100);
+   const nextLv = curLv + 1;
+   const isBreakthrough = nextLv % 10 === 0;
+   const p = over > 0 ? Math.pow(over, 2.15) : 0;
+   return {
+     books: Math.round(80 + 45 * over + 0.92 * p),
+     cores: Math.round(15 + 9.0 * over + 0.185 * p),
+     crests: Math.round(12 + 6.5 * over + 0.132 * p),
+     credits: Math.round(45000 + 32000 * over + 720 * p),
+     rainbow: isBreakthrough ? (1 + Math.floor(Math.max(0, nextLv - 110) / 30)) : 0,
+     isBreakthrough
+   };
+ }
 
-  function ucGetCharDupeCost(curDupe) {
-    const step = Math.max(0, Number(curDupe || 5) - 5);
-    return {
-      reqLv:   110 + step * 10,
-      rainbow: 1 + Math.floor(step / 2),
-      crests:  Math.round(150 * Math.pow(1.35, step)),
-      cores:   Math.round(40 * Math.pow(1.30, step)),
-      credits: Math.round(120000 * Math.pow(1.35, step))
-    };
-  }
+ function ucGetCharDupeCost(curDupe) {
+   const step = Math.max(0, Number(curDupe || 5) - 5);
+   return {
+     reqLv: 110 + step * 10,
+     rainbow: 1 + Math.floor(step / 2),
+     crests: Math.round(180 + 340 * step + 75 * step * step),
+     cores: Math.round(50 + 200 * step + 55 * step * step),
+     credits: Math.round(150000 + 750000 * step + 260000 * step * step)
+   };
+ }
 
-  function ucGetCardLv(cardId) {
-    const u = ucEnsureStore();
-    let base = 1;
-    if (typeof window.MF_CARDS?.getCardLevel === "function") {
-      const fn = window.MF_CARDS.getCardLevel._orig || window.MF_CARDS.getCardLevel;
-      try { base = Number(fn(cardId) || 1); } catch (_) {}
-    }
-    return Math.max(1, base, Number(state?.cardLevels?.[cardId] || 1), Number(u?.cardLevels?.[cardId] || 1));
-  }
+ function ucGetCardLv(cardId) {
+   const u = ucEnsureStore();
+   let base = 1;
+   if (typeof window.MF_CARDS?.getCardLevel === "function") {
+     const fn = window.MF_CARDS.getCardLevel._orig || window.MF_CARDS.getCardLevel;
+     try { base = Number(fn(cardId) || 1); } catch (_) {}
+   }
+   return Math.max(1, base, Number(state?.cardLevels?.[cardId] || 1), Number(u?.cardLevels?.[cardId] || 1));
+ }
 
-  function ucGetCardCost(card, curLv) {
-    const over = Math.max(0, Number(curLv || 5) - 5);
-    const nextLv = curLv + 1;
-    const isUr = typeof window.isUrCard === "function" ? window.isUrCard(card) : card?.rarity === "UR";
-    const rMult = isUr ? 1.5 : ({ SSR: 1.25, SR: 1.0, R: 0.85, N: 0.7 }[card?.rarity || "R"] || 1.0);
-    const isMilestone = nextLv >= 10 && nextLv % 5 === 0;
-    return {
-      cores:   Math.round(22 * rMult * Math.pow(1.32, over)),
-      crests:  Math.round(28 * rMult * Math.pow(1.35, over)),
-      credits: Math.round(55000 * rMult * Math.pow(1.35, over)),
-      rainbow: isMilestone ? (1 + Math.floor((nextLv - 10) / 10)) : 0,
-      isMilestone
-    };
-  }
+ function ucGetCardCost(card, curLv) {
+   const over = Math.max(0, Number(curLv || 5) - 5);
+   const nextLv = curLv + 1;
+   const isUr = typeof window.isUrCard === "function" ? window.isUrCard(card) : card?.rarity === "UR";
+   const rMult = isUr ? 1.5 : ({ SSR: 1.25, SR: 1.0, R: 0.85, N: 0.7 }[card?.rarity || "R"] || 1.0);
+   const isMilestone = nextLv >= 10 && nextLv % 5 === 0;
+   return {
+     cores: Math.round((24 + 70 * over + 30 * over * over) * rMult),
+     crests: Math.round((30 + 58 * over + 22 * over * over) * rMult),
+     credits: Math.round((60000 + 260000 * over + 105000 * over * over) * rMult),
+     rainbow: isMilestone ? (1 + Math.floor((nextLv - 10) / 10)) : 0,
+     isMilestone
+   };
+ }
+
 
   // ---------- ⚔️ キャラ超越強化アクション ----------
   function ucUpgradeCharLv(charId) {
