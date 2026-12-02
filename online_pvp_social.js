@@ -1603,6 +1603,89 @@
     };
   }
 
+    function ensurePvpShadowModalHost() {
+    let host = document.getElementById("pvp-shadow-inspect-host");
+    if (!host) {
+      host = document.createElement("div");
+      host.id = "pvp-shadow-inspect-host";
+      host.style.cssText = "position:fixed; inset:0; z-index:99999; display:none;";
+      host.attachShadow({ mode: "open" });
+      document.body.appendChild(host);
+    }
+    return host;
+  }
+
+  function closePvpInspectModalSafe() {
+    const host = document.getElementById("pvp-shadow-inspect-host");
+    if (host) host.style.display = "none";
+    const oldModal = document.getElementById("modal-pvp-inspect");
+    if (oldModal) {
+      oldModal.classList.remove("active");
+      oldModal.style.removeProperty("display");
+    }
+  }
+  window.pvpCloseInspectModal = closePvpInspectModalSafe;
+
+  function openPvpShadowModal(innerHtml, isDarkBattle, bindEvents) {
+    const host = ensurePvpShadowModalHost();
+    const sr = host.shadowRoot;
+    const bg = isDarkBattle ? "#141728" : "var(--surface, #ffffff)";
+    const subBg = isDarkBattle ? "#1d2238" : "var(--surface-sub, #f8fafc)";
+    const ink = isDarkBattle ? "#f8fafc" : "var(--ink, #111827)";
+    const muted = isDarkBattle ? "#cbd5e1" : "var(--muted, #64748b)";
+    const border = isDarkBattle ? "#334155" : "var(--border, #cbd5e1)";
+
+    sr.innerHTML = `
+      <style>
+        .ov {
+          position: fixed; inset: 0; background: rgba(0,0,0,0.68);
+          display: flex; align-items: center; justify-content: center;
+          padding: 14px; box-sizing: border-box;
+          font-family: inherit;
+        }
+        .box {
+          width: 100%; max-width: 420px; max-height: 86dvh; overflow-y: auto;
+          background: ${bg}; color: ${ink}; border: 2px solid ${isDarkBattle ? "#facc15" : border};
+          border-radius: 14px; padding: 13px; box-sizing: border-box;
+          box-shadow: 0 12px 32px rgba(0,0,0,0.45); text-align: left;
+        }
+        .top-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .card { background: ${subBg}; border: 1.5px solid ${border}; border-radius: 10px; padding: 10px; }
+        .tag {
+          display: inline-block; padding: 2px 7px; border-radius: 999px;
+          font-size: 10.5px; font-weight: 800; background: ${isDarkBattle ? "#27304d" : "#e2e8f0"};
+          color: ${ink};
+        }
+        .muted { color: ${muted}; }
+        .btn {
+          border: 1.5px solid ${border}; background: ${subBg}; color: ${ink};
+          border-radius: 8px; padding: 6px 10px; font-size: 11.5px; font-weight: 900;
+          cursor: pointer;
+        }
+        .btn-primary {
+          background: #10b981; border-color: #059669; color: #ffffff;
+        }
+        .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+      </style>
+      <div class="ov" data-close="1">
+        <div class="box">${innerHtml}</div>
+      </div>
+    `;
+
+    const ov = sr.querySelector(".ov");
+    const box = sr.querySelector(".box");
+    ov?.addEventListener("click", (e) => {
+      if (e.target === ov) closePvpInspectModalSafe();
+    });
+    box?.addEventListener("click", (e) => e.stopPropagation());
+    sr.querySelectorAll("[data-close-btn]").forEach(btn => {
+      btn.addEventListener("click", () => closePvpInspectModalSafe());
+    });
+    if (typeof bindEvents === "function") bindEvents(sr);
+
+    host.style.display = "block";
+    playSfx?.("tap");
+  }
 
   function openBattleHandCardInspect(handIdx) {
     if (!activeRoomData) return;
@@ -1611,50 +1694,48 @@
     const c = me?.hand?.[handIdx];
     if (!c) return;
 
-    const modal = ensureInspectModal();
-    const box = document.getElementById("modal-pvp-inspect-box");
     const em = ELEM_META[c.element] || ELEM_META.fire;
-    const typeLabel = c.type === "break" ? "💥 崩し" : c.type === "defense" ? "🛡️ 防御" : c.type === "support" ? "💚 支援" : "⚔️ 攻撃";
+    const isUlt = !!(c.isUlt || c.type === "ult");
+    const isUr = isUlt || String(c.rarity || "").toUpperCase() === "UR" || /【極】/.test(c.name || "");
+    const typeLabel = isUlt ? "🌟 EX必殺" : (c.type === "break" ? "💥 崩し" : c.type === "defense" ? "🛡️ 防御" : c.type === "support" ? "💚 支援" : "⚔️ 攻撃");
+
+    const baseCard = window.MF_CARDS?.TACTIC_CARDS?.[c.id] || null;
+    const descText = c.desc || baseCard?.desc || "";
 
     const lines = [];
-    if (c.power > 0) lines.push(`威力倍率：<strong>×${c.power}</strong>（${em.icon}${em.name}属性）`);
-    if (c.type === "break") lines.push(`防壁特効：<strong>×${c.breakMult || 2.4}</strong>（防壁を割ると相手の同ターン攻撃-35%）`);
+    if (isUlt) lines.push("EX必殺技：<strong>威力 ×2.45 ／ 防壁50%貫通</strong>");
+    else if (c.power > 0) lines.push(`威力倍率：<strong>×${c.power}</strong>（${em.icon}${em.name}属性）`);
+    if (c.type === "break") lines.push(`防壁特効：<strong>×${c.breakMult || 2.4}</strong>（防壁破壊で相手攻撃-35%）`);
     if (c.shield > 0) lines.push(`防壁付与：<strong>+${Math.round(c.shield * (Number(me.scalePct || 100) / 100)).toLocaleString()}</strong>`);
     if (c.heal > 0) lines.push(`小隊HP回復：<strong>+${Math.round(c.heal * (Number(me.scalePct || 100) / 100)).toLocaleString()}</strong>`);
     if (c.buff > 0) lines.push(`次撃バフ：<strong>+${Math.round(c.buff * 100)}%</strong>`);
     if (c.apGain > 0) lines.push(`AP供給：<strong>+${c.apGain}</strong>`);
 
-    box.innerHTML = `
-      <div class="top-row" style="margin-bottom:8px;">
+    const rarCol = isUr ? "linear-gradient(135deg,#9333ea,#ec4899)" : "#334155";
+
+    openPvpShadowModal(`
+      <div class="top-row" style="margin-bottom:9px;">
         <strong style="font-size:14.5px;">🃏 カード詳細（対戦中）</strong>
-        <button class="btn-xs" onclick="document.getElementById('modal-pvp-inspect').classList.remove('active')">閉じる ✕</button>
+        <button class="btn" data-close-btn="1">閉じる ✕</button>
       </div>
-      <div class="card" style="padding:10px; border:1.5px solid #facc15; background:var(--surface-sub);">
-        <div class="top-row" style="margin-bottom:5px;">
-          <strong style="font-size:14px;">${c.icon} ${esc(c.name)}</strong>
-          <span class="tag" style="background:#facc15; color:#111; font-weight:900;">AP ${c.cost}</span>
+      <div class="card" style="border-color:${isUr ? "#ec4899" : "#facc15"};">
+        <div class="top-row" style="margin-bottom:6px;">
+          <strong style="font-size:14px;">${c.icon || "🃏"} ${esc(c.name)}</strong>
+          <span class="tag" style="background:#facc15; color:#111; font-weight:900;">AP ${Number(c.cost || 0)}</span>
         </div>
-        <div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:7px; font-size:10px;">
+        <div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:8px;">
+          ${c.rarity ? `<span class="tag" style="background:${rarCol}; color:#fff;">${esc(c.rarity)}</span>` : ""}
           <span class="tag">${typeLabel}</span>
           <span class="tag">${em.icon} ${em.name}属性</span>
           <span class="tag">${esc(c.owner || "戦術札")}</span>
         </div>
-        <div style="font-size:11px; line-height:1.6;">
+        ${descText ? `<div class="muted" style="font-size:11px; line-height:1.5; margin-bottom:8px;">${esc(descText)}</div>` : ""}
+        <div style="font-size:11.5px; line-height:1.65;">
           ${lines.map(l => `<div>・${l}</div>`).join("")}
         </div>
       </div>
-    `;
-    modal.classList.add("active");
-    playSfx?.("tap");
+    `, true);
   }
-
-  function closePvpInspectModalSafe() {
-    const modal = document.getElementById("modal-pvp-inspect");
-    if (!modal) return;
-    modal.classList.remove("active");
-    modal.style.removeProperty("display");
-  }
-  window.pvpCloseInspectModal = closePvpInspectModalSafe;
 
   function openPvpCardDetail(cardId) {
     try {
@@ -1677,8 +1758,7 @@
 
       const isUr = !!(base.isUr || String(base.rarity || "").toUpperCase() === "UR" || /【極】/.test(base.name || ""));
       const rarity = isUr ? "UR" : String(base.rarity || "R").toUpperCase();
-      const rawType = String(base.type || "attack");
-      const pvType = rawType === "guard" ? "defense" : (rawType === "buff" || rawType === "heal" ? "support" : (rawType === "break" ? "break" : "attack"));
+      const pvType = detectCardType(base);
       const lv = Math.max(1, Number(scaled.level || scaled.cardLv || window.MF_CARDS?.getCardLevel?.(cardId) || 1));
       const baseHpRef = typeof BASE_HP === "number" && BASE_HP > 0 ? BASE_HP : 8000;
 
@@ -1689,7 +1769,7 @@
         summary: scaled.summary || base.summary || "",
         rarity,
         type: pvType,
-        elem: base.element || "fire",
+        elem: normalizeCardElement(base, "fire"),
         cost: Number(base.cost ?? 1),
         lv,
         power: Number(scaled.power || 0),
@@ -1699,17 +1779,6 @@
         buff: scaled.nextAtkMult > 1 ? Number((Number(scaled.nextAtkMult) - 1).toFixed(2)) : 0,
         apGain: Number(scaled.apGain || 0)
       };
-
-      const modal = ensureInspectModal();
-      const box = document.getElementById("modal-pvp-inspect-box");
-      if (!modal || !box) return;
-
-      if (!modal.dataset.pvpBgCloseBound) {
-        modal.dataset.pvpBgCloseBound = "1";
-        modal.addEventListener("click", (e) => {
-          if (e.target === modal) closePvpInspectModalSafe();
-        });
-      }
 
       const map = getPvpTacticMap();
       const cnt = Number(map[cardId] || 0);
@@ -1731,26 +1800,25 @@
         : (pv.rarity === "SSR" ? "linear-gradient(135deg,#f59e0b,#ef4444)"
         : (pv.rarity === "SR" ? "#3b82f6" : "#10b981"));
 
-      box.innerHTML = `
+      openPvpShadowModal(`
         <div class="top-row" style="margin-bottom:8px;">
           <strong style="font-size:14.5px;">🃏 戦術カード詳細</strong>
-          <button class="btn-xs" onclick="pvpCloseInspectModal()">閉じる ✕</button>
+          <button class="btn" data-close-btn="1">閉じる ✕</button>
         </div>
 
-        <div class="card" style="padding:10px; margin-bottom:9px; border:1.5px solid #38bdf8; background:var(--surface-sub);">
-          <div class="top-row" style="gap:6px; margin-bottom:5px;">
+        <div class="card" style="margin-bottom:9px; border-color:${isUr ? "#ec4899" : "#38bdf8"};">
+          <div class="top-row" style="gap:6px; margin-bottom:6px;">
             <strong style="font-size:14px;">${pv.icon} ${esc(pv.name)}</strong>
             <span class="tag" style="background:${rarCol}; color:#fff; font-weight:900; flex-shrink:0;">${pv.rarity}</span>
           </div>
-          <div style="display:flex; gap:6px; flex-wrap:wrap; font-size:10.5px; margin-bottom:7px;">
+          <div style="display:flex; gap:5px; flex-wrap:wrap; margin-bottom:7px;">
             <span class="tag">${typeLabel}</span>
             <span class="tag">${em.icon} ${em.name}属性</span>
             <span class="tag">⚡ AP ${pv.cost}</span>
             <span class="tag">Lv.${pv.lv}</span>
           </div>
-          ${pv.desc ? `<div style="font-size:11px; color:var(--muted); line-height:1.5; margin-bottom:8px;">${esc(pv.desc)}</div>` : ""}
-
-          <div style="padding:8px 9px; border-radius:8px; background:var(--surface); border:1px solid var(--border); font-size:11px; line-height:1.55;">
+          ${pv.desc ? `<div class="muted" style="font-size:11px; line-height:1.5; margin-bottom:8px;">${esc(pv.desc)}</div>` : ""}
+          <div style="padding:8px 9px; border-radius:8px; background:var(--surface, #ffffff); border:1px solid var(--border, #cbd5e1); font-size:11px; line-height:1.6;">
             <div style="font-size:10.5px; font-weight:900; color:#0284c7; margin-bottom:3px;">⚔️ オンライン対戦時の性能（100%基準）</div>
             ${pvpEffects.map(e => `<div>・${e}</div>`).join("")}
           </div>
@@ -1758,28 +1826,29 @@
 
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:11.5px; margin-bottom:8px;">
           <span>対戦デッキ採用：<strong>${cnt} / ${maxC}枚</strong></span>
-          <span style="color:var(--muted);">全体：${total} / ${PVP_REQ_TACTICS}枚</span>
+          <span class="muted">全体：${total} / ${PVP_REQ_TACTICS}枚</span>
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:7px;">
-          <button class="btn-xs" style="padding:9px; font-size:12px;" ${cnt <= 0 ? "disabled" : ""} onclick="pvpAdjustCardInDeck('${escAttr(cardId)}', -1); setTimeout(() => pvpOpenCardDetail('${escAttr(cardId)}'), 0);">
-            － 1枚外す
-          </button>
-          <button class="btn-xs btn-primary" style="padding:9px; font-size:12px;" ${cnt >= maxC || total >= PVP_REQ_TACTICS ? "disabled" : ""} onclick="pvpAdjustCardInDeck('${escAttr(cardId)}', 1); setTimeout(() => pvpOpenCardDetail('${escAttr(cardId)}'), 0);">
-            ＋ 1枚採用する
-          </button>
+          <button id="pvp-sh-sub" class="btn" style="padding:9px;" ${cnt <= 0 ? "disabled" : ""}>－ 1枚外す</button>
+          <button id="pvp-sh-add" class="btn btn-primary" style="padding:9px;" ${cnt >= maxC || total >= PVP_REQ_TACTICS ? "disabled" : ""}>＋ 1枚採用する</button>
         </div>
-      `;
-
-      modal.style.removeProperty("display");
-      modal.style.zIndex = "99999";
-      modal.classList.add("active");
-      playSfx?.("tap");
-    } catch (err) {
+      `, false, (sr) => {
+        sr.getElementById("pvp-sh-sub")?.addEventListener("click", () => {
+          pvpAdjustCardInDeck(cardId, -1);
+          openPvpCardDetail(cardId);
+        });
+        sr.getElementById("pvp-sh-add")?.addEventListener("click", () => {
+          pvpAdjustCardInDeck(cardId, 1);
+          openPvpCardDetail(cardId);
+        });
+      });
+    } catch (_) {
       closePvpInspectModalSafe();
       showToast?.("⚠️ カード詳細の表示でエラーが発生しました");
     }
   }
+
 
 
   function openPvpCharDetail(charId) {
