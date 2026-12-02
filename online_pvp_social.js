@@ -2369,7 +2369,8 @@
     return { mult: 1.25 + bonusReact, log: "⚡【元素反応】", bonusDmg: 0 };
   }
 
-    function resolveSimultaneousTurn(room, hostMove, guestMove) {
+  function resolveSimultaneousTurn(room, hostMove, guestMove) {
+    if (window.MF_PVP_CORE?.resolveTurn) return window.MF_PVP_CORE.resolveTurn(room, hostMove, guestMove, { getResonanceDef, getResonanceMatchup, checkElementReaction });
     const H = JSON.parse(JSON.stringify(room.hostState));
     const G = JSON.parse(JSON.stringify(room.guestState));
     const rng = makeRng(`${room.roomId}_T${room.turn}`);
