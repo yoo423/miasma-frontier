@@ -1,15 +1,16 @@
 // =========================================================
-// 🌟 オンライン対戦 拡張パック（pvp_arena_plus.js）
-//   1. ガイド完全版（元素反応6種・リーダー一覧・24枚黄金比）＆ 戦況早見表
-//   2. 手札の元素反応リアルタイムプレビュー
-//   3. 対戦デッキ3枠スロット保存＆名前変更
-//   4. 対戦中ワンタップ定型スタンプ（Firebase同期＆AI返信）
-//   5. 試合終了時のバトル統計 ＆ MVPカード表彰
-//   6. 連勝オーラ（ロビー＆VS演出）＆ 対人デイリー報酬
+// 🌟 オンライン対戦 拡張パック v2（pvp_arena_plus.js）
+//   1. ガイド完全版（未登場キャラ非表示・ロビーボタン統一）＆ 戦況早見表
+//   2. 隊員詳細の固有カード3枚を実データ表示 ＆ 隊員画面へのパッシブ表示
+//   3. 手札の元素反応リアルタイムプレビュー
+//   4. 対戦デッキ3枠スロット保存＆名前変更
+//   5. 対戦中ワンタップ定型スタンプ（Firebase同期＆AI返信）
+//   6. 試合終了時のバトル統計 ＆ MVPカード表彰
+//   7. 連勝オーラ（ロビー＆VS演出）＆ 対人デイリー報酬
 // =========================================================
 (function installPvpArenaPlus() {
-  if (window._mfPvpArenaPlusLoaded) return;
-  window._mfPvpArenaPlusLoaded = true;
+  if (window._mfPvpArenaPlusV2Loaded) return;
+  window._mfPvpArenaPlusV2Loaded = true;
 
   const LS_CACHED_URL = "mf_dot_firebase_url_v1";
   const LS_PVP_BGM_MUTE = "mf_pvp_bgm_muted_v1";
@@ -32,6 +33,27 @@
     "🪨": "earth"
   };
 
+  const ELEM_META = {
+    fire:  { icon: "🔥", name: "炎" },
+    ice:   { icon: "❄️", name: "氷" },
+    water: { icon: "💧", name: "水" },
+    bolt:  { icon: "⚡", name: "雷" },
+    wind:  { icon: "🌪️", name: "風" },
+    earth: { icon: "🪨", name: "岩" },
+    arc:   { icon: "✨", name: "煌" }
+  };
+
+  // 限定キャラの登場順（未登場キャラを一覧に出さないための参照用）
+  const LIMITED_RELEASE_ORDER = [
+    { id: "mikoto",   label: "ミコト",       unlockMonthIdx: 0 }, // 11〜12月
+    { id: "celestia", label: "セレスティア", unlockMonthIdx: 1 }, // 1月
+    { id: "sylphy",   label: "シルフィ",     unlockMonthIdx: 2 }, // 2月
+    { id: "serina",   label: "セリナ",       unlockMonthIdx: 3 }, // 3月
+    { id: "lily",     label: "リリー",       unlockMonthIdx: 4 }, // 4月
+    { id: "marina",   label: "マリーナ",     unlockMonthIdx: 5 }, // 5月
+    { id: "iris",     label: "アイリス",     unlockMonthIdx: 6 }  // 6月
+  ];
+
   let trackedRoomId = "";
   let stampPollTimer = null;
   let lastSeenStampTs = 0;
@@ -39,7 +61,6 @@
   let stampDrawerOpen = false;
   let uiBusy = false;
 
-  // バトル統計トラッカー
   let matchStats = createEmptyStats();
   let lastCountedSnapKey = "";
   let dailyMarkedRoomKey = "";
@@ -53,7 +74,7 @@
       firstStrikes: 0,
       chain3: 0,
       guardBreaks: 0,
-      cardScores: {} // { cardName: { icon, dmg, shield, heal, uses, score } }
+      cardScores: {}
     };
   }
 
@@ -106,6 +127,44 @@
     }
   }
 
+  function getLeaderPassiveSafe(charId) {
+    if (window.MF_PVP_CORE?.getLeaderPassive) {
+      return window.MF_PVP_CORE.getLeaderPassive(charId);
+    }
+    return { icon: "⚔️", name: "強襲の指揮", desc: "3連チェイン3枚目の威力+12%" };
+  }
+
+  // 現在登場済みの限定キャラだけを返す（未登場キャラを完全除外）
+  function getReleasedLimitedIds() {
+    const chars = window.MF_DATA?.CHARACTERS || {};
+    const owned = new Set(Array.isArray(state?.ownedChars) ? state.ownedChars : []);
+    const activeSet = new Set();
+
+    try {
+      if (typeof goGetScheduleInfo === "function") {
+        const sc = goGetScheduleInfo();
+        if (sc?.puId) activeSet.add(sc.puId);
+        if (sc?.rerunActive && sc?.rerunId) activeSet.add(sc.rerunId);
+      }
+    } catch (_) {}
+
+    // 現在月（11〜12月=0, 1月=1, 2月=2...）
+    let curMonth = new Date().getMonth() + 1;
+    try {
+      if (typeof goTodayInfo === "function") curMonth = goTodayInfo().month || curMonth;
+    } catch (_) {}
+    const monthProgressIdx = (curMonth === 11 || curMonth === 12) ? 0 : Math.min(6, curMonth);
+
+    return LIMITED_RELEASE_ORDER
+      .filter(entry => {
+        if (!chars[entry.id]) return false;
+        if (owned.has(entry.id)) return true;
+        if (activeSet.has(entry.id)) return true;
+        return entry.unlockMonthIdx <= monthProgressIdx;
+      })
+      .map(entry => entry.id);
+  }
+
   function playLightSfx(kind = "stamp") {
     if (localStorage.getItem(LS_PVP_BGM_MUTE) === "1") return;
     try {
@@ -152,79 +211,53 @@
         50% { box-shadow: 0 0 22px rgba(250,204,21,0.95); }
       }
       .pvp-react-badge {
-        position: absolute;
-        left: 4px;
-        right: 4px;
-        top: 24px;
-        z-index: 6;
-        text-align: center;
-        font-size: 9px;
-        font-weight: 900;
-        color: #111827;
+        position: absolute; left: 4px; right: 4px; top: 24px; z-index: 6;
+        text-align: center; font-size: 9px; font-weight: 900; color: #111827;
         background: linear-gradient(90deg, #fde047, #fb923c);
-        border: 1px solid #fff;
-        border-radius: 999px;
-        padding: 1px 4px;
-        pointer-events: none;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        border: 1px solid #fff; border-radius: 999px; padding: 1px 4px;
+        pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
         animation: pvpReactGlow 1.2s ease-in-out infinite;
       }
       #pvp-stamp-drawer {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 5px;
-        background: #141728;
-        border: 1.5px solid #facc15;
-        border-radius: 10px;
-        padding: 7px;
-        margin-bottom: 7px;
+        display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px;
+        background: #141728; border: 1.5px solid #facc15; border-radius: 10px;
+        padding: 7px; margin-bottom: 7px;
       }
       .pvp-stamp-choice {
-        background: #1e243b;
-        color: #f8fafc;
-        border: 1px solid #475569;
-        border-radius: 8px;
-        padding: 6px 4px;
-        font-size: 10.5px;
-        font-weight: 900;
-        cursor: pointer;
-        text-align: center;
+        background: #1e243b; color: #f8fafc; border: 1px solid #475569;
+        border-radius: 8px; padding: 6px 4px; font-size: 10.5px; font-weight: 900;
+        cursor: pointer; text-align: center;
       }
       .pvp-stamp-choice:active { transform: scale(0.96); }
       .pvp-stamp-toast {
-        position: fixed;
-        left: 50%;
-        z-index: 2450;
-        pointer-events: none;
-        padding: 8px 16px;
-        border-radius: 999px;
-        font-size: 13px;
-        font-weight: 900;
-        color: #fff;
-        white-space: nowrap;
-        box-shadow: 0 8px 24px rgba(0,0,0,0.65);
+        position: fixed; left: 50%; z-index: 2450; pointer-events: none;
+        padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 900;
+        color: #fff; white-space: nowrap; box-shadow: 0 8px 24px rgba(0,0,0,0.65);
         animation: pvpStampPop 2.4s cubic-bezier(0.16,1,0.3,1) forwards;
       }
       .pvp-streak-pill {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        padding: 2px 10px;
-        border-radius: 999px;
+        display: inline-flex; align-items: center; gap: 4px;
+        padding: 2px 10px; border-radius: 999px;
         background: linear-gradient(90deg, #ea580c, #f59e0b, #fde047);
-        color: #111827;
-        font-size: 10.5px;
-        font-weight: 900;
+        color: #111827; font-size: 10.5px; font-weight: 900;
         animation: pvpStreakFlame 1.5s ease-in-out infinite;
+      }
+      .pvp-unit-passive-box {
+        margin: 8px 0;
+        padding: 8px 10px;
+        border-radius: 10px;
+        border: 1.5px solid #f59e0b;
+        background: linear-gradient(135deg, rgba(245,158,11,0.14), rgba(15,23,42,0.08));
+        text-align: left;
+        font-size: 11px;
+        line-height: 1.5;
       }
     `;
     document.head.appendChild(st);
   }
 
   // =========================================================
-  // 1. 📖 ガイド完全版（4タブ：基本・勝つコツ・元素＆リーダー一覧・育成＆黄金比）
+  // 1. 📖 ガイド完全版（4タブ・未登場キャラ除外・ロビーボタン完全統一）
   // =========================================================
   function ensureGuideHost() {
     let host = document.getElementById("pvp-guide-shadow-host");
@@ -244,6 +277,14 @@
     let activeTab = initialTab;
 
     const render = () => {
+      const chars = window.MF_DATA?.CHARACTERS || {};
+      const releasedLimitedIds = getReleasedLimitedIds();
+      const limitedRowsHtml = releasedLimitedIds.map(id => {
+        const ch = chars[id];
+        const lp = getLeaderPassiveSafe(id);
+        return `<tr><td>${lp.icon} ${esc(ch?.name || id)}</td><td>${esc(lp.desc)}</td></tr>`;
+      }).join("");
+
       const contentMap = {
         basic: `
           <div class="sec" style="border-color:#38bdf8;">
@@ -302,18 +343,13 @@
             <h4>👑 リーダーパッシブ一覧（1枠目で発動）</h4>
             <table>
               <tr><th>リーダー</th><th>パッシブ効果</th></tr>
-              <tr><td>❄️ ミコト</td><td>開幕防壁+900 ＆ 相手に氷付着</td></tr>
-              <tr><td>🌟 セレスティア</td><td>開幕EX+18% ＆ 全攻撃防御8%貫通</td></tr>
-              <tr><td>🌪️ シルフィ</td><td>開幕AP+1 ＆ 1T目手札+1枚</td></tr>
-              <tr><td>💚 セリナ</td><td>毎ターン終了時HP+450 ＆ EX+6%</td></tr>
-              <tr><td>🛡️ リリー</td><td>開幕防壁+1200 ＆ 防壁維持率85%</td></tr>
-              <tr><td>💧 マリーナ</td><td>開幕相手に水付着 ＆ 崩し威力+15%</td></tr>
-              <tr><td>⚡ アイリス</td><td>3連チェイン3枚目の威力さらに+15%</td></tr>
+              ${limitedRowsHtml}
               <tr><td>⚔️ 通常・攻撃系</td><td>3連チェイン3枚目の威力+12%</td></tr>
               <tr><td>💥 通常・崩し系</td><td>崩し威力+15% ＆ 破壊時EX+8%</td></tr>
               <tr><td>🛡️ 通常・防御系</td><td>開幕防壁+700 ＆ ジャストガード+30%</td></tr>
               <tr><td>✨ 通常・支援系</td><td>回復効果+12% ＆ 毎ターンEX+5%</td></tr>
             </table>
+            <p style="margin-top:6px; color:#94a3b8; font-size:10px;">※今後登場する限定隊員の固有パッシブは登場後に自動追加されます。各隊員のパッシブは隊員画面でも確認できます。</p>
           </div>
         `,
         build: `
@@ -389,8 +425,339 @@
     playSfx?.("switch");
   }
 
+  // アリーナメイン画面の「📖 ルール・コツ」ボタンも確実に新4タブ版へ差し替える
+  function syncLobbyGuideButton(container) {
+    if (!container || container.querySelector(".pvp-arena-shell")) return;
+    const btn = container.querySelector("#pvp-arena-guide-btn");
+    if (btn && btn.dataset.plusGuideBound !== "1") {
+      btn.dataset.plusGuideBound = "1";
+      btn.onclick = (e) => {
+        e?.stopPropagation?.();
+        openEnhancedPvpGuide("basic");
+      };
+    }
+  }
+
+  // =========================================================
+  // 2. 👤 アリーナ隊員詳細モーダルを「本物の固有カード3枚＋リーダーパッシブ＋育成」へ完全刷新
+  // =========================================================
+  function ensureCharDetailShadowHost() {
+    let host = document.getElementById("pvp-chardet-shadow-host");
+    if (!host) {
+      host = document.createElement("div");
+      host.id = "pvp-chardet-shadow-host";
+      host.style.cssText = "position:fixed; inset:0; z-index:99999; display:none;";
+      host.attachShadow({ mode: "open" });
+      document.body.appendChild(host);
+    }
+    return host;
+  }
+
+  function resolveCharImgSafe(cid) {
+    if (window.MF_SYNC_CHAR_IMG?.resolve) {
+      const s = window.MF_SYNC_CHAR_IMG.resolve(cid);
+      if (s) return s;
+    }
+    const ch = window.MF_DATA?.CHARACTERS?.[cid];
+    if (ch?.image) return ch.image;
+    const base = cid === "protagonist" ? "assets/protagonist_m_cool" : `assets/${cid}`;
+    if (window.MF_RESOLVED_IMG_SRC?.[base]) return window.MF_RESOLVED_IMG_SRC[base];
+    return `${base}.jpg?v=${window.MF_IMG_VER || "536"}`;
+  }
+
+  function openRealPvpCharDetail(charId) {
+    const ch = (typeof getCharProfile === "function" ? getCharProfile(charId) : null)
+      || window.MF_DATA?.CHARACTERS?.[charId];
+    if (!ch) return;
+
+    const party = Array.isArray(state?.onlinePvp?.pvpParty) ? state.onlinePvp.pvpParty : [];
+    const inParty = party.includes(charId);
+    const isLeader = party[0] === charId;
+    const growth = window.MF_PVP_CORE?.getCharGrowthInfo
+      ? window.MF_PVP_CORE.getCharGrowthInfo(charId, "standard")
+      : { lv: Number(state?.charLevels?.[charId] || 1), dupe: Number(state?.charDupes?.[charId] || 0), bondLv: 1, growthMult: 1, awakenings: [] };
+    const lp = getLeaderPassiveSafe(charId);
+    const pwr = typeof window.calcCharPower === "function" ? Math.round(Number(window.calcCharPower(charId) || 0)) : 0;
+    const elKey = String(ch.element || "fire").toLowerCase();
+    const em = ELEM_META[elKey] || ELEM_META.fire;
+
+    // 各キャラ本来の固有カード3枚を取得（全員同じテンプレにしない！）
+    let nativeCards = [];
+    try {
+      if (typeof window.MF_CARDS?.getCharCards === "function") {
+        nativeCards = window.MF_CARDS.getCharCards(charId) || [];
+      }
+    } catch (_) {}
+
+    const pvpCards = nativeCards.slice(0, 3).map((nc, idx) => {
+      if (window.MF_PVP_CORE?.convertCardToPvpFormat) {
+        return {
+          raw: nc,
+          pvp: window.MF_PVP_CORE.convertCardToPvpFormat(nc, {
+            isCharCard: true,
+            charId,
+            ownerName: ch.name || charId,
+            growth,
+            ruleMode: "standard",
+            fallbackElem: elKey,
+            uidSuffix: `det_${idx}`
+          })
+        };
+      }
+      return { raw: nc, pvp: nc };
+    });
+
+    const typeLabel = t => t === "break" ? "💥 崩し" : (t === "defense" || t === "guard" ? "🛡️ 防御" : (t === "support" || t === "buff" || t === "heal" ? "💚 支援" : "⚔️ 攻撃"));
+
+    const cardsHtml = pvpCards.length > 0 ? pvpCards.map(({ raw, pvp }) => {
+      const cEm = ELEM_META[pvp.element] || em;
+      const effParts = [];
+      if (pvp.power > 0) effParts.push(`威力×${pvp.power}`);
+      if (pvp.type === "break") effParts.push(`防壁特効×${pvp.breakMult || 2.4}`);
+      if (pvp.shield > 0) effParts.push(`防壁+${Number(pvp.shield).toLocaleString()}`);
+      if (pvp.heal > 0) effParts.push(`回復+${Number(pvp.heal).toLocaleString()}`);
+      if (pvp.buff > 0) effParts.push(`次撃+${Math.round(pvp.buff * 100)}%`);
+      if (pvp.apGain > 0) effParts.push(`AP+${pvp.apGain}`);
+      if (pvp.draw > 0) effParts.push(`${pvp.draw}ドロー`);
+      const bonusStr = Array.isArray(pvp.bonusTags) && pvp.bonusTags.length > 0
+        ? `<div style="margin-top:3px; font-size:9.5px; color:#facc15; font-weight:900;">✨ 育成覚醒：${pvp.bonusTags.map(esc).join(" ／ ")}</div>`
+        : "";
+
+      return `
+        <div class="card-row">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:3px;">
+            <strong style="font-size:12px; color:#f8fafc;">${raw.icon || pvp.icon || "🃏"} ${esc(raw.name || pvp.name)}</strong>
+            <span class="pill" style="background:#facc15; color:#111; border-color:#fde047;">AP ${Number(pvp.cost ?? raw.cost ?? 1)}</span>
+          </div>
+          <div style="display:flex; gap:4px; flex-wrap:wrap; margin-bottom:4px;">
+            <span class="pill">${typeLabel(pvp.type)}</span>
+            <span class="pill">${cEm.icon} ${cEm.name}属性</span>
+          </div>
+          ${raw.summary ? `<div style="font-size:10.5px; color:#38bdf8; font-weight:900;">${esc(raw.summary)}</div>` : ""}
+          ${raw.desc ? `<div style="font-size:10px; color:#cbd5e1; line-height:1.45; margin-top:2px;">${esc(raw.desc)}</div>` : ""}
+          ${effParts.length ? `<div style="font-size:10px; color:#fde68a; margin-top:3px; font-weight:800;">⚔️ 対人戦性能：${effParts.join(" ／ ")}</div>` : ""}
+          ${bonusStr}
+        </div>
+      `;
+    }).join("") : `<div style="font-size:11px; color:#94a3b8;">固有カード情報が見つかりませんでした</div>`;
+
+    const imgUrl = resolveCharImgSafe(charId);
+    const stars = "★".repeat(growth.dupe) + "☆".repeat(Math.max(0, 5 - growth.dupe));
+
+    const host = ensureCharDetailShadowHost();
+    const sr = host.shadowRoot;
+    sr.innerHTML = `
+      <style>
+        .ov { position:fixed; inset:0; background:rgba(2,6,23,0.78); display:flex; align-items:center; justify-content:center; padding:12px; box-sizing:border-box; }
+        .box { width:100%; max-width:440px; max-height:88dvh; overflow-y:auto; background:#0f172a; color:#f8fafc; border:2px solid #facc15; border-radius:14px; padding:13px; box-sizing:border-box; text-align:left; font-family:inherit; box-shadow:0 14px 36px rgba(0,0,0,0.68); }
+        .top { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:9px; }
+        .pill { display:inline-block; padding:1px 7px; border-radius:999px; font-size:10px; font-weight:900; background:#1e293b; border:1px solid #475569; color:#e2e8f0; }
+        .sec { background:#141a2e; border:1.5px solid #334155; border-radius:10px; padding:9px 10px; margin-bottom:9px; }
+        .card-row { background:#192038; border:1px solid #334155; border-radius:9px; padding:8px 9px; margin-bottom:6px; }
+        .btn { background:#1e293b; color:#f8fafc; border:1.5px solid #facc15; border-radius:9px; padding:6px 10px; font-size:11.5px; font-weight:900; cursor:pointer; }
+        .btn-go { background:linear-gradient(135deg,#10b981,#059669); border-color:#34d399; color:#fff; width:100%; padding:10px; font-size:12.5px; }
+      </style>
+      <div class="ov" id="cd-ov">
+        <div class="box" id="cd-box">
+          <div class="top">
+            <strong style="font-size:14.5px; color:#fde047;">👤 隊員詳細（固有カード・パッシブ）</strong>
+            <button class="btn" id="cd-close">閉じる ✕</button>
+          </div>
+
+          <div style="display:flex; gap:10px; align-items:center; margin-bottom:10px;">
+            <div style="width:84px; height:104px; border-radius:10px; overflow:hidden; border:2px solid #facc15; background:#1e293b; flex-shrink:0; display:flex; align-items:center; justify-content:center;">
+              <img src="${esc(imgUrl)}" alt="" style="width:100%; height:100%; object-fit:cover; object-position:top center;" onerror="this.style.display='none';" />
+            </div>
+            <div style="flex:1; min-width:0;">
+              <div style="font-size:16px; font-weight:900; margin-bottom:4px;">${esc(ch.name || charId)}</div>
+              <div style="display:flex; gap:4px; flex-wrap:wrap; margin-bottom:5px;">
+                <span class="pill">${em.icon} ${em.name}属性</span>
+                <span class="pill">Lv.${growth.lv}</span>
+                <span class="pill" style="color:#facc15;">${stars}</span>
+                <span class="pill" style="color:#f472b6;">💕絆${growth.bondLv}</span>
+                ${pwr > 0 ? `<span class="pill">戦力 ${pwr.toLocaleString()}</span>` : ""}
+              </div>
+              <div style="font-size:10.5px; color:#cbd5e1; line-height:1.45;">
+                ${esc(ch.role || ch.title || ch.desc || "第7クリアラー小隊の隊員")}
+              </div>
+            </div>
+          </div>
+
+          <div class="sec" style="border-color:#f59e0b; background:linear-gradient(135deg, rgba(245,158,11,0.16), rgba(15,23,42,0.85));">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+              <strong style="font-size:12px; color:#fde047;">👑 対人リーダーパッシブ（1枠目配置時）</strong>
+              ${isLeader ? `<span class="pill" style="background:#10b981; color:#fff; border-color:#34d399;">発動中</span>` : ""}
+            </div>
+            <div style="font-size:12.5px; font-weight:900; color:#fff; margin-bottom:2px;">${lp.icon} ${esc(lp.name)}</div>
+            <div style="font-size:11px; color:#fef08a;">${esc(lp.desc)}</div>
+            ${growth.awakenings?.length ? `<div style="font-size:10px; color:#7dd3fc; margin-top:5px; font-weight:800;">💪 現在の育成覚醒：${growth.awakenings.map(esc).join(" ／ ")}</div>` : `<div style="font-size:10px; color:#94a3b8; margin-top:5px;">※3凸・完凸・絆Lv5で追加の対戦覚醒が解放されます</div>`}
+          </div>
+
+          <div style="font-size:12px; font-weight:900; color:#fde047; margin-bottom:6px;">
+            🃏 この隊員の固有カード（3枚）
+          </div>
+          ${cardsHtml}
+
+          <button class="btn ${inParty ? "" : "btn-go"}" id="cd-toggle" style="width:100%; padding:10px; margin-top:4px;">
+            ${inParty ? "対戦小隊から外す" : "✅ 対戦小隊に編成する"}
+          </button>
+        </div>
+      </div>
+    `;
+
+    sr.getElementById("cd-ov")?.addEventListener("click", (e) => {
+      if (e.target.id === "cd-ov") host.style.display = "none";
+    });
+    sr.getElementById("cd-box")?.addEventListener("click", e => e.stopPropagation());
+    sr.getElementById("cd-close")?.addEventListener("click", () => { host.style.display = "none"; });
+    sr.getElementById("cd-toggle")?.addEventListener("click", () => {
+      window.pvpTogglePartyChar?.(charId);
+      openRealPvpCharDetail(charId);
+    });
+
+    host.style.display = "block";
+    playSfx?.("tap");
+  }
+
+  // =========================================================
+  // 3. 👑 隊員画面（通常編成・育成・詳細モーダル・アリーナ小隊タブ）へパッシブを表示
+  // =========================================================
+  function findCharByTextInElement(el) {
+    const chars = Object.values(window.MF_DATA?.CHARACTERS || {});
+    if (!chars.length || !el) return null;
+
+    // 1. まず見出し・太字テキストから完全一致を探す
+    const headings = Array.from(el.querySelectorAll("h2, h3, h4, strong, .char-name, .unit-name"));
+    for (const h of headings) {
+      const txt = (h.textContent || "").trim();
+      if (!txt || txt.length > 26) continue;
+      const exact = chars.find(c => c.name && (txt === c.name || txt.endsWith(` ${c.name}`) || txt.includes(`『${c.name}』`)));
+      if (exact) return exact;
+    }
+
+    // 2. ボタンの onclick 属性にあるキャラID（例：('mikoto')）から特定
+    const btns = Array.from(el.querySelectorAll("[onclick]"));
+    for (const b of btns) {
+      const oc = b.getAttribute("onclick") || "";
+      for (const c of chars) {
+        if (oc.includes(`'${c.id}'`) || oc.includes(`"${c.id}"`)) return c;
+      }
+    }
+    return null;
+  }
+
+  function buildPassiveBannerHtml(ch, badgeText = "") {
+    const lp = getLeaderPassiveSafe(ch.id);
+    const growth = window.MF_PVP_CORE?.getCharGrowthInfo
+      ? window.MF_PVP_CORE.getCharGrowthInfo(ch.id, "standard")
+      : null;
+    const awakeHtml = growth?.awakenings?.length
+      ? `<div style="font-size:10px; color:#0284c7; font-weight:800; margin-top:2px;">💪 対戦覚醒：${growth.awakenings.map(esc).join(" ／ ")}</div>`
+      : "";
+    return `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:2px;">
+        <strong style="color:#d97706; font-size:11.5px;">👑 対人リーダーパッシブ（1枠目配置時）</strong>
+        ${badgeText ? `<span class="tag" style="background:#10b981; color:#fff; font-size:9.5px; font-weight:900;">${esc(badgeText)}</span>` : ""}
+      </div>
+      <div><strong>${lp.icon} ${esc(lp.name)}</strong>：${esc(lp.desc)}</div>
+      ${awakeHtml}
+    `;
+  }
+
+  function injectPassiveIntoUnitScreens() {
+    const chars = window.MF_DATA?.CHARACTERS || {};
+
+    // A. アリーナの「👥 対戦小隊」タブ各隊員行へパッシブ1行追記
+    const pvpBox = document.getElementById("mf-online-pvp-container") || document.getElementById("view-online-pvp");
+    if (pvpBox && !pvpBox.querySelector(".pvp-arena-shell") && (pvpBox.textContent || "").includes("隊員名をタップで詳細表示")) {
+      const pvpParty = Array.isArray(state?.onlinePvp?.pvpParty) ? state.onlinePvp.pvpParty : [];
+      pvpBox.querySelectorAll("[onclick*='pvpOpenCharDetail']").forEach(row => {
+        if (row.querySelector(".pvp-plus-row-passive")) return;
+        const m = (row.getAttribute("onclick") || "").match(/pvpOpenCharDetail\(\s*['"]([^'"]+)['"]\s*\)/);
+        if (!m || !m[1]) return;
+        const cid = m[1];
+        const lp = getLeaderPassiveSafe(cid);
+        const isLead = pvpParty[0] === cid;
+        const infoCol = row.querySelector("div[style*='min-width:0']");
+        if (!infoCol) return;
+        const line = document.createElement("div");
+        line.className = "pvp-plus-row-passive";
+        line.style.cssText = "font-size:9.5px; color:#d97706; font-weight:800; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;";
+        line.textContent = `${isLead ? "👑リーダー発動中：" : "リーダー時："}${lp.icon}${lp.name}（${lp.desc}）`;
+        infoCol.appendChild(line);
+      });
+    }
+
+    // B. 通常画面の「隊員詳細モーダル」（#modal-char-detail 等）へ対人リーダーパッシブを自動挿入
+    const activeModals = Array.from(document.querySelectorAll(".modal-overlay.active, .modal.active"));
+    activeModals.forEach(modal => {
+      if (modal.id === "modal-player-idcard" || modal.id === "modal-go-lineup" || modal.id === "modal-go-rates") return;
+      const box = modal.querySelector(".modal-box") || modal;
+      const txt = box.textContent || "";
+      const looksLikeCharModal = txt.includes("固有スキル") || txt.includes("バトル専用カード") || txt.includes("限界突破") || txt.includes("戦技：");
+      if (!looksLikeCharModal) return;
+
+      const ch = findCharByTextInElement(box);
+      if (!ch) return;
+      const existing = box.querySelector(".pvp-unit-passive-box");
+      if (existing && existing.dataset.cid === ch.id) return;
+      existing?.remove();
+
+      const div = document.createElement("div");
+      div.className = "pvp-unit-passive-box";
+      div.dataset.cid = ch.id;
+      div.innerHTML = buildPassiveBannerHtml(ch);
+
+      const skillSec = Array.from(box.querySelectorAll("div")).find(d =>
+        d.parentElement === box && ((d.textContent || "").includes("固有スキル") || (d.textContent || "").includes("隊員スキル") || (d.textContent || "").includes("バトル専用カード"))
+      );
+      if (skillSec && skillSec.parentElement) skillSec.parentElement.insertBefore(div, skillSec);
+      else box.appendChild(div);
+    });
+
+    // C. 隊員・編成画面（#view-party / #view-growth）が表示中なら、表示中キャラ／リーダーのパッシブを表示
+    ["view-growth", "view-party"].forEach(viewId => {
+      const view = document.getElementById(viewId);
+      if (!view || !view.classList.contains("active")) return;
+
+      if (viewId === "view-party") {
+        const leadId = Array.isArray(state?.party) && state.party[0] ? state.party[0] : "";
+        const ch = chars[leadId];
+        if (!ch) return;
+        const existing = view.querySelector(".pvp-unit-passive-box");
+        if (existing && existing.dataset.cid === ch.id) return;
+        existing?.remove();
+
+        const firstCard = view.querySelector(".card") || view;
+        const div = document.createElement("div");
+        div.className = "pvp-unit-passive-box";
+        div.dataset.cid = ch.id;
+        div.innerHTML = buildPassiveBannerHtml(ch, `小隊1枠目：${ch.name}`);
+        firstCard.appendChild(div);
+      } else if (viewId === "view-growth") {
+        const txt = view.textContent || "";
+        if (!txt.includes("固有スキル") && !txt.includes("限界突破") && !txt.includes("戦力")) return;
+        const ch = findCharByTextInElement(view);
+        if (!ch) return;
+        const existing = view.querySelector(".pvp-unit-passive-box");
+        if (existing && existing.dataset.cid === ch.id) return;
+        existing?.remove();
+
+        const targetCard = Array.from(view.querySelectorAll(".card")).find(c => (c.textContent || "").includes(ch.name)) || view.querySelector(".card");
+        if (!targetCard) return;
+        const div = document.createElement("div");
+        div.className = "pvp-unit-passive-box";
+        div.dataset.cid = ch.id;
+        div.innerHTML = buildPassiveBannerHtml(ch, ch.name);
+        targetCard.appendChild(div);
+      }
+    });
+  }
+
   function hookGuideAndInspector() {
     window.pvpOpenGuideModal = openEnhancedPvpGuide;
+    window.pvpOpenCharDetail = openRealPvpCharDetail;
+
     if (window.MF_PVP_CORE) {
       window.MF_PVP_CORE.openGuideModal = openEnhancedPvpGuide;
       if (typeof window.MF_PVP_CORE.openFieldInspector === "function" && !window.MF_PVP_CORE.openFieldInspector._plusWrapped) {
@@ -428,7 +795,7 @@
   }
 
   // =========================================================
-  // 2. 📂 対戦デッキ 3枠スロット保存
+  // 4. 📂 対戦デッキ 3枠スロット保存
   // =========================================================
   function ensureDeckSlots() {
     if (typeof state === "undefined" || !state) return null;
@@ -518,7 +885,7 @@
   }
 
   // =========================================================
-  // 3. 🔥 連勝オーラ ＆ 🎁 対人デイリー報酬
+  // 5. 🔥 連勝オーラ ＆ 🎁 対人デイリー報酬
   // =========================================================
   function getDailyStatus() {
     const today = getTodayJstStr();
@@ -563,7 +930,6 @@
     if (!container || container.querySelector(".pvp-arena-shell")) return;
     if (!(container.textContent || "").includes("ランク戦（自動マッチング）")) return;
 
-    // 1. 連勝オーラバッジ（2連勝以上でランク枠に表示）
     const streak = getCurrentStreak();
     if (streak >= 2 && !container.querySelector("#pvp-plus-lobby-streak")) {
       const rpTag = Array.from(container.querySelectorAll(".tag")).find(t => /^RP\s+\d+/.test((t.textContent || "").trim()));
@@ -577,7 +943,6 @@
       }
     }
 
-    // 2. 対人デイリー報酬バー
     if (!container.querySelector("#pvp-plus-daily-bar")) {
       const rankCard = Array.from(container.querySelectorAll(".card")).find(c =>
         (c.textContent || "").includes("ランク戦（自動マッチング）")
@@ -603,7 +968,7 @@
     }
   }
 
-  function injectVsIntroStreakAura() {
+ function injectVsIntroStreakAura() {
     const ov = document.getElementById("pvp-vs-intro-overlay");
     if (!ov || ov.querySelector("#pvp-plus-vs-streak")) return;
     const streak = getCurrentStreak();
@@ -619,7 +984,7 @@
   }
 
   // =========================================================
-  // 4. ⚡ 手札の元素反応リアルタイムプレビュー
+  // 6. ⚡ 手札の元素反応リアルタイムプレビュー
   // =========================================================
   function getReactionPreviewLabel(baseElem, incomingElem) {
     if (!baseElem || !incomingElem || baseElem === incomingElem) return "";
@@ -643,22 +1008,18 @@
 
   function patchHandReactionPreviews(shell) {
     if (!shell) return;
-
-    // 1. 相手の現在付着元素を取得
     let activeAura = "";
     const auraSpan = Array.from(shell.querySelectorAll("span")).find(sp => /付着/.test(sp.textContent || ""));
     if (auraSpan) activeAura = extractElemFromText(auraSpan.textContent);
 
-    // 2. 自分のセット済みスロット（1st / 2nd）による「次の付着予定元素」をシミュレート
     const filledSlots = Array.from(shell.querySelectorAll(".pvp-slot-box.filled"));
     filledSlots.forEach(slot => {
       const slotElem = extractElemFromText(slot.textContent);
       if (!slotElem) return;
       if (!activeAura || activeAura === slotElem) activeAura = slotElem;
-      else activeAura = ""; // 反応消費される
+      else activeAura = "";
     });
 
-    // 3. 手札カードの攻撃・崩し・EXへ反応バッジを付与
     const cards = Array.from(shell.querySelectorAll(".pvp-tcg-card"));
     cards.forEach(card => {
       const isOffensive = card.classList.contains("type-attack") || card.classList.contains("type-break") || card.classList.contains("type-ult");
@@ -683,18 +1044,16 @@
   }
 
   // =========================================================
-  // 5. 💬 対戦中ワンタップ定型スタンプ（Firebase同期＆AI返信）
+  // 7. 💬 対戦中ワンタップ定型スタンプ（Firebase同期＆AI返信）
   // =========================================================
   function hookRoomFetchTracker() {
     if (typeof window.fetch !== "function" || window.fetch._pvpPlusTracked) return;
     const origFetch = window.fetch;
-    const wrapped = function(input, init) {
+    const wrapped = function(input) {
       try {
         const url = typeof input === "string" ? input : (input?.url || "");
         const m = url.match(/\/pvpRooms\/([^/?]+?)(?:\.json|\/)/);
-        if (m && m[1]) {
-          trackedRoomId = decodeURIComponent(m[1]);
-        }
+        if (m && m[1]) trackedRoomId = decodeURIComponent(m[1]);
       } catch (_) {}
       return origFetch.apply(this, arguments);
     };
@@ -829,7 +1188,7 @@
   }
 
   // =========================================================
-  // 6. 📊 バトル統計 ＆ 👑 MVPカード集計＆表示
+  // 8. 📊 バトル統計 ＆ 👑 MVPカード集計＆表示
   // =========================================================
   function updateMatchStatsFromBattleDom(shell) {
     if (!shell) return;
@@ -849,7 +1208,6 @@
     const fullText = shell.textContent || "";
     const finished = /VICTORY！！|DEFEAT…/.test(fullText);
 
-    // 新規試合の開幕ログで統計リセット
     const isIntro = logs.length === 1 && /マッチング成立|模擬戦開始|入室！/.test(logs[0]);
     if (isIntro) {
       matchStats = createEmptyStats();
@@ -930,7 +1288,6 @@
       });
     }
 
-    // 決着時：デイリー達成記録 ＋ MVP統計パネル挿入
     if (finished) {
       const finKey = `${turnTxt}|${foeName}|${matchStats.totalDmg}`;
       if (dailyMarkedRoomKey !== finKey) {
@@ -1001,8 +1358,8 @@
   }
 
   // =========================================================
-  // 🔄 統合オブザーバー（再入防止＆軽量差分チェック）
-  // =========================================================
+  // 🔄 統合オブザーバー
+ // =========================================================
   function runAllUiEnhancements() {
     if (uiBusy) return;
     uiBusy = true;
@@ -1010,6 +1367,7 @@
       ensurePlusStyle();
       hookGuideAndInspector();
       injectVsIntroStreakAura();
+      injectPassiveIntoUnitScreens();
 
       const container = document.getElementById("mf-online-pvp-container") || document.getElementById("view-online-pvp");
       if (!container) return;
@@ -1023,6 +1381,7 @@
       } else {
         if (stampPollTimer) { clearInterval(stampPollTimer); stampPollTimer = null; }
         stampDrawerOpen = false;
+        syncLobbyGuideButton(container);
         injectLobbyEnhancements(container);
         injectDeckSlotsBar(container);
       }
@@ -1036,7 +1395,6 @@
     hookRoomFetchTracker();
     hookGuideAndInspector();
 
-    // saveGame 時にアクティブなデッキスロットへ自動同期
     if (typeof window.saveGame === "function" && !window.saveGame._pvpPlusSlotSynced) {
       const origSave = window.saveGame;
       const wrapped = function() {
