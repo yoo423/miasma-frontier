@@ -1,8 +1,9 @@
 // =========================================================
-// 🌌 青天井・限界超越システム（完凸変換誤爆・凸リセット完全修正版）
-//   ・隊員Lv.101〜∞（1Lvごとに全ステ＆戦力 +3.5%・複利）
-//   ・レベル連動凸上限（Lv.110で+6、以降10Lvごとに+1／1凸ごとに +15.0%・複利）
-//   ・戦術カードLv.6〜∞（全効果青天井成長）
+// 🌌 青天井・限界超越システム（完全修正版）
+// ・隊員Lv.101〜∞（1Lvごとに全ステ＆戦力 +3.5%・複利）
+// ・レベル連動凸上限（Lv.110で+6、以降10Lvごとに+1／1凸ごとに +15.0%・複利）
+// ・戦術カードLv.6〜∞（全効果青天井成長・二重倍率表示修正済）
+// ・高Lv帯コスト：厳しめ2.15乗カーブ（手応え維持＆桁爆発防止）
 // =========================================================
 (function installUncappedGrowthSystem() {
   const DUPE_KEYS = ["charDupes", "charLimitBreaks", "charBreaks", "charCopies"];
@@ -85,58 +86,57 @@
     return Math.pow(1.035, overLv) * Math.pow(1.15, overDupe);
   }
 
-   // ---------- 💰 素材コスト計算（厳しめ2.15乗カーブ：手応え維持＆桁爆発防止） ----------
- function ucGetCharLvCost(curLv) {
-   const over = Math.max(0, Number(curLv || 100) - 100);
-   const nextLv = curLv + 1;
-   const isBreakthrough = nextLv % 10 === 0;
-   const p = over > 0 ? Math.pow(over, 2.15) : 0;
-   return {
-     books: Math.round(80 + 45 * over + 0.92 * p),
-     cores: Math.round(15 + 9.0 * over + 0.185 * p),
-     crests: Math.round(12 + 6.5 * over + 0.132 * p),
-     credits: Math.round(45000 + 32000 * over + 720 * p),
-     rainbow: isBreakthrough ? (1 + Math.floor(Math.max(0, nextLv - 110) / 30)) : 0,
-     isBreakthrough
-   };
- }
+  // ---------- 💰 素材コスト計算（厳しめ2.15乗カーブ：手応え維持＆桁爆発防止） ----------
+  function ucGetCharLvCost(curLv) {
+    const over = Math.max(0, Number(curLv || 100) - 100);
+    const nextLv = curLv + 1;
+    const isBreakthrough = nextLv % 10 === 0;
+    const p = over > 0 ? Math.pow(over, 2.15) : 0;
+    return {
+      books: Math.round(80 + 45 * over + 0.92 * p),
+      cores: Math.round(15 + 9.0 * over + 0.185 * p),
+      crests: Math.round(12 + 6.5 * over + 0.132 * p),
+      credits: Math.round(45000 + 32000 * over + 720 * p),
+      rainbow: isBreakthrough ? (1 + Math.floor(Math.max(0, nextLv - 110) / 30)) : 0,
+      isBreakthrough
+    };
+  }
 
- function ucGetCharDupeCost(curDupe) {
-   const step = Math.max(0, Number(curDupe || 5) - 5);
-   return {
-     reqLv: 110 + step * 10,
-     rainbow: 1 + Math.floor(step / 2),
-     crests: Math.round(180 + 340 * step + 75 * step * step),
-     cores: Math.round(50 + 200 * step + 55 * step * step),
-     credits: Math.round(150000 + 750000 * step + 260000 * step * step)
-   };
- }
+  function ucGetCharDupeCost(curDupe) {
+    const step = Math.max(0, Number(curDupe || 5) - 5);
+    return {
+      reqLv: 110 + step * 10,
+      rainbow: 1 + Math.floor(step / 2),
+      crests: Math.round(180 + 340 * step + 75 * step * step),
+      cores: Math.round(50 + 200 * step + 55 * step * step),
+      credits: Math.round(150000 + 750000 * step + 260000 * step * step)
+    };
+  }
 
- function ucGetCardLv(cardId) {
-   const u = ucEnsureStore();
-   let base = 1;
-   if (typeof window.MF_CARDS?.getCardLevel === "function") {
-     const fn = window.MF_CARDS.getCardLevel._orig || window.MF_CARDS.getCardLevel;
-     try { base = Number(fn(cardId) || 1); } catch (_) {}
-   }
-   return Math.max(1, base, Number(state?.cardLevels?.[cardId] || 1), Number(u?.cardLevels?.[cardId] || 1));
- }
+  function ucGetCardLv(cardId) {
+    const u = ucEnsureStore();
+    let base = 1;
+    if (typeof window.MF_CARDS?.getCardLevel === "function") {
+      const fn = window.MF_CARDS.getCardLevel._orig || window.MF_CARDS.getCardLevel;
+      try { base = Number(fn(cardId) || 1); } catch (_) {}
+    }
+    return Math.max(1, base, Number(state?.cardLevels?.[cardId] || 1), Number(u?.cardLevels?.[cardId] || 1));
+  }
 
- function ucGetCardCost(card, curLv) {
-   const over = Math.max(0, Number(curLv || 5) - 5);
-   const nextLv = curLv + 1;
-   const isUr = typeof window.isUrCard === "function" ? window.isUrCard(card) : card?.rarity === "UR";
-   const rMult = isUr ? 1.5 : ({ SSR: 1.25, SR: 1.0, R: 0.85, N: 0.7 }[card?.rarity || "R"] || 1.0);
-   const isMilestone = nextLv >= 10 && nextLv % 5 === 0;
-   return {
-     cores: Math.round((24 + 70 * over + 30 * over * over) * rMult),
-     crests: Math.round((30 + 58 * over + 22 * over * over) * rMult),
-     credits: Math.round((60000 + 260000 * over + 105000 * over * over) * rMult),
-     rainbow: isMilestone ? (1 + Math.floor((nextLv - 10) / 10)) : 0,
-     isMilestone
-   };
- }
-
+  function ucGetCardCost(card, curLv) {
+    const over = Math.max(0, Number(curLv || 5) - 5);
+    const nextLv = curLv + 1;
+    const isUr = typeof window.isUrCard === "function" ? window.isUrCard(card) : card?.rarity === "UR";
+    const rMult = isUr ? 1.5 : ({ SSR: 1.25, SR: 1.0, R: 0.85, N: 0.7 }[card?.rarity || "R"] || 1.0);
+    const isMilestone = nextLv >= 10 && nextLv % 5 === 0;
+    return {
+      cores: Math.round((24 + 70 * over + 30 * over * over) * rMult),
+      crests: Math.round((30 + 58 * over + 22 * over * over) * rMult),
+      credits: Math.round((60000 + 260000 * over + 105000 * over * over) * rMult),
+      rainbow: isMilestone ? (1 + Math.floor((nextLv - 10) / 10)) : 0,
+      isMilestone
+    };
+  }
 
   // ---------- ⚔️ キャラ超越強化アクション ----------
   function ucUpgradeCharLv(charId) {
@@ -146,10 +146,10 @@
       return;
     }
     const c = ucGetCharLvCost(lv);
-    if (Number(state.expBooks || 0) < c.books)   { showToast(`📘 作戦記録が不足（必要 ${c.books.toLocaleString()}）`); return; }
-    if (Number(state.cores || 0) < c.cores)      { showToast(`💠 元素コアが不足（必要 ${c.cores.toLocaleString()}）`); return; }
+    if (Number(state.expBooks || 0) < c.books) { showToast(`📘 作戦記録が不足（必要 ${c.books.toLocaleString()}）`); return; }
+    if (Number(state.cores || 0) < c.cores) { showToast(`💠 元素コアが不足（必要 ${c.cores.toLocaleString()}）`); return; }
     if (Number(state.arcCrests || 0) < c.crests) { showToast(`💠 スター・クレストが不足（必要 ${c.crests.toLocaleString()}）`); return; }
-    if (Number(state.credits || 0) < c.credits)  { showToast(`🪙 クレジットが不足（必要 ${c.credits.toLocaleString()}）`); return; }
+    if (Number(state.credits || 0) < c.credits) { showToast(`🪙 クレジットが不足（必要 ${c.credits.toLocaleString()}）`); return; }
     if (c.rainbow > 0 && Number(state.rainbowCores || 0) < c.rainbow) {
       showToast(`🌈 虹の共鳴コアが不足（必要 ${c.rainbow}）`);
       return;
@@ -196,9 +196,9 @@
       return;
     }
     if (Number(state.rainbowCores || 0) < c.rainbow) { showToast(`🌈 虹の共鳴コアが不足（必要 ${c.rainbow}）`); return; }
-    if (Number(state.arcCrests || 0) < c.crests)     { showToast(`💠 スター・クレストが不足（必要 ${c.crests.toLocaleString()}）`); return; }
-    if (Number(state.cores || 0) < c.cores)          { showToast(`💠 元素コアが不足（必要 ${c.cores.toLocaleString()}）`); return; }
-    if (Number(state.credits || 0) < c.credits)      { showToast(`🪙 クレジットが不足（必要 ${c.credits.toLocaleString()}）`); return; }
+    if (Number(state.arcCrests || 0) < c.crests) { showToast(`💠 スター・クレストが不足（必要 ${c.crests.toLocaleString()}）`); return; }
+    if (Number(state.cores || 0) < c.cores) { showToast(`💠 元素コアが不足（必要 ${c.cores.toLocaleString()}）`); return; }
+    if (Number(state.credits || 0) < c.credits) { showToast(`🪙 クレジットが不足（必要 ${c.credits.toLocaleString()}）`); return; }
 
     state.rainbowCores -= c.rainbow;
     state.arcCrests -= c.crests;
@@ -222,8 +222,7 @@
 
   // ---------- 🃏 カード超越強化アクション ----------
   function ucUpgradeCardLv(cardId) {
-    const pool = window.MF_CARDS?.TACTIC_CARDS || {};
-    const base = pool[cardId];
+    const base = ucGetRawBaseCard(cardId);
     if (!base) return;
 
     const lv = ucGetCardLv(cardId);
@@ -232,9 +231,9 @@
       return;
     }
     const c = ucGetCardCost(base, lv);
-    if (Number(state.cores || 0) < c.cores)      { showToast(`💠 元素コアが不足（必要 ${c.cores.toLocaleString()}）`); return; }
+    if (Number(state.cores || 0) < c.cores) { showToast(`💠 元素コアが不足（必要 ${c.cores.toLocaleString()}）`); return; }
     if (Number(state.arcCrests || 0) < c.crests) { showToast(`💠 スター・クレストが不足（必要 ${c.crests.toLocaleString()}）`); return; }
-    if (Number(state.credits || 0) < c.credits)  { showToast(`🪙 クレジットが不足（必要 ${c.credits.toLocaleString()}）`); return; }
+    if (Number(state.credits || 0) < c.credits) { showToast(`🪙 クレジットが不足（必要 ${c.credits.toLocaleString()}）`); return; }
     if (c.rainbow > 0 && Number(state.rainbowCores || 0) < c.rainbow) {
       showToast(`🌈 虹の共鳴コアが不足（必要 ${c.rainbow}）`);
       return;
@@ -374,115 +373,124 @@
     });
   }
 
-  
+  // ---------- 🃏 カード青天井スケーリング（安全なプール統合＆二重掛け防止） ----------
+  function ucGetRawCardPool() {
+    const merged = {};
+    const sources = [
+      window.MF_DATA?.TACTIC_CARDS,
+      window.MF_CARDS?.TACTIC_CARDS
+    ];
+    if (typeof window.MF_CARDS?.ensurePool === "function") {
+      try {
+        const ep = window.MF_CARDS.ensurePool();
+        if (ep && typeof ep === "object" && !Array.isArray(ep)) sources.push(ep);
+      } catch (_) {}
+    }
+    sources.forEach(src => {
+      if (src && typeof src === "object" && !Array.isArray(src)) {
+        Object.assign(merged, src);
+      }
+    });
+    return merged;
+  }
+
+  function ucGetRawBaseCard(cardOrId) {
+    const pool = ucGetRawCardPool();
+    if (typeof cardOrId === "string") return pool[cardOrId] || null;
+    if (cardOrId && typeof cardOrId === "object") {
+      if (cardOrId.id && pool[cardOrId.id]) return pool[cardOrId.id];
+      return cardOrId;
+    }
+    return null;
+  }
+
+  function computeUncappedCard(baseCardInput, lvInput) {
+    const baseCard = ucGetRawBaseCard(baseCardInput);
+    if (!baseCard) return null;
+    const lv = Math.max(1, Number(lvInput || 1));
+    const sc = { ...baseCard, level: lv };
+    if (lv <= 1) return sc;
+
+    const isUr = typeof window.isUrCard === "function" ? window.isUrCard(baseCard) : baseCard?.rarity === "UR";
+    const g = isUr
+      ? { main: 0.22, heal: 0.16, buff: 0.24, ex: 0.18, stag: 0.16, brk: 0.14 }
+      : ({
+          SSR: { main: 0.18, heal: 0.14, buff: 0.20, ex: 0.15, stag: 0.14, brk: 0.12 },
+          SR:  { main: 0.15, heal: 0.12, buff: 0.17, ex: 0.12, stag: 0.12, brk: 0.10 },
+          R:   { main: 0.12, heal: 0.10, buff: 0.14, ex: 0.10, stag: 0.10, brk: 0.08 },
+          N:   { main: 0.10, heal: 0.08, buff: 0.12, ex: 0.08, stag: 0.08, brk: 0.06 }
+        }[baseCard.rarity || "R"] || { main: 0.12, heal: 0.10, buff: 0.14, ex: 0.10, stag: 0.10, brk: 0.08 });
+
+    const baseStep = Math.min(4, lv - 1);
+    const overStep = Math.max(0, lv - 5);
+    const overMult = overStep > 0 ? Math.pow(1 + g.main * 0.65, overStep) : 1;
+
+    if (baseCard.power) sc.power = Number((baseCard.power * (1 + baseStep * g.main) * overMult).toFixed(2));
+    if (baseCard.healRatio) {
+      sc.healRatio = Math.min(1.0, Number((baseCard.healRatio * (1 + (lv - 1) * g.heal)).toFixed(2)));
+      if (overStep > 0) {
+        sc.shield = Number(((baseCard.shield || 0) + overStep * 0.15).toFixed(2));
+        sc.exGain = (baseCard.exGain || 0) + overStep * 5;
+      }
+    }
+    if (baseCard.shield && !baseCard.healRatio) sc.shield = Number((baseCard.shield * (1 + baseStep * g.main) * overMult).toFixed(2));
+    if (baseCard.counterMult) sc.counterMult = Number((baseCard.counterMult * (1 + baseStep * g.main) * overMult).toFixed(2));
+    if (baseCard.nextAtkMult && baseCard.nextAtkMult > 1) {
+      const bonus = (baseCard.nextAtkMult - 1) * (1 + baseStep * g.buff) * (overStep > 0 ? Math.pow(1.08, overStep) : 1);
+      sc.nextAtkMult = Number((1 + bonus).toFixed(2));
+    }
+    if (baseCard.stagger) sc.stagger = Math.round(baseCard.stagger * (1 + baseStep * g.stag + overStep * 0.18));
+    if (baseCard.guardBreakMult) sc.guardBreakMult = Number((baseCard.guardBreakMult * (1 + baseStep * g.brk) * (overStep > 0 ? Math.pow(1.07, overStep) : 1)).toFixed(2));
+    if (baseCard.exGain) sc.exGain = Math.round(baseCard.exGain * (1 + baseStep * g.ex) + overStep * 6);
+    if (baseCard.shredTurns) sc.shredTurns = baseCard.shredTurns + (lv >= 4 ? 1 : 0) + Math.floor(overStep / 5);
+    if (!baseCard.power && !baseCard.healRatio && !baseCard.shield && !baseCard.counterMult && !(baseCard.nextAtkMult > 1) && !baseCard.exGain) {
+      sc.exGain = (lv - 1) * 8;
+    }
+
+    const el = window.MF_DATA?.ELEMENTS?.[sc.element] || { icon: "✨", name: "" };
+    const parts = [];
     if (sc.power) {
-     // ---------- 🃏 カード青天井スケーリング ----------
- function ucGetRawCardPool() {
-   if (typeof window.MF_CARDS?.ensurePool === "function") {
-     try { return window.MF_CARDS.ensurePool() || {}; } catch (_) {}
-   }
-   return window.MF_CARDS?.TACTIC_CARDS || {};
- }
+      const pct = Math.round(sc.power * 100);
+      parts.push(sc.guardBreakMult ? `💥${el.name}崩し${sc.guardBreakMult.toFixed(2)}倍(${pct}%)` : `${el.icon}${el.name}${pct}%`);
+    }
+    if (sc.healRatio) parts.push(`💚${Math.round(sc.healRatio * 100)}%回復`);
+    if (sc.shield) parts.push(`🛡️防壁(${Math.round(sc.shield * 100)}%)`);
+    if (sc.counterMult) parts.push(`🪞${Math.round(sc.counterMult * 100)}%反撃`);
+    if (sc.nextAtkMult > 1) parts.push(`🔥次撃${sc.nextAtkMult.toFixed(2)}倍`);
+    if (sc.apGain) parts.push(`⚡AP+${sc.apGain}`);
+    if (sc.draw) parts.push(`🃏${sc.draw}ドロー`);
+    if (sc.shredTurns) parts.push(`🎯防御DOWN(${sc.shredTurns}T)`);
+    if (sc.exGain) parts.push(`🌟EX+${sc.exGain}%`);
+    sc.summary = parts.join(" / ") || baseCard.summary || "";
+    return sc;
+  }
 
- // 計算済みオブジェクトが渡されても、必ずLv.1の素データから再計算する（二重掛け防止）
- function ucGetRawBaseCard(cardOrId) {
-   const pool = ucGetRawCardPool();
-   if (typeof cardOrId === "string") return pool[cardOrId] || null;
-   if (cardOrId && typeof cardOrId === "object") {
-     if (cardOrId.id && pool[cardOrId.id]) return pool[cardOrId.id];
-     return cardOrId;
-   }
-   return null;
- }
+  function installCardHooks() {
+    if (!window.MF_CARDS) return;
+    if (typeof window.MF_CARDS.getCardLevel === "function" && !window.MF_CARDS.getCardLevel._ucHooked) {
+      const orig = window.MF_CARDS.getCardLevel;
+      const wrapped = function(cardId) {
+        const u = ucEnsureStore();
+        return Math.max(
+          1,
+          Number(orig.apply(this, arguments) || 1),
+          Number(state?.cardLevels?.[cardId] || 1),
+          Number(u?.cardLevels?.[cardId] || 1)
+        );
+      };
+      wrapped._orig = orig;
+      wrapped._ucHooked = true;
+      window.MF_CARDS.getCardLevel = wrapped;
+    }
 
- function computeUncappedCard(baseCardInput, lvInput) {
-   const baseCard = ucGetRawBaseCard(baseCardInput);
-   if (!baseCard) return null;
-   const lv = Math.max(1, Number(lvInput || 1));
-   const sc = { ...baseCard, level: lv };
-   if (lv <= 1) return sc;
-
-   const isUr = typeof window.isUrCard === "function" ? window.isUrCard(baseCard) : baseCard?.rarity === "UR";
-   const g = isUr
-     ? { main: 0.22, heal: 0.16, buff: 0.24, ex: 0.18, stag: 0.16, brk: 0.14 }
-     : ({
-         SSR: { main: 0.18, heal: 0.14, buff: 0.20, ex: 0.15, stag: 0.14, brk: 0.12 },
-         SR:  { main: 0.15, heal: 0.12, buff: 0.17, ex: 0.12, stag: 0.12, brk: 0.10 },
-         R:   { main: 0.12, heal: 0.10, buff: 0.14, ex: 0.10, stag: 0.10, brk: 0.08 },
-         N:   { main: 0.10, heal: 0.08, buff: 0.12, ex: 0.08, stag: 0.08, brk: 0.06 }
-       }[baseCard.rarity || "R"] || { main: 0.12, heal: 0.10, buff: 0.14, ex: 0.10, stag: 0.10, brk: 0.08 });
-
-   const baseStep = Math.min(4, lv - 1);
-   const overStep = Math.max(0, lv - 5);
-   const overMult = overStep > 0 ? Math.pow(1 + g.main * 0.65, overStep) : 1;
-
-   if (baseCard.power) sc.power = Number((baseCard.power * (1 + baseStep * g.main) * overMult).toFixed(2));
-   if (baseCard.healRatio) {
-     sc.healRatio = Math.min(1.0, Number((baseCard.healRatio * (1 + (lv - 1) * g.heal)).toFixed(2)));
-     if (overStep > 0) {
-       sc.shield = Number(((baseCard.shield || 0) + overStep * 0.15).toFixed(2));
-       sc.exGain = (baseCard.exGain || 0) + overStep * 5;
-     }
-   }
-   if (baseCard.shield && !baseCard.healRatio) sc.shield = Number((baseCard.shield * (1 + baseStep * g.main) * overMult).toFixed(2));
-   if (baseCard.counterMult) sc.counterMult = Number((baseCard.counterMult * (1 + baseStep * g.main) * overMult).toFixed(2));
-   if (baseCard.nextAtkMult && baseCard.nextAtkMult > 1) {
-     const bonus = (baseCard.nextAtkMult - 1) * (1 + baseStep * g.buff) * (overStep > 0 ? Math.pow(1.08, overStep) : 1);
-     sc.nextAtkMult = Number((1 + bonus).toFixed(2));
-   }
-   if (baseCard.stagger) sc.stagger = Math.round(baseCard.stagger * (1 + baseStep * g.stag + overStep * 0.18));
-   if (baseCard.guardBreakMult) sc.guardBreakMult = Number((baseCard.guardBreakMult * (1 + baseStep * g.brk) * (overStep > 0 ? Math.pow(1.07, overStep) : 1)).toFixed(2));
-   if (baseCard.exGain) sc.exGain = Math.round(baseCard.exGain * (1 + baseStep * g.ex) + overStep * 6);
-   if (baseCard.shredTurns) sc.shredTurns = baseCard.shredTurns + (lv >= 4 ? 1 : 0) + Math.floor(overStep / 5);
-   if (!baseCard.power && !baseCard.healRatio && !baseCard.shield && !baseCard.counterMult && !(baseCard.nextAtkMult > 1) && !baseCard.exGain) {
-     sc.exGain = (lv - 1) * 8;
-   }
-
-   const el = window.MF_DATA?.ELEMENTS?.[sc.element] || { icon: "✨", name: "" };
-   const parts = [];
-   if (sc.power) {
-     const pct = Math.round(sc.power * 100);
-     parts.push(sc.guardBreakMult ? `💥${el.name}崩し${sc.guardBreakMult.toFixed(2)}倍(${pct}%)` : `${el.icon}${el.name}${pct}%`);
-   }
-   if (sc.healRatio) parts.push(`💚${Math.round(sc.healRatio * 100)}%回復`);
-   if (sc.shield) parts.push(`🛡️防壁(${Math.round(sc.shield * 100)}%)`);
-   if (sc.counterMult) parts.push(`🪞${Math.round(sc.counterMult * 100)}%反撃`);
-   if (sc.nextAtkMult > 1) parts.push(`🔥次撃${sc.nextAtkMult.toFixed(2)}倍`);
-   if (sc.apGain) parts.push(`⚡AP+${sc.apGain}`);
-   if (sc.draw) parts.push(`🃏${sc.draw}ドロー`);
-   if (sc.shredTurns) parts.push(`🎯防御DOWN(${sc.shredTurns}T)`);
-   if (sc.exGain) parts.push(`🌟EX+${sc.exGain}%`);
-   sc.summary = parts.join(" / ") || baseCard.summary || "";
-   return sc;
- }
-
- function installCardHooks() {
-   if (!window.MF_CARDS) return;
-   if (typeof window.MF_CARDS.getCardLevel === "function" && !window.MF_CARDS.getCardLevel._ucHooked) {
-     const orig = window.MF_CARDS.getCardLevel;
-     const wrapped = function(cardId) {
-       const u = ucEnsureStore();
-       return Math.max(
-         1,
-         Number(orig.apply(this, arguments) || 1),
-         Number(state?.cardLevels?.[cardId] || 1),
-         Number(u?.cardLevels?.[cardId] || 1)
-       );
-     };
-     wrapped._orig = orig;
-     wrapped._ucHooked = true;
-     window.MF_CARDS.getCardLevel = wrapped;
-   }
-
-   window.MF_CARDS.computeScaledTacticCard = computeUncappedCard;
-   window.MF_CARDS.getLeveledTacticCard = function(cardId, overrideLv) {
-     const base = ucGetRawBaseCard(cardId);
-     if (!base) return null;
-     const lv = overrideLv != null ? overrideLv : ucGetCardLv(base.id);
-     return computeUncappedCard(base, lv);
-   };
- }
-
+    window.MF_CARDS.computeScaledTacticCard = computeUncappedCard;
+    window.MF_CARDS.getLeveledTacticCard = function(cardId, overrideLv) {
+      const base = ucGetRawBaseCard(cardId);
+      if (!base) return null;
+      const lv = overrideLv != null ? overrideLv : ucGetCardLv(base.id);
+      return computeUncappedCard(base, lv);
+    };
+  }
 
   // ---------- 🖥️ 隊員詳細・カード詳細パネル ----------
   function injectCharUncappedPanel(charId) {
@@ -586,103 +594,103 @@
     box.appendChild(wrap);
   }
 
-   function syncCardDetailModalNumbers(box, cur) {
-   if (!box || !cur) return;
-   const candidates = Array.from(box.querySelectorAll("div")).filter(d =>
-     !d.classList.contains("uc-card-panel") &&
-     (d.textContent || "").includes("強化ステータス詳細") &&
-     !d.querySelector(".uc-card-panel")
-   );
-   const detailBox = candidates.sort((a, b) => a.textContent.length - b.textContent.length)[0];
-   if (!detailBox) return;
+  function syncCardDetailModalNumbers(box, cur) {
+    if (!box || !cur) return;
+    const candidates = Array.from(box.querySelectorAll("div")).filter(d =>
+      !d.classList.contains("uc-card-panel") &&
+      (d.textContent || "").includes("強化ステータス詳細") &&
+      !d.querySelector(".uc-card-panel")
+    );
+    const detailBox = candidates.sort((a, b) => a.textContent.length - b.textContent.length)[0];
+    if (!detailBox) return;
 
-   Array.from(detailBox.querySelectorAll("div")).forEach(row => {
-     if (row.children.length !== 2) return;
-     const lbl = (row.children[0].textContent || "").trim();
-     const valEl = row.children[1];
-     if (!lbl || !valEl || lbl.includes("強化ステータス詳細")) return;
+    Array.from(detailBox.querySelectorAll("div")).forEach(row => {
+      if (row.children.length !== 2) return;
+      const lbl = (row.children[0].textContent || "").trim();
+      const valEl = row.children[1];
+      if (!lbl || !valEl || lbl.includes("強化ステータス詳細")) return;
 
-     if (/攻撃倍率|攻撃威力/.test(lbl) && cur.power) {
-       valEl.textContent = `${Math.round(cur.power * 100)}%`;
-     } else if (/HP回復|回復量/.test(lbl) && cur.healRatio) {
-       valEl.textContent = `${Math.round(cur.healRatio * 100)}%`;
-     } else if (/防壁/.test(lbl) && cur.shield) {
-       valEl.textContent = `${Math.round(cur.shield * 100)}%`;
-     } else if (/反撃/.test(lbl) && cur.counterMult) {
-       valEl.textContent = `${Math.round(cur.counterMult * 100)}%`;
-     } else if (/次撃|バフ倍率/.test(lbl) && cur.nextAtkMult > 1) {
-       valEl.textContent = `${cur.nextAtkMult.toFixed(2)}倍`;
-     } else if (/装甲貫通|崩し/.test(lbl) && cur.guardBreakMult) {
-       valEl.textContent = `${cur.guardBreakMult.toFixed(2)}倍`;
-     } else if (/EX/.test(lbl) && cur.exGain) {
-       valEl.textContent = `+${cur.exGain}%`;
-     } else if (/防御DOWN|脆弱/.test(lbl) && cur.shredTurns) {
-       valEl.textContent = `${cur.shredTurns}T`;
-     }
-   });
- }
+      if (/攻撃倍率|攻撃威力/.test(lbl) && cur.power) {
+        valEl.textContent = `${Math.round(cur.power * 100)}%`;
+      } else if (/HP回復|回復量/.test(lbl) && cur.healRatio) {
+        valEl.textContent = `${Math.round(cur.healRatio * 100)}%`;
+      } else if (/防壁/.test(lbl) && cur.shield) {
+        valEl.textContent = `${Math.round(cur.shield * 100)}%`;
+      } else if (/反撃/.test(lbl) && cur.counterMult) {
+        valEl.textContent = `${Math.round(cur.counterMult * 100)}%`;
+      } else if (/次撃|バフ倍率/.test(lbl) && cur.nextAtkMult > 1) {
+        valEl.textContent = `${cur.nextAtkMult.toFixed(2)}倍`;
+      } else if (/装甲貫通|崩し/.test(lbl) && cur.guardBreakMult) {
+        valEl.textContent = `${cur.guardBreakMult.toFixed(2)}倍`;
+      } else if (/EX/.test(lbl) && cur.exGain) {
+        valEl.textContent = `+${cur.exGain}%`;
+      } else if (/防御DOWN|脆弱/.test(lbl) && cur.shredTurns) {
+        valEl.textContent = `${cur.shredTurns}T`;
+      }
+    });
+  }
 
- function injectCardUncappedPanel(cardOrId) {
-   const modal = document.querySelector(".modal-overlay.active");
-   if (!modal) return;
-   const base = ucGetRawBaseCard(cardOrId);
-   const pool = ucGetRawCardPool();
-   if (!base || !base.id || !pool[base.id]) return;
+  function injectCardUncappedPanel(cardOrId) {
+    const modal = document.querySelector(".modal-overlay.active");
+    if (!modal) return;
+    const base = ucGetRawBaseCard(cardOrId);
+    const pool = ucGetRawCardPool();
+    if (!base || !base.id || !pool[base.id]) return;
 
-   const box = modal.querySelector(".modal-box");
-   if (!box) return;
-   box.querySelectorAll(".uc-card-panel").forEach(el => el.remove());
+    const box = modal.querySelector(".modal-box");
+    if (!box) return;
+    box.querySelectorAll(".uc-card-panel").forEach(el => el.remove());
 
-   const lv = ucGetCardLv(base.id);
-   const cur = computeUncappedCard(base, lv);
+    const lv = ucGetCardLv(base.id);
+    const cur = computeUncappedCard(base, lv);
 
-   // 真ん中の「📊 強化ステータス詳細」の二重計算表示を正しい実効値へ統一
-   syncCardDetailModalNumbers(box, cur);
+    // 真ん中の「📊 強化ステータス詳細」の二重計算表示を正しい実効値へ統一
+    syncCardDetailModalNumbers(box, cur);
 
-   if (lv < 5) return;
+    if (lv < 5) return;
 
-   const next = computeUncappedCard(base, lv + 1);
-   const c = ucGetCardCost(base, lv);
-   const canUp =
-     Number(state.cores || 0) >= c.cores &&
-     Number(state.arcCrests || 0) >= c.crests &&
-     Number(state.credits || 0) >= c.credits &&
-     Number(state.rainbowCores || 0) >= c.rainbow;
+    const next = computeUncappedCard(base, lv + 1);
+    const c = ucGetCardCost(base, lv);
+    const canUp =
+      Number(state.cores || 0) >= c.cores &&
+      Number(state.arcCrests || 0) >= c.crests &&
+      Number(state.credits || 0) >= c.credits &&
+      Number(state.rainbowCores || 0) >= c.rainbow;
 
-   const rows = [];
-   const addRow = (icon, lbl, a, b) => {
-     rows.push(`<div style="display:flex; justify-content:space-between; font-size:10.5px; padding:2px 0;"><span>${icon} ${lbl}</span><strong>${a} <span style="color:#ffd13b;">▶ ${b}</span></strong></div>`);
-   };
-   if (cur.power) addRow("⚔️", "攻撃倍率", `${Math.round(cur.power * 100)}%`, `${Math.round(next.power * 100)}%`);
-   if (cur.healRatio) addRow("💚", "HP回復量", `${Math.round(cur.healRatio * 100)}%`, `${Math.round(next.healRatio * 100)}%`);
-   if (cur.shield || next.shield) addRow("🛡️", "防壁強度", `${Math.round((cur.shield || 0) * 100)}%`, `${Math.round((next.shield || 0) * 100)}%`);
-   if (cur.counterMult) addRow("🪞", "反撃倍率", `${Math.round(cur.counterMult * 100)}%`, `${Math.round(next.counterMult * 100)}%`);
-   if (cur.nextAtkMult > 1) addRow("🔥", "次撃バフ", `${cur.nextAtkMult.toFixed(2)}倍`, `${next.nextAtkMult.toFixed(2)}倍`);
-   if (cur.guardBreakMult) addRow("💥", "装甲貫通", `${cur.guardBreakMult.toFixed(2)}倍`, `${next.guardBreakMult.toFixed(2)}倍`);
-   if (cur.exGain || next.exGain) addRow("🌟", "EX獲得", `+${cur.exGain || 0}%`, `+${next.exGain || 0}%`);
-   if (cur.shredTurns) addRow("🎯", "防御DOWN", `${cur.shredTurns}T`, `${next.shredTurns}T`);
+    const rows = [];
+    const addRow = (icon, lbl, a, b) => {
+      rows.push(`<div style="display:flex; justify-content:space-between; font-size:10.5px; padding:2px 0;"><span>${icon} ${lbl}</span><strong>${a} <span style="color:#ffd13b;">▶ ${b}</span></strong></div>`);
+    };
+    if (cur.power) addRow("⚔️", "攻撃倍率", `${Math.round(cur.power * 100)}%`, `${Math.round(next.power * 100)}%`);
+    if (cur.healRatio) addRow("💚", "HP回復量", `${Math.round(cur.healRatio * 100)}%`, `${Math.round(next.healRatio * 100)}%`);
+    if (cur.shield || next.shield) addRow("🛡️", "防壁強度", `${Math.round((cur.shield || 0) * 100)}%`, `${Math.round((next.shield || 0) * 100)}%`);
+    if (cur.counterMult) addRow("🪞", "反撃倍率", `${Math.round(cur.counterMult * 100)}%`, `${Math.round(next.counterMult * 100)}%`);
+    if (cur.nextAtkMult > 1) addRow("🔥", "次撃バフ", `${cur.nextAtkMult.toFixed(2)}倍`, `${next.nextAtkMult.toFixed(2)}倍`);
+    if (cur.guardBreakMult) addRow("💥", "装甲貫通", `${cur.guardBreakMult.toFixed(2)}倍`, `${next.guardBreakMult.toFixed(2)}倍`);
+    if (cur.exGain || next.exGain) addRow("🌟", "EX獲得", `+${cur.exGain || 0}%`, `+${next.exGain || 0}%`);
+    if (cur.shredTurns) addRow("🎯", "防御DOWN", `${cur.shredTurns}T`, `${next.shredTurns}T`);
 
-   const wrap = document.createElement("div");
-   wrap.className = "uc-card-panel";
-   wrap.innerHTML = `
-     <div style="margin-top:8px; padding:9px 10px; border-radius:10px; background:linear-gradient(135deg, rgba(139,70,232,0.18), rgba(255,209,59,0.14)); border:1.5px solid #ffd13b; text-align:left;">
-       <div class="top-row" style="margin-bottom:4px;">
-         <strong style="font-size:12px; color:#ffd13b;">🌌 カード限界超越（Lv.${lv} ▶ Lv.${lv + 1}）</strong>
-         <span class="tag" style="background:#9d4edd; color:#fff;">上限なし</span>
-       </div>
-       ${rows.join("")}
-       <div style="font-size:10px; color:var(--muted); margin:5px 0;">
-         必要素材：💠コア${c.cores.toLocaleString()} / 💠クレスト${c.crests.toLocaleString()} / 🪙${c.credits.toLocaleString()}${c.rainbow ? ` / 🌈虹コア${c.rainbow}` : ""}
-       </div>
-       <button class="btn-xs ${canUp ? "btn-accent2" : ""}" style="width:100%; padding:7px;" ${canUp ? "" : "disabled"} onclick="ucUpgradeCardLv('${base.id}')">
-         ${canUp ? `🌌 Lv.${lv + 1} へ超越強化する` : "素材が不足しています"}
-       </button>
-     </div>
-   `;
-   box.appendChild(wrap);
- }
+    const wrap = document.createElement("div");
+    wrap.className = "uc-card-panel";
+    wrap.innerHTML = `
+      <div style="margin-top:8px; padding:9px 10px; border-radius:10px; background:linear-gradient(135deg, rgba(139,70,232,0.18), rgba(255,209,59,0.14)); border:1.5px solid #ffd13b; text-align:left;">
+        <div class="top-row" style="margin-bottom:4px;">
+          <strong style="font-size:12px; color:#ffd13b;">🌌 カード限界超越（Lv.${lv} ▶ Lv.${lv + 1}）</strong>
+          <span class="tag" style="background:#9d4edd; color:#fff;">上限なし</span>
+        </div>
+        ${rows.join("")}
+        <div style="font-size:10px; color:var(--muted); margin:5px 0;">
+          必要素材：💠コア${c.cores.toLocaleString()} / 💠クレスト${c.crests.toLocaleString()} / 🪙${c.credits.toLocaleString()}${c.rainbow ? ` / 🌈虹コア${c.rainbow}` : ""}
+        </div>
+        <button class="btn-xs ${canUp ? "btn-accent2" : ""}" style="width:100%; padding:7px;" ${canUp ? "" : "disabled"} onclick="ucUpgradeCardLv('${base.id}')">
+          ${canUp ? `🌌 Lv.${lv + 1} へ超越強化する` : "素材が不足しています"}
+        </button>
+      </div>
+    `;
+    box.appendChild(wrap);
+  }
 
-　function installUiHooks() {
+  function installUiHooks() {
     if (typeof window.openCharDetail === "function" && !window.openCharDetail._ucHooked) {
       const orig = window.openCharDetail;
       window.openCharDetail = function(charId) {
@@ -726,8 +734,12 @@
   }
 
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => setTimeout(boot, 160));
+    document.addEventListener("DOMContentLoaded", () => {
+      setTimeout(boot, 160);
+      setTimeout(boot, 600);
+    });
   } else {
     setTimeout(boot, 160);
+    setTimeout(boot, 600);
   }
 })();
