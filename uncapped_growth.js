@@ -374,96 +374,115 @@
     });
   }
 
-  // ---------- 🃏 カード青天井スケーリング ----------
-  function computeUncappedCard(baseCard, lvInput) {
-    if (!baseCard) return null;
-    const lv = Math.max(1, Number(lvInput || 1));
-    const sc = { ...baseCard, level: lv };
-    if (lv <= 1) return sc;
-
-    const isUr = typeof window.isUrCard === "function" ? window.isUrCard(baseCard) : baseCard?.rarity === "UR";
-    const g = isUr
-      ? { main: 0.22, heal: 0.16, buff: 0.24, ex: 0.18, stag: 0.16, brk: 0.14 }
-      : ({
-          SSR: { main: 0.18, heal: 0.14, buff: 0.20, ex: 0.15, stag: 0.14, brk: 0.12 },
-          SR:  { main: 0.15, heal: 0.12, buff: 0.17, ex: 0.12, stag: 0.12, brk: 0.10 },
-          R:   { main: 0.12, heal: 0.10, buff: 0.14, ex: 0.10, stag: 0.10, brk: 0.08 },
-          N:   { main: 0.10, heal: 0.08, buff: 0.12, ex: 0.08, stag: 0.08, brk: 0.06 }
-        }[baseCard.rarity || "R"] || { main: 0.12, heal: 0.10, buff: 0.14, ex: 0.10, stag: 0.10, brk: 0.08 });
-
-    const baseStep = Math.min(4, lv - 1);
-    const overStep = Math.max(0, lv - 5);
-    const overMult = overStep > 0 ? Math.pow(1 + g.main * 0.65, overStep) : 1;
-
-    if (baseCard.power) sc.power = Number((baseCard.power * (1 + baseStep * g.main) * overMult).toFixed(2));
-    if (baseCard.healRatio) {
-      sc.healRatio = Math.min(1.0, Number((baseCard.healRatio * (1 + (lv - 1) * g.heal)).toFixed(2)));
-      if (overStep > 0) {
-        sc.shield = Number(((baseCard.shield || 0) + overStep * 0.15).toFixed(2));
-        sc.exGain = (baseCard.exGain || 0) + overStep * 5;
-      }
-    }
-    if (baseCard.shield && !baseCard.healRatio) sc.shield = Number((baseCard.shield * (1 + baseStep * g.main) * overMult).toFixed(2));
-    if (baseCard.counterMult) sc.counterMult = Number((baseCard.counterMult * (1 + baseStep * g.main) * overMult).toFixed(2));
-    if (baseCard.nextAtkMult && baseCard.nextAtkMult > 1) {
-      const bonus = (baseCard.nextAtkMult - 1) * (1 + baseStep * g.buff) * (overStep > 0 ? Math.pow(1.08, overStep) : 1);
-      sc.nextAtkMult = Number((1 + bonus).toFixed(2));
-    }
-    if (baseCard.stagger) sc.stagger = Math.round(baseCard.stagger * (1 + baseStep * g.stag + overStep * 0.18));
-    if (baseCard.guardBreakMult) sc.guardBreakMult = Number((baseCard.guardBreakMult * (1 + baseStep * g.brk) * (overStep > 0 ? Math.pow(1.07, overStep) : 1)).toFixed(2));
-    if (baseCard.exGain) sc.exGain = Math.round(baseCard.exGain * (1 + baseStep * g.ex) + overStep * 6);
-    if (baseCard.shredTurns) sc.shredTurns = baseCard.shredTurns + (lv >= 4 ? 1 : 0) + Math.floor(overStep / 5);
-    if (!baseCard.power && !baseCard.healRatio && !baseCard.shield && !baseCard.counterMult && !(baseCard.nextAtkMult > 1) && !baseCard.exGain) {
-      sc.exGain = (lv - 1) * 8;
-    }
-
-    const el = window.MF_DATA?.ELEMENTS?.[sc.element] || { icon: "✨", name: "" };
-    const parts = [];
+  
     if (sc.power) {
-      const pct = Math.round(sc.power * 100);
-      parts.push(sc.guardBreakMult ? `💥${el.name}崩し${sc.guardBreakMult.toFixed(2)}倍(${pct}%)` : `${el.icon}${el.name}${pct}%`);
-    }
-    if (sc.healRatio) parts.push(`💚${Math.round(sc.healRatio * 100)}%回復`);
-    if (sc.shield) parts.push(`🛡️防壁(${Math.round(sc.shield * 100)}%)`);
-    if (sc.counterMult) parts.push(`🪞${Math.round(sc.counterMult * 100)}%反撃`);
-    if (sc.nextAtkMult > 1) parts.push(`🔥次撃${sc.nextAtkMult.toFixed(2)}倍`);
-    if (sc.apGain) parts.push(`⚡AP+${sc.apGain}`);
-    if (sc.draw) parts.push(`🃏${sc.draw}ドロー`);
-    if (sc.shredTurns) parts.push(`🎯防御DOWN(${sc.shredTurns}T)`);
-    if (sc.exGain) parts.push(`🌟EX+${sc.exGain}%`);
-    sc.summary = parts.join(" / ") || baseCard.summary || "";
-    return sc;
-  }
+     // ---------- 🃏 カード青天井スケーリング ----------
+ function ucGetRawCardPool() {
+   if (typeof window.MF_CARDS?.ensurePool === "function") {
+     try { return window.MF_CARDS.ensurePool() || {}; } catch (_) {}
+   }
+   return window.MF_CARDS?.TACTIC_CARDS || {};
+ }
 
-  function installCardHooks() {
-    if (!window.MF_CARDS) return;
-    if (typeof window.MF_CARDS.getCardLevel === "function" && !window.MF_CARDS.getCardLevel._ucHooked) {
-      const orig = window.MF_CARDS.getCardLevel;
-      const wrapped = function(cardId) {
-        const u = ucEnsureStore();
-        return Math.max(
-          1,
-          Number(orig.apply(this, arguments) || 1),
-          Number(state?.cardLevels?.[cardId] || 1),
-          Number(u?.cardLevels?.[cardId] || 1)
-        );
-      };
-      wrapped._orig = orig;
-      wrapped._ucHooked = true;
-      window.MF_CARDS.getCardLevel = wrapped;
-    }
+ // 計算済みオブジェクトが渡されても、必ずLv.1の素データから再計算する（二重掛け防止）
+ function ucGetRawBaseCard(cardOrId) {
+   const pool = ucGetRawCardPool();
+   if (typeof cardOrId === "string") return pool[cardOrId] || null;
+   if (cardOrId && typeof cardOrId === "object") {
+     if (cardOrId.id && pool[cardOrId.id]) return pool[cardOrId.id];
+     return cardOrId;
+   }
+   return null;
+ }
 
-    window.MF_CARDS.computeScaledTacticCard = computeUncappedCard;
-    window.MF_CARDS.getLeveledTacticCard = function(cardId, overrideLv) {
-      const pool = typeof window.MF_CARDS.ensurePool === "function"
-        ? window.MF_CARDS.ensurePool()
-        : (window.MF_CARDS.TACTIC_CARDS || {});
-      const base = typeof cardId === "object" ? cardId : pool[cardId];
-      if (!base) return null;
-      const lv = overrideLv != null ? overrideLv : ucGetCardLv(base.id);
-      return computeUncappedCard(base, lv);
-    };
-  }
+ function computeUncappedCard(baseCardInput, lvInput) {
+   const baseCard = ucGetRawBaseCard(baseCardInput);
+   if (!baseCard) return null;
+   const lv = Math.max(1, Number(lvInput || 1));
+   const sc = { ...baseCard, level: lv };
+   if (lv <= 1) return sc;
+
+   const isUr = typeof window.isUrCard === "function" ? window.isUrCard(baseCard) : baseCard?.rarity === "UR";
+   const g = isUr
+     ? { main: 0.22, heal: 0.16, buff: 0.24, ex: 0.18, stag: 0.16, brk: 0.14 }
+     : ({
+         SSR: { main: 0.18, heal: 0.14, buff: 0.20, ex: 0.15, stag: 0.14, brk: 0.12 },
+         SR:  { main: 0.15, heal: 0.12, buff: 0.17, ex: 0.12, stag: 0.12, brk: 0.10 },
+         R:   { main: 0.12, heal: 0.10, buff: 0.14, ex: 0.10, stag: 0.10, brk: 0.08 },
+         N:   { main: 0.10, heal: 0.08, buff: 0.12, ex: 0.08, stag: 0.08, brk: 0.06 }
+       }[baseCard.rarity || "R"] || { main: 0.12, heal: 0.10, buff: 0.14, ex: 0.10, stag: 0.10, brk: 0.08 });
+
+   const baseStep = Math.min(4, lv - 1);
+   const overStep = Math.max(0, lv - 5);
+   const overMult = overStep > 0 ? Math.pow(1 + g.main * 0.65, overStep) : 1;
+
+   if (baseCard.power) sc.power = Number((baseCard.power * (1 + baseStep * g.main) * overMult).toFixed(2));
+   if (baseCard.healRatio) {
+     sc.healRatio = Math.min(1.0, Number((baseCard.healRatio * (1 + (lv - 1) * g.heal)).toFixed(2)));
+     if (overStep > 0) {
+       sc.shield = Number(((baseCard.shield || 0) + overStep * 0.15).toFixed(2));
+       sc.exGain = (baseCard.exGain || 0) + overStep * 5;
+     }
+   }
+   if (baseCard.shield && !baseCard.healRatio) sc.shield = Number((baseCard.shield * (1 + baseStep * g.main) * overMult).toFixed(2));
+   if (baseCard.counterMult) sc.counterMult = Number((baseCard.counterMult * (1 + baseStep * g.main) * overMult).toFixed(2));
+   if (baseCard.nextAtkMult && baseCard.nextAtkMult > 1) {
+     const bonus = (baseCard.nextAtkMult - 1) * (1 + baseStep * g.buff) * (overStep > 0 ? Math.pow(1.08, overStep) : 1);
+     sc.nextAtkMult = Number((1 + bonus).toFixed(2));
+   }
+   if (baseCard.stagger) sc.stagger = Math.round(baseCard.stagger * (1 + baseStep * g.stag + overStep * 0.18));
+   if (baseCard.guardBreakMult) sc.guardBreakMult = Number((baseCard.guardBreakMult * (1 + baseStep * g.brk) * (overStep > 0 ? Math.pow(1.07, overStep) : 1)).toFixed(2));
+   if (baseCard.exGain) sc.exGain = Math.round(baseCard.exGain * (1 + baseStep * g.ex) + overStep * 6);
+   if (baseCard.shredTurns) sc.shredTurns = baseCard.shredTurns + (lv >= 4 ? 1 : 0) + Math.floor(overStep / 5);
+   if (!baseCard.power && !baseCard.healRatio && !baseCard.shield && !baseCard.counterMult && !(baseCard.nextAtkMult > 1) && !baseCard.exGain) {
+     sc.exGain = (lv - 1) * 8;
+   }
+
+   const el = window.MF_DATA?.ELEMENTS?.[sc.element] || { icon: "✨", name: "" };
+   const parts = [];
+   if (sc.power) {
+     const pct = Math.round(sc.power * 100);
+     parts.push(sc.guardBreakMult ? `💥${el.name}崩し${sc.guardBreakMult.toFixed(2)}倍(${pct}%)` : `${el.icon}${el.name}${pct}%`);
+   }
+   if (sc.healRatio) parts.push(`💚${Math.round(sc.healRatio * 100)}%回復`);
+   if (sc.shield) parts.push(`🛡️防壁(${Math.round(sc.shield * 100)}%)`);
+   if (sc.counterMult) parts.push(`🪞${Math.round(sc.counterMult * 100)}%反撃`);
+   if (sc.nextAtkMult > 1) parts.push(`🔥次撃${sc.nextAtkMult.toFixed(2)}倍`);
+   if (sc.apGain) parts.push(`⚡AP+${sc.apGain}`);
+   if (sc.draw) parts.push(`🃏${sc.draw}ドロー`);
+   if (sc.shredTurns) parts.push(`🎯防御DOWN(${sc.shredTurns}T)`);
+   if (sc.exGain) parts.push(`🌟EX+${sc.exGain}%`);
+   sc.summary = parts.join(" / ") || baseCard.summary || "";
+   return sc;
+ }
+
+ function installCardHooks() {
+   if (!window.MF_CARDS) return;
+   if (typeof window.MF_CARDS.getCardLevel === "function" && !window.MF_CARDS.getCardLevel._ucHooked) {
+     const orig = window.MF_CARDS.getCardLevel;
+     const wrapped = function(cardId) {
+       const u = ucEnsureStore();
+       return Math.max(
+         1,
+         Number(orig.apply(this, arguments) || 1),
+         Number(state?.cardLevels?.[cardId] || 1),
+         Number(u?.cardLevels?.[cardId] || 1)
+       );
+     };
+     wrapped._orig = orig;
+     wrapped._ucHooked = true;
+     window.MF_CARDS.getCardLevel = wrapped;
+   }
+
+   window.MF_CARDS.computeScaledTacticCard = computeUncappedCard;
+   window.MF_CARDS.getLeveledTacticCard = function(cardId, overrideLv) {
+     const base = ucGetRawBaseCard(cardId);
+     if (!base) return null;
+     const lv = overrideLv != null ? overrideLv : ucGetCardLv(base.id);
+     return computeUncappedCard(base, lv);
+   };
+ }
+
 
   // ---------- 🖥️ 隊員詳細・カード詳細パネル ----------
   function injectCharUncappedPanel(charId) {
