@@ -586,61 +586,102 @@
     box.appendChild(wrap);
   }
 
-  function injectCardUncappedPanel(cardOrId) {
-    const modal = document.querySelector(".modal-overlay.active");
-    if (!modal) return;
-    const pool = window.MF_CARDS?.TACTIC_CARDS || {};
-    const base = typeof cardOrId === "object" ? cardOrId : pool[cardOrId];
-    if (!base || !base.id || !pool[base.id]) return;
+   function syncCardDetailModalNumbers(box, cur) {
+   if (!box || !cur) return;
+   const candidates = Array.from(box.querySelectorAll("div")).filter(d =>
+     !d.classList.contains("uc-card-panel") &&
+     (d.textContent || "").includes("強化ステータス詳細") &&
+     !d.querySelector(".uc-card-panel")
+   );
+   const detailBox = candidates.sort((a, b) => a.textContent.length - b.textContent.length)[0];
+   if (!detailBox) return;
 
-    const box = modal.querySelector(".modal-box");
-    if (!box) return;
-    box.querySelectorAll(".uc-card-panel").forEach(el => el.remove());
+   Array.from(detailBox.querySelectorAll("div")).forEach(row => {
+     if (row.children.length !== 2) return;
+     const lbl = (row.children[0].textContent || "").trim();
+     const valEl = row.children[1];
+     if (!lbl || !valEl || lbl.includes("強化ステータス詳細")) return;
 
-    const lv = ucGetCardLv(base.id);
-    if (lv < 5) return;
+     if (/攻撃倍率|攻撃威力/.test(lbl) && cur.power) {
+       valEl.textContent = `${Math.round(cur.power * 100)}%`;
+     } else if (/HP回復|回復量/.test(lbl) && cur.healRatio) {
+       valEl.textContent = `${Math.round(cur.healRatio * 100)}%`;
+     } else if (/防壁/.test(lbl) && cur.shield) {
+       valEl.textContent = `${Math.round(cur.shield * 100)}%`;
+     } else if (/反撃/.test(lbl) && cur.counterMult) {
+       valEl.textContent = `${Math.round(cur.counterMult * 100)}%`;
+     } else if (/次撃|バフ倍率/.test(lbl) && cur.nextAtkMult > 1) {
+       valEl.textContent = `${cur.nextAtkMult.toFixed(2)}倍`;
+     } else if (/装甲貫通|崩し/.test(lbl) && cur.guardBreakMult) {
+       valEl.textContent = `${cur.guardBreakMult.toFixed(2)}倍`;
+     } else if (/EX/.test(lbl) && cur.exGain) {
+       valEl.textContent = `+${cur.exGain}%`;
+     } else if (/防御DOWN|脆弱/.test(lbl) && cur.shredTurns) {
+       valEl.textContent = `${cur.shredTurns}T`;
+     }
+   });
+ }
 
-    const cur = computeUncappedCard(base, lv);
-    const next = computeUncappedCard(base, lv + 1);
-    const c = ucGetCardCost(base, lv);
-    const canUp =
-      Number(state.cores || 0) >= c.cores &&
-      Number(state.arcCrests || 0) >= c.crests &&
-      Number(state.credits || 0) >= c.credits &&
-      Number(state.rainbowCores || 0) >= c.rainbow;
+ function injectCardUncappedPanel(cardOrId) {
+   const modal = document.querySelector(".modal-overlay.active");
+   if (!modal) return;
+   const base = ucGetRawBaseCard(cardOrId);
+   const pool = ucGetRawCardPool();
+   if (!base || !base.id || !pool[base.id]) return;
 
-    const rows = [];
-    const addRow = (icon, lbl, a, b) => {
-      rows.push(`<div style="display:flex; justify-content:space-between; font-size:10.5px; padding:2px 0;"><span>${icon} ${lbl}</span><strong>${a} <span style="color:#ffd13b;">▶ ${b}</span></strong></div>`);
-    };
-    if (cur.power) addRow("⚔️", "攻撃倍率", `${Math.round(cur.power * 100)}%`, `${Math.round(next.power * 100)}%`);
-    if (cur.healRatio) addRow("💚", "HP回復量", `${Math.round(cur.healRatio * 100)}%`, `${Math.round(next.healRatio * 100)}%`);
-    if (cur.shield || next.shield) addRow("🛡️", "防壁強度", `${Math.round((cur.shield || 0) * 100)}%`, `${Math.round((next.shield || 0) * 100)}%`);
-    if (cur.counterMult) addRow("🪞", "反撃倍率", `${Math.round(cur.counterMult * 100)}%`, `${Math.round(next.counterMult * 100)}%`);
-    if (cur.nextAtkMult > 1) addRow("🔥", "次撃バフ", `${cur.nextAtkMult.toFixed(2)}倍`, `${next.nextAtkMult.toFixed(2)}倍`);
-    if (cur.guardBreakMult) addRow("💥", "装甲貫通", `${cur.guardBreakMult.toFixed(2)}倍`, `${next.guardBreakMult.toFixed(2)}倍`);
-    if (cur.exGain || next.exGain) addRow("🌟", "EX獲得", `+${cur.exGain || 0}%`, `+${next.exGain || 0}%`);
-    if (cur.shredTurns) addRow("🎯", "防御DOWN", `${cur.shredTurns}T`, `${next.shredTurns}T`);
+   const box = modal.querySelector(".modal-box");
+   if (!box) return;
+   box.querySelectorAll(".uc-card-panel").forEach(el => el.remove());
 
-    const wrap = document.createElement("div");
-    wrap.className = "uc-card-panel";
-    wrap.innerHTML = `
-      <div style="margin-top:8px; padding:9px 10px; border-radius:10px; background:linear-gradient(135deg, rgba(139,70,232,0.18), rgba(255,209,59,0.14)); border:1.5px solid #ffd13b; text-align:left;">
-        <div class="top-row" style="margin-bottom:4px;">
-          <strong style="font-size:12px; color:#ffd13b;">🌌 カード限界超越（Lv.${lv} ▶ Lv.${lv + 1}）</strong>
-          <span class="tag" style="background:#9d4edd; color:#fff;">上限なし</span>
-        </div>
-        ${rows.join("")}
-        <div style="font-size:10px; color:var(--muted); margin:5px 0;">
-          必要素材：💠コア${c.cores.toLocaleString()} / 💠クレスト${c.crests.toLocaleString()} / 🪙${c.credits.toLocaleString()}${c.rainbow ? ` / 🌈虹コア${c.rainbow}` : ""}
-        </div>
-        <button class="btn-xs ${canUp ? "btn-accent2" : ""}" style="width:100%; padding:7px;" ${canUp ? "" : "disabled"} onclick="ucUpgradeCardLv('${base.id}')">
-          ${canUp ? `🌌 Lv.${lv + 1} へ超越強化する` : "素材が不足しています"}
-        </button>
-      </div>
-    `;
-    box.appendChild(wrap);
-  }
+   const lv = ucGetCardLv(base.id);
+   const cur = computeUncappedCard(base, lv);
+
+   // 真ん中の「📊 強化ステータス詳細」の二重計算表示を正しい実効値へ統一
+   syncCardDetailModalNumbers(box, cur);
+
+   if (lv < 5) return;
+
+   const next = computeUncappedCard(base, lv + 1);
+   const c = ucGetCardCost(base, lv);
+   const canUp =
+     Number(state.cores || 0) >= c.cores &&
+     Number(state.arcCrests || 0) >= c.crests &&
+     Number(state.credits || 0) >= c.credits &&
+     Number(state.rainbowCores || 0) >= c.rainbow;
+
+   const rows = [];
+   const addRow = (icon, lbl, a, b) => {
+     rows.push(`<div style="display:flex; justify-content:space-between; font-size:10.5px; padding:2px 0;"><span>${icon} ${lbl}</span><strong>${a} <span style="color:#ffd13b;">▶ ${b}</span></strong></div>`);
+   };
+   if (cur.power) addRow("⚔️", "攻撃倍率", `${Math.round(cur.power * 100)}%`, `${Math.round(next.power * 100)}%`);
+   if (cur.healRatio) addRow("💚", "HP回復量", `${Math.round(cur.healRatio * 100)}%`, `${Math.round(next.healRatio * 100)}%`);
+   if (cur.shield || next.shield) addRow("🛡️", "防壁強度", `${Math.round((cur.shield || 0) * 100)}%`, `${Math.round((next.shield || 0) * 100)}%`);
+   if (cur.counterMult) addRow("🪞", "反撃倍率", `${Math.round(cur.counterMult * 100)}%`, `${Math.round(next.counterMult * 100)}%`);
+   if (cur.nextAtkMult > 1) addRow("🔥", "次撃バフ", `${cur.nextAtkMult.toFixed(2)}倍`, `${next.nextAtkMult.toFixed(2)}倍`);
+   if (cur.guardBreakMult) addRow("💥", "装甲貫通", `${cur.guardBreakMult.toFixed(2)}倍`, `${next.guardBreakMult.toFixed(2)}倍`);
+   if (cur.exGain || next.exGain) addRow("🌟", "EX獲得", `+${cur.exGain || 0}%`, `+${next.exGain || 0}%`);
+   if (cur.shredTurns) addRow("🎯", "防御DOWN", `${cur.shredTurns}T`, `${next.shredTurns}T`);
+
+   const wrap = document.createElement("div");
+   wrap.className = "uc-card-panel";
+   wrap.innerHTML = `
+     <div style="margin-top:8px; padding:9px 10px; border-radius:10px; background:linear-gradient(135deg, rgba(139,70,232,0.18), rgba(255,209,59,0.14)); border:1.5px solid #ffd13b; text-align:left;">
+       <div class="top-row" style="margin-bottom:4px;">
+         <strong style="font-size:12px; color:#ffd13b;">🌌 カード限界超越（Lv.${lv} ▶ Lv.${lv + 1}）</strong>
+         <span class="tag" style="background:#9d4edd; color:#fff;">上限なし</span>
+       </div>
+       ${rows.join("")}
+       <div style="font-size:10px; color:var(--muted); margin:5px 0;">
+         必要素材：💠コア${c.cores.toLocaleString()} / 💠クレスト${c.crests.toLocaleString()} / 🪙${c.credits.toLocaleString()}${c.rainbow ? ` / 🌈虹コア${c.rainbow}` : ""}
+       </div>
+       <button class="btn-xs ${canUp ? "btn-accent2" : ""}" style="width:100%; padding:7px;" ${canUp ? "" : "disabled"} onclick="ucUpgradeCardLv('${base.id}')">
+         ${canUp ? `🌌 Lv.${lv + 1} へ超越強化する` : "素材が不足しています"}
+       </button>
+     </div>
+   `;
+   box.appendChild(wrap);
+ }
+
 　function installUiHooks() {
     if (typeof window.openCharDetail === "function" && !window.openCharDetail._ucHooked) {
       const orig = window.openCharDetail;
