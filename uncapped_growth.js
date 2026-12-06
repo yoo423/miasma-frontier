@@ -1,9 +1,10 @@
 // =========================================================
-// 🌌 青天井・限界超越システム（完全修正版）
+// 🌌 青天井・限界超越システム（完全修正版＋任務進捗連動）
 // ・隊員Lv.101〜∞（1Lvごとに全ステ＆戦力 +3.5%・複利）
 // ・レベル連動凸上限（Lv.110で+6、以降10Lvごとに+1／1凸ごとに +15.0%・複利）
 // ・戦術カードLv.6〜∞（全効果青天井成長・二重倍率表示修正済）
 // ・高Lv帯コスト：厳しめ2.15乗カーブ（手応え維持＆桁爆発防止）
+// ・青天井強化（隊員Lv／超越凸／カードLv）をデイリー・ウィークリー・シーズンパス任務へ加算
 // =========================================================
 (function installUncappedGrowthSystem() {
   const DUPE_KEYS = ["charDupes", "charLimitBreaks", "charBreaks", "charCopies"];
@@ -138,6 +139,62 @@
     };
   }
 
+  // ---------- 📋 青天井強化をデイリー／ウィークリー／シーズンパス任務へ加算 ----------
+  function ucRecordUpgradeMission(amount = 1) {
+    if (typeof state === "undefined" || !state) return;
+    const n = Math.max(1, Number(amount || 1));
+
+    try {
+      if (typeof window.ensureMissions === "function") window.ensureMissions();
+      else if (typeof window.checkMissionReset === "function") window.checkMissionReset();
+    } catch (_) {}
+
+    const prevDailyKey = state.missions?.dailyKey;
+    const prevWeeklyKey = state.missions?.weeklyKey;
+    const beforeDaily = Number(state.missions?.dailyProg?.upgrade || 0);
+    const beforeWeekly = Number(state.missions?.weeklyProg?.upgrade || 0);
+    const beforeSp = Number(state.goals?.seasonPass?.daily?.campOrUpgrade || 0);
+
+    // 本体の任務加算関数があれば優先実行
+    try {
+      if (typeof window.recordMissionProgress === "function") window.recordMissionProgress("upgrade", n);
+      else if (typeof window.addMissionProgress === "function") window.addMissionProgress("upgrade", n);
+      else if (typeof window.trackMission === "function") window.trackMission("upgrade", n);
+      else if (typeof window.incMission === "function") window.incMission("upgrade", n);
+      else if (typeof window.progressMission === "function") window.progressMission("upgrade", n);
+      else if (typeof window.onMissionAction === "function") window.onMissionAction("upgrade", n);
+      else if (typeof window.MF_MISSIONS?.add === "function") window.MF_MISSIONS.add("upgrade", n);
+    } catch (_) {}
+
+    // 関数名違い等で未加算だった場合のみ、重複防止つきで直接加算
+    state.missions = state.missions || {};
+    state.missions.dailyProg = state.missions.dailyProg || {};
+    state.missions.weeklyProg = state.missions.weeklyProg || {};
+
+    const dailyChanged = state.missions.dailyKey !== prevDailyKey || Number(state.missions.dailyProg.upgrade || 0) !== beforeDaily;
+    const weeklyChanged = state.missions.weeklyKey !== prevWeeklyKey || Number(state.missions.weeklyProg.upgrade || 0) !== beforeWeekly;
+
+    if (!dailyChanged) {
+      state.missions.dailyProg.upgrade = Number(state.missions.dailyProg.upgrade || 0) + n;
+    }
+    if (!weeklyChanged) {
+      state.missions.weeklyProg.upgrade = Number(state.missions.weeklyProg.upgrade || 0) + n;
+    }
+
+    // シーズンパスのデイリー「キャンプまたは強化」も連動加算
+    if (state.goals?.seasonPass?.daily) {
+      const afterSp = Number(state.goals.seasonPass.daily.campOrUpgrade || 0);
+      if (afterSp === beforeSp) {
+        state.goals.seasonPass.daily.campOrUpgrade = afterSp + n;
+      }
+    }
+
+    try { if (typeof window.renderMissionsView === "function") window.renderMissionsView(); } catch (_) {}
+    try { if (typeof window.updateMissionBadge === "function") window.updateMissionBadge(); } catch (_) {}
+    try { if (typeof window.updateNavBadges === "function") window.updateNavBadges(); } catch (_) {}
+    try { if (typeof window.updateTabletBadge === "function") window.updateTabletBadge(); } catch (_) {}
+  }
+
   // ---------- ⚔️ キャラ超越強化アクション ----------
   function ucUpgradeCharLv(charId) {
     const lv = ucGetCharLv(charId);
@@ -167,6 +224,7 @@
     state.charLevels[charId] = nextLv;
     u.charLevels[charId] = nextLv;
 
+    ucRecordUpgradeMission(1);
     if (typeof saveGame === "function") saveGame();
     if (typeof playSfx === "function") playSfx(c.isBreakthrough ? "win" : "gift");
     if (typeof renderTopBar === "function") renderTopBar();
@@ -210,6 +268,7 @@
     const u = ucEnsureStore();
     u.charDupes[charId] = nextDupe;
 
+    ucRecordUpgradeMission(1);
     if (typeof saveGame === "function") saveGame();
     if (typeof playSfx === "function") playSfx("win");
     if (typeof renderTopBar === "function") renderTopBar();
@@ -250,6 +309,7 @@
     state.cardLevels[cardId] = nextLv;
     u.cardLevels[cardId] = nextLv;
 
+    ucRecordUpgradeMission(1);
     if (typeof saveGame === "function") saveGame();
     if (typeof playSfx === "function") playSfx(c.isMilestone ? "win" : "gift");
     if (typeof renderTopBar === "function") renderTopBar();
