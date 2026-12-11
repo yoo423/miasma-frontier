@@ -6528,3 +6528,311 @@
     install();
   }
 })();
+
+// =========================================================
+// 🚫 2026年12月 復刻ガチャ停止ホットフィックス（未登場キャラ誤排出防止）
+// ・今期（2026-12）は中旬復刻ガチャを完全非開催にする
+// ・バナー配列／開催判定関数／タブUI／抽選実行の4層で安全にブロック
+// =========================================================
+(function installDisableDec2026RerunFix() {
+  if (window._mfDisableDec2026RerunFixLoaded) return;
+  window._mfDisableDec2026RerunFixLoaded = true;
+
+  // 復刻ガチャを「開催なし」にする年月（JST基準・必要に応じて追加/削除可能）
+  const DISABLED_RERUN_MONTHS = ["2026-12"];
+
+  function getCurrentJstMonth() {
+    return new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 7);
+  }
+
+  function isRerunDisabledNow() {
+    return DISABLED_RERUN_MONTHS.includes(getCurrentJstMonth());
+  }
+
+  const RERUN_RE = /(rerun|revival|fukkoku|reprint|midmonth_?pickup|復刻)/i;
+
+  function isRerunKeyOrText(val) {
+    if (val == null) return false;
+    if (typeof val === "string") return RERUN_RE.test(val);
+    if (typeof val === "object") {
+      return (
+        RERUN_RE.test(String(val.id || "")) ||
+        RERUN_RE.test(String(val.key || "")) ||
+        RERUN_RE.test(String(val.type || "")) ||
+        RERUN_RE.test(String(val.kind || "")) ||
+        RERUN_RE.test(String(val.mode || "")) ||
+        RERUN_RE.test(String(val.tab || "")) ||
+        RERUN_RE.test(String(val.name || "")) ||
+        RERUN_RE.test(String(val.title || "")) ||
+        RERUN_RE.test(String(val.label || ""))
+      );
+    }
+    return false;
+  }
+
+  function notifyDisabled() {
+    if (typeof window.showToast === "function") {
+      window.showToast("現在、復刻スカウトは開催されていません（今期は開催なし）");
+    }
+  }
+
+  // ---------- 1. データ＆バナー定義層の停止 ----------
+  function scrubBannerContainers() {
+    if (!isRerunDisabledNow()) return;
+
+    const containers = [
+      window.MF_GACHA,
+      window.MF_GACHA_OVERHAUL,
+      window.MF_DATA
+    ].filter(Boolean);
+
+    const arrayKeys = ["BANNERS", "GACHA_BANNERS", "banners", "activeBanners", "RERUN_SCHEDULE", "RERUN_POOL"];
+    containers.forEach(obj => {
+      arrayKeys.forEach(k => {
+        if (Array.isArray(obj[k])) {
+          for (let i = obj[k].length - 1; i >= 0; i--) {
+            if (isRerunKeyOrText(obj[k][i]) || k.includes("RERUN")) {
+              obj[k].splice(i, 1);
+            }
+          }
+        }
+      });
+    });
+
+    ["GACHA_BANNERS", "BANNERS"].forEach(gKey => {
+      if (Array.isArray(window[gKey])) {
+        for (let i = window[gKey].length - 1; i >= 0; i--) {
+          if (isRerunKeyOrText(window[gKey][i])) {
+            window[gKey].splice(i, 1);
+          }
+        }
+      }
+    });
+  }
+
+  // ---------- 2. 開催判定・切替・ガチャ実行関数のフック ----------
+  function hookObjectFunctions(target) {
+    if (!target || typeof target !== "object") return;
+    let keys = [];
+    try { keys = Object.keys(target); } catch (_) { return; }
+
+    keys.forEach(k => {
+      let fn;
+      try { fn = target[k]; } catch (_) { return; }
+      if (typeof fn !== "function" || fn._mfRerunBlockHooked) return;
+
+      // (A) 復刻開催判定・復刻データ取得系関数
+      if (/(rerun|revival|fukkoku|reprint)/i.test(k)) {
+        const wrapped = function() {
+          if (isRerunDisabledNow()) {
+            if (/^(is|has|can|check|should)/i.test(k)) return false;
+            if (/^(get|find|pick|build|calc|resolve|current)/i.test(k)) {
+              if (/list|pool|chars|ids|banners|items/i.test(k)) return [];
+              return null;
+            }
+            if (/^(open|select|switch|show|render|pull|draw|run|do|exec|start)/i.test(k)) {
+              notifyDisabled();
+              return false;
+            }
+          }
+          return fn.apply(this, arguments);
+        };
+        wrapped._mfRerunBlockHooked = true;
+        try { target[k] = wrapped; } catch (_) {}
+        return;
+      }
+
+      // (B) ガチャバナー取得系（戻り値配列から復刻を除外）
+      if (/get.*(gacha|scout).*banner|getActiveBanners|getBanners/i.test(k)) {
+        const wrapped = function() {
+          const res = fn.apply(this, arguments);
+          if (!isRerunDisabledNow()) return res;
+          if (Array.isArray(res)) return res.filter(b => !isRerunKeyOrText(b));
+          if (res && typeof res === "object" && isRerunKeyOrText(res)) return null;
+          return res;
+        };
+        wrapped._mfRerunBlockHooked = true;
+        try { target[k] = wrapped; } catch (_) {}
+        return;
+      }
+
+      // (C) ガチャ抽選実行・タブ切替系（復刻対象ならブロック）
+      if (/^(pull|draw|do|run|exec|execute|perform|start|select|switch|set).*?(gacha|scout|banner)/i.test(k) ||
+          /^(gacha|scout)(Pull|Draw|Banner|Tab|Select|Switch)/i.test(k)) {
+        const wrapped = function() {
+          if (isRerunDisabledNow()) {
+            const args = Array.from(arguments);
+            const argIsRerun = args.some(a => isRerunKeyOrText(a));
+            const activeHint =
+              window.activeGachaTab ||
+              window.currentGachaTab ||
+              window.gachaTab ||
+              window.selectedGachaBanner ||
+              window.activeGachaBanner ||
+              window.MF_GACHA?.activeTab ||
+              window.MF_GACHA?.currentBanner ||
+              "";
+            const stateIsRerun = isRerunKeyOrText(activeHint);
+
+            if (argIsRerun || (/^(pull|draw|do|run|exec|execute|perform|start)/i.test(k) && stateIsRerun)) {
+              notifyDisabled();
+              forceSwitchAwayFromRerunTab();
+              return false;
+            }
+          }
+          return fn.apply(this, arguments);
+        };
+        wrapped._mfRerunBlockHooked = true;
+        try { target[k] = wrapped; } catch (_) {}
+      }
+    });
+  }
+
+  // ---------- 3. UI（DOM）から復刻タブ・復刻バナーを非表示＆自動切替 ----------
+  let _cleaningDom = false;
+
+  function forceSwitchAwayFromRerunTab() {
+    const gachaRoot =
+      document.getElementById("view-gacha") ||
+      document.getElementById("view-scout") ||
+      document.querySelector('[id*="gacha"]');
+    if (!gachaRoot) return;
+
+    const tabs = Array.from(gachaRoot.querySelectorAll("button, [role='tab'], .tab-btn, .gacha-tab"));
+    const fallback = tabs.find(btn => {
+      if (btn.dataset.mfRerunHidden === "1" || btn.style.display === "none") return false;
+      const txt = (btn.textContent || "").trim();
+      const oc = btn.getAttribute("onclick") || "";
+      if (RERUN_RE.test(txt) || RERUN_RE.test(oc)) return false;
+      return /(ピックアップ|限定|恒常|通常|スカウト|キャラ|戦術|パック|カード)/.test(txt);
+    });
+    if (fallback) {
+      setTimeout(() => { try { fallback.click(); } catch (_) {} }, 0);
+    }
+  }
+
+  function hideRerunElementsInDom() {
+    if (!isRerunDisabledNow() || _cleaningDom) return;
+    _cleaningDom = true;
+    try {
+      const gachaRoots = Array.from(document.querySelectorAll('#view-gacha, #view-scout, [id*="gacha-view"], [id*="gacha-banner"], [id*="gacha-tab"]'));
+      let wasActiveRerun = false;
+
+      gachaRoots.forEach(root => {
+        // 1) 復刻タブ・ボタン類を非表示
+        root.querySelectorAll("button, [role='tab'], .tab-btn, .gacha-tab, [onclick]").forEach(el => {
+          const txt = (el.textContent || "").trim();
+          const oc = el.getAttribute("onclick") || "";
+          const idCls = `${el.id || ""} ${el.className || ""}`;
+          if (RERUN_RE.test(oc) || RERUN_RE.test(idCls) || (txt.length <= 36 && /復刻/.test(txt))) {
+            if (el.classList.contains("active") || el.classList.contains("btn-primary") || el.getAttribute("aria-selected") === "true") {
+              wasActiveRerun = true;
+            }
+            el.style.display = "none";
+            el.dataset.mfRerunHidden = "1";
+          }
+        });
+
+        // 2) 復刻ガチャ本体カード・バナーブロックを非表示
+        root.querySelectorAll(".card, .gacha-banner, .banner-card, [data-banner], [data-gacha]").forEach(card => {
+          const dataAttr = `${card.getAttribute("data-banner") || ""} ${card.getAttribute("data-gacha") || ""} ${card.id || ""}`;
+          const head = card.querySelector("h1, h2, h3, h4, strong, .title, .banner-title");
+          const headTxt = (head?.textContent || "").trim();
+          if (RERUN_RE.test(dataAttr) || (/復刻/.test(headTxt) && /(スカウト|ガチャ|招集|ピックアップ)/.test(headTxt))) {
+            if (!card.id || !/^view-/i.test(card.id)) {
+              card.style.display = "none";
+              card.dataset.mfRerunHidden = "1";
+              wasActiveRerun = true;
+            }
+          }
+        });
+      });
+
+      // ホーム画面の復刻スカウト告知バナーも非表示
+      const homeRoot = document.getElementById("view-home");
+      if (homeRoot) {
+        homeRoot.querySelectorAll("button, .card, .banner, [onclick]").forEach(el => {
+          const txt = (el.textContent || "").trim();
+          const oc = el.getAttribute("onclick") || "";
+          if (RERUN_RE.test(oc) || (txt.length <= 80 && /復刻/.test(txt) && /(スカウト|ガチャ|招集)/.test(txt))) {
+            if (!el.id || !/^view-/i.test(el.id)) {
+              el.style.display = "none";
+              el.dataset.mfRerunHidden = "1";
+            }
+          }
+        });
+      }
+
+      if (wasActiveRerun) {
+        forceSwitchAwayFromRerunTab();
+      }
+    } finally {
+      _cleaningDom = false;
+    }
+  }
+
+  // ---------- 4. クリック直前での最終遮断（キャプチャフェーズ） ----------
+  document.addEventListener("click", (ev) => {
+    if (!isRerunDisabledNow()) return;
+    const btn = ev.target && ev.target.closest ? ev.target.closest("button, [onclick], [role='tab']") : null;
+    if (!btn) return;
+    const inGachaOrHome = btn.closest('#view-gacha, #view-scout, #view-home');
+    if (!inGachaOrHome) return;
+
+    const oc = btn.getAttribute("onclick") || "";
+    const txt = (btn.textContent || "").trim();
+    if (RERUN_RE.test(oc) || (txt.length <= 36 && /復刻/.test(txt))) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      btn.style.display = "none";
+      notifyDisabled();
+      forceSwitchAwayFromRerunTab();
+    }
+  }, true);
+
+  function applyAll() {
+    if (!isRerunDisabledNow()) return;
+    scrubBannerContainers();
+    hookObjectFunctions(window);
+    hookObjectFunctions(window.MF_GACHA);
+    hookObjectFunctions(window.MF_GACHA_OVERHAUL);
+    hideRerunElementsInDom();
+  }
+
+  function installObserversAndHooks() {
+    applyAll();
+
+    ["switchView", "renderGachaView", "renderScoutView", "renderHomeView"].forEach(fnName => {
+      if (typeof window[fnName] === "function" && !window[fnName]._mfRerunUiHooked) {
+        const orig = window[fnName];
+        const wrapped = function() {
+          const r = orig.apply(this, arguments);
+          setTimeout(applyAll, 15);
+          setTimeout(hideRerunElementsInDom, 80);
+          return r;
+        };
+        wrapped._mfRerunUiHooked = true;
+        window[fnName] = wrapped;
+      }
+    });
+
+    const obs = new MutationObserver(() => {
+      if (isRerunDisabledNow()) hideRerunElementsInDom();
+    });
+    if (document.body) {
+      obs.observe(document.body, { childList: true, subtree: true });
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => {
+      installObserversAndHooks();
+      setTimeout(applyAll, 300);
+      setTimeout(applyAll, 900);
+    });
+  } else {
+    installObserversAndHooks();
+    setTimeout(applyAll, 300);
+    setTimeout(applyAll, 900);
+  }
+})();
