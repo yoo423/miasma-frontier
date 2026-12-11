@@ -6836,3 +6836,352 @@
     setTimeout(applyAll, 900);
   }
 })();
+
+// =========================================================
+// 🧹 2026年12月 復刻ガチャ誤排出「未登場限定キャラ」回収＆自動補填ホットフィックス
+// ・対象：2026年12月時点で未登場の限定隊員（mikoto以外の限定キャラ）を所持しているデータ
+// ・安全装置1：2026-12（JST）のみ実行（来年1月以降の正規実装キャラを誤削除しない）
+// ・安全装置2：開発者デバッグデータ（state.debugUnlockAll === true）は除外
+// ・安全装置3：1アカウントにつき1回のみ実行（二重補填防止）
+// ・補填内容：獲得体数（本体＋凸数）に応じた結晶石返還 ＋ 育成素材返還 ＋ お詫び結晶石3,200＆パック券10
+// =========================================================
+(function installUnreleasedCharCleanupAndApologyFix() {
+  if (window._mfUnreleasedCleanup202612Loaded) return;
+  window._mfUnreleasedCleanup202612Loaded = true;
+
+  const FIX_ID = "fix_20261211_unreleased_rerun_cleanup_v1";
+  const ACTIVE_MONTH = "2026-12";
+
+  // 2026年12月時点で「正規に登場済みの限定隊員ID」
+  // ※現在登場済みの限定隊員は mikoto のみ（1月セレスティア以降は未登場）
+  const RELEASED_LIMITED_IDS = new Set(["mikoto"]);
+
+  // 万一 CHARACTERS 定義に limited フラグが無い場合に備えた既知の未登場限定ID
+  const KNOWN_UNRELEASED_LIMITED_IDS = new Set([
+    "celestia", "sylphy", "serina", "lily", "marina", "iris"
+  ]);
+
+  function getJstMonth() {
+    return new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 7);
+  }
+
+  function isUnreleasedLimitedChar(charId) {
+    if (!charId || charId === "protagonist") return false;
+    if (RELEASED_LIMITED_IDS.has(charId)) return false;
+    if (KNOWN_UNRELEASED_LIMITED_IDS.has(charId)) return true;
+
+    const ch = window.MF_DATA?.CHARACTERS?.[charId];
+    if (!ch) return false;
+
+    const isLimited = !!(
+      ch.limited ||
+      ch.isLimited ||
+      ch.limitedMonth ||
+      ch.pickupMonth ||
+      (typeof window.isUrCharacter === "function" && window.isUrCharacter(charId))
+    );
+    return isLimited;
+  }
+
+  function calcRefundForChar(charId) {
+    const lv = Math.max(
+      1,
+      Number(state.charLevels?.[charId] || 1),
+      Number(state.uncapped?.charLevels?.[charId] || 1)
+    );
+    const dupe = Math.max(
+      0,
+      Number(state.charDupes?.[charId] || 0),
+      Number(state.uncapped?.charDupes?.[charId] || 0)
+    );
+    const rank = Math.max(0, Number(state.charRanks?.[charId] || 0));
+    const tree = Math.max(0, Number(state.skillTrees?.[charId] || 0));
+    const bondPt = Math.max(
+      0,
+      Number(state.bonds?.[charId] || 0),
+      Number(state.bondPoints?.[charId] || 0)
+    );
+
+    // 獲得補填：本体3,200石 ＋ 凸1回ごとに1,600石
+    const gachaGems = 3200 + dupe * 1600;
+
+    // 通常育成＋限界超越に使った素材の概算返還
+    const baseLv = Math.min(100, lv);
+    const overLv = Math.max(0, lv - 100);
+    const overDupe = Math.max(0, dupe - 5);
+
+    let books = Math.max(0, baseLv - 1) * 8;
+    let cores = rank * 15 + tree * 12;
+    let crests = 0;
+    let credits = Math.max(0, baseLv - 1) * 1500 + rank * 15000 + tree * 12000;
+    let rainbow = 0;
+
+    for (let i = 0; i < overLv; i++) {
+      const nextLv = 101 + i;
+      const p = i > 0 ? Math.pow(i, 2.15) : 0;
+      books += Math.round(80 + 45 * i + 0.92 * p);
+      cores += Math.round(15 + 9.0 * i + 0.185 * p);
+      crests += Math.round(12 + 6.5 * i + 0.132 * p);
+      credits += Math.round(45000 + 32000 * i + 720 * p);
+      if (nextLv % 10 === 0) rainbow += 1 + Math.floor(Math.max(0, nextLv - 110) / 30);
+    }
+
+    for (let s = 0; s < overDupe; s++) {
+      rainbow += 1 + Math.floor(s / 2);
+      crests += Math.round(180 + 340 * s + 75 * s * s);
+      cores += Math.round(50 + 200 * s + 55 * s * s);
+      credits += Math.round(150000 + 750000 * s + 260000 * s * s);
+    }
+
+    const gifts = bondPt > 1 ? Math.ceil(bondPt / 15) : 0;
+
+    return {
+      id: charId,
+      name: window.MF_DATA?.CHARACTERS?.[charId]?.name || charId,
+      lv,
+      dupe,
+      gachaGems,
+      books,
+      cores,
+      crests,
+      credits,
+      rainbow,
+      gifts
+    };
+  }
+
+  function removeCharFromAllState(charId) {
+    // 1. 所持一覧から削除
+    if (Array.isArray(state.ownedChars)) {
+      state.ownedChars = state.ownedChars.filter(id => id !== charId);
+    }
+
+    // 2. メイン編成から削除（空になったら主人公を自動編成）
+    if (Array.isArray(state.party)) {
+      state.party = state.party.filter(id => id !== charId);
+      if (state.party.length === 0) state.party = ["protagonist"];
+    }
+
+    // 3. 各種プリセットから削除
+    ["squadPresets", "partyPresets"].forEach(pk => {
+      if (!Array.isArray(state[pk])) return;
+      state[pk].forEach(preset => {
+        if (!preset || typeof preset !== "object") return;
+        if (Array.isArray(preset.party)) {
+          preset.party = preset.party.filter(id => id !== charId);
+        }
+        if (Array.isArray(preset.members)) {
+          preset.members = preset.members.filter(id => id !== charId);
+        }
+      });
+    });
+
+    // 4. オンライン対戦編成・デッキ枠から削除
+    if (state.onlinePvp && typeof state.onlinePvp === "object") {
+      if (Array.isArray(state.onlinePvp.pvpParty)) {
+        state.onlinePvp.pvpParty = state.onlinePvp.pvpParty.filter(id => id !== charId);
+        if (state.onlinePvp.pvpParty.length === 0) state.onlinePvp.pvpParty = ["protagonist"];
+      }
+      if (Array.isArray(state.onlinePvp.deckSlots)) {
+        state.onlinePvp.deckSlots.forEach(slot => {
+          if (slot && Array.isArray(slot.party)) {
+            slot.party = slot.party.filter(id => id !== charId);
+            if (slot.party.length === 0) slot.party = ["protagonist"];
+          }
+        });
+      }
+    }
+
+    // 5. 前線派遣から削除
+    if (Array.isArray(state.dispatches)) {
+      state.dispatches.forEach(d => {
+        if (d && Array.isArray(d.charIds)) {
+          d.charIds = d.charIds.filter(id => id !== charId);
+        }
+      });
+    }
+
+    // 6. 秘書キャラ設定の退避
+    if (state.secretaryCharId === charId) {
+      state.secretaryCharId = state.ownedChars?.includes("mikoto") ? "mikoto" : "protagonist";
+    }
+    if (state.secretaryId === charId) {
+      state.secretaryId = state.ownedChars?.includes("mikoto") ? "mikoto" : "protagonist";
+    }
+
+    // 7. 育成・絆・凸・覚醒マップから削除
+    const mapKeys = [
+      "charLevels", "charRanks", "charDupes", "charLimitBreaks", "charBreaks",
+      "skillTrees", "charMemories", "bonds", "bondPoints", "charBonds"
+    ];
+    mapKeys.forEach(mk => {
+      if (state[mk] && typeof state[mk] === "object") {
+        delete state[mk][charId];
+      }
+    });
+
+    if (state.uncapped && typeof state.uncapped === "object") {
+      if (state.uncapped.charLevels) delete state.uncapped.charLevels[charId];
+      if (state.uncapped.charDupes) delete state.uncapped.charDupes[charId];
+    }
+
+    if (state.apex && typeof state.apex === "object") {
+      ["unlocked", "superUnlocked", "calamityTrial", "endTrial", "endMasterTrial"].forEach(ak => {
+        if (state.apex[ak] && typeof state.apex[ak] === "object") {
+          delete state.apex[ak][charId];
+        }
+      });
+    }
+
+    if (state.bondReadEps && typeof state.bondReadEps === "object") {
+      Object.keys(state.bondReadEps).forEach(epKey => {
+        if (epKey.startsWith(`${charId}_`)) delete state.bondReadEps[epKey];
+      });
+    }
+  }
+
+  function showApologyModal(removedList, total) {
+    const old = document.getElementById("modal-unreleased-cleanup-apology");
+    if (old) old.remove();
+
+    const esc = (s) => String(s || "").replace(/[&<>"']/g, c => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+    }[c]));
+
+    const charLines = removedList
+      .map(r => `・${esc(r.name)}（Lv.${r.lv} / 凸+${r.dupe}）`)
+      .join("<br>");
+
+    const rewardLines = [
+      `💎 結晶石 ＋<strong>${total.gems.toLocaleString()}</strong>（獲得返還 ${total.gachaGems.toLocaleString()} ＋ お詫び ${total.apologyGems.toLocaleString()}）`,
+      `🎟️ 戦術パック券 ＋<strong>${total.cardTickets}</strong>`
+    ];
+    if (total.credits > 0) rewardLines.push(`🪙 クレジット ＋<strong>${total.credits.toLocaleString()}</strong>`);
+    if (total.books > 0) rewardLines.push(`📘 作戦記録 ＋<strong>${total.books.toLocaleString()}</strong>`);
+    if (total.cores > 0) rewardLines.push(`💠 元素コア ＋<strong>${total.cores.toLocaleString()}</strong>`);
+    if (total.crests > 0) rewardLines.push(`💠 スター・クレスト ＋<strong>${total.crests.toLocaleString()}</strong>`);
+    if (total.rainbow > 0) rewardLines.push(`🌈 虹の共鳴コア ＋<strong>${total.rainbow}</strong>`);
+    if (total.gifts > 0) rewardLines.push(`💐 絆ブーケ ＋<strong>${total.gifts}</strong>`);
+
+    const modal = document.createElement("div");
+    modal.id = "modal-unreleased-cleanup-apology";
+    modal.className = "modal-overlay active";
+    modal.style.zIndex = "2200";
+    modal.innerHTML = `
+      <div class="modal-box" onclick="event.stopPropagation()" style="max-width:420px; text-align:left; border:2px solid #f59e0b;">
+        <div class="top-row" style="margin-bottom:8px;">
+          <strong style="font-size:14.5px; color:#f59e0b;">🙇 復刻スカウト不具合のお詫びと回収対応</strong>
+        </div>
+        <div style="font-size:11.5px; line-height:1.65; color:var(--ink); margin-bottom:10px;">
+          いつも『ミアズマ・フロンティア』をプレイいただきありがとうございます。<br><br>
+          復刻スカウトの不具合により、<strong>未登場の限定隊員</strong>が一時的に排出されてしまう事象が発生しておりました。深くお詫び申し上げます。<br><br>
+          誠に心苦しい対応となりますが、ゲームバランスおよび今後の実装スケジュール保護のため、該当隊員を回収し、以下の通り<strong>獲得分の結晶石・育成素材およびお詫び</strong>を付与いたしました。
+        </div>
+
+        <div style="background:var(--surface-sub); border:1px solid var(--border); border-radius:9px; padding:8px 10px; font-size:11px; margin-bottom:8px;">
+          <div style="font-weight:900; margin-bottom:3px; color:var(--muted);">回収対象となった未登場隊員</div>
+          <div>${charLines}</div>
+        </div>
+
+        <div style="background:linear-gradient(135deg, rgba(245,158,11,0.16), rgba(139,70,232,0.14)); border:1.5px solid #f59e0b; border-radius:9px; padding:9px 10px; font-size:11px; line-height:1.7; margin-bottom:12px;">
+          <div style="font-weight:900; margin-bottom:3px; color:#fbbf24;">🎁 返還・お詫び付与済みアイテム</div>
+          <div>${rewardLines.join("<br>")}</div>
+        </div>
+
+        <button class="btn-primary" style="width:100%; padding:10px; font-weight:900;" onclick="document.getElementById('modal-unreleased-cleanup-apology')?.remove(); playSfx?.('gift');">
+          確認して閉じる
+        </button>
+      </div>
+    `;
+    document.body.appendChild(modal);
+  }
+
+  function runCleanupOnce() {
+    if (typeof state === "undefined" || !state || !state.initialized) return;
+    // 2026年12月のみ実行（来年1月以降に正規実装された限定キャラを誤って消さないための保護）
+    if (getJstMonth() !== ACTIVE_MONTH) return;
+    // 開発者デバッグアカウントは保護
+    if (state.debugUnlockAll === true) return;
+
+    state.claimedAdminGifts = state.claimedAdminGifts || {};
+    if (state.claimedAdminGifts[FIX_ID]) return;
+
+    const owned = Array.isArray(state.ownedChars) ? [...state.ownedChars] : [];
+    const targets = owned.filter(isUnreleasedLimitedChar);
+
+    if (targets.length === 0) return;
+
+    const removedDetails = targets.map(calcRefundForChar);
+    targets.forEach(removeCharFromAllState);
+
+    const APOLOGY_GEMS = 3200;
+    const APOLOGY_TICKETS = 10;
+
+    const total = removedDetails.reduce((acc, r) => {
+      acc.gachaGems += r.gachaGems;
+      acc.books += r.books;
+      acc.cores += r.cores;
+      acc.crests += r.crests;
+      acc.credits += r.credits;
+      acc.rainbow += r.rainbow;
+      acc.gifts += r.gifts;
+      return acc;
+    }, {
+      gachaGems: 0,
+      apologyGems: APOLOGY_GEMS,
+      gems: 0,
+      cardTickets: APOLOGY_TICKETS,
+      books: 0,
+      cores: 0,
+      crests: 0,
+      credits: 0,
+      rainbow: 0,
+      gifts: 0
+    });
+    total.gems = total.gachaGems + total.apologyGems;
+
+    // 補填とお詫びを加算
+    state.gems = Number(state.gems || 0) + total.gems;
+    state.cardTickets = Number(state.cardTickets || 0) + total.cardTickets;
+    state.expBooks = Number(state.expBooks || 0) + total.books;
+    state.cores = Number(state.cores || 0) + total.cores;
+    state.arcCrests = Number(state.arcCrests || 0) + total.crests;
+    state.credits = Number(state.credits || 0) + total.credits;
+    state.rainbowCores = Number(state.rainbowCores || 0) + total.rainbow;
+    state.bondGifts = Number(state.bondGifts || 0) + total.gifts;
+
+    // 処理済みフラグを記録（二重補填防止）
+    state.claimedAdminGifts[FIX_ID] = {
+      claimedAt: Date.now(),
+      removedChars: removedDetails.map(r => ({ id: r.id, lv: r.lv, dupe: r.dupe })),
+      rewards: {
+        gems: total.gems,
+        cardTickets: total.cardTickets,
+        credits: total.credits,
+        books: total.books,
+        cores: total.cores,
+        crests: total.crests,
+        rainbow: total.rainbow,
+        gifts: total.gifts
+      }
+    };
+
+    if (typeof saveGame === "function") try { saveGame(); } catch (_) {}
+    if (typeof renderTopBar === "function") try { renderTopBar(); } catch (_) {}
+    if (typeof renderPartyView === "function") try { renderPartyView(); } catch (_) {}
+    if (typeof renderHomeView === "function") try { renderHomeView(); } catch (_) {}
+
+    setTimeout(() => showApologyModal(removedDetails, total), 450);
+  }
+
+  function boot() {
+    setTimeout(runCleanupOnce, 350);
+    setTimeout(runCleanupOnce, 1200);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+})();
