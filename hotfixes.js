@@ -7185,3 +7185,266 @@
     boot();
   }
 })();
+
+// =========================================================
+// 💥 レイド・超大ダメージ「兆〜無量大数」桁表記拡張ホットフィックス
+// ・対応単位：万 / 億 / 兆 / 京 / 垓 / 秭 / 穣 / 溝 / 澗 / 正 / 載 / 極 / 恒河沙 / 阿僧祇 / 那由他 / 不可思議 / 無量大数
+// ・無量大数（10^72）以上は指数表記（1.23e+75）、上限突破時は ∞ 表示
+// ・ランキング（formatMetricValue）＋ レイド画面・バトルHUD・リザルト等の表記を自動変換
+// =========================================================
+(function installRaidBigNumberNotationFix() {
+  if (window._mfRaidBigNumberNotationLoaded) return;
+  window._mfRaidBigNumberNotationLoaded = true;
+
+  // 4桁刻みの日本語大数単位（※秭はスマホでの文字化け防止のためBMP漢字を採用）
+  const JP_BIG_UNITS = [
+    { v: 1e68, u: "無量大数" },
+    { v: 1e64, u: "不可思議" },
+    { v: 1e60, u: "那由他" },
+    { v: 1e56, u: "阿僧祇" },
+    { v: 1e52, u: "恒河沙" },
+    { v: 1e48, u: "極" },
+    { v: 1e44, u: "載" },
+    { v: 1e40, u: "正" },
+    { v: 1e36, u: "澗" },
+    { v: 1e32, u: "溝" },
+    { v: 1e28, u: "穣" },
+    { v: 1e24, u: "秭" },
+    { v: 1e20, u: "垓" },
+    { v: 1e16, u: "京" },
+    { v: 1e12, u: "兆" },
+    { v: 1e8,  u: "億" },
+    { v: 1e4,  u: "万" }
+  ];
+
+  // minUnit: どの値から単位省略を始めるか（デフォルト 1e4=万、1e12を指定すれば兆以上のみ変換）
+  function formatJpBigNumber(raw, opts) {
+    const o = opts || {};
+    const n = Number(raw);
+    if (Number.isNaN(n)) return "0";
+    if (!Number.isFinite(n)) return n < 0 ? "-∞" : "∞";
+
+    const sign = n < 0 ? "-" : "";
+    const abs = Math.abs(n);
+    const minUnit = o.minUnit != null ? Number(o.minUnit) : 1e4;
+    const baseDecimals = o.decimals != null ? Number(o.decimals) : 2;
+
+    if (abs < minUnit) {
+      return sign + Math.round(abs).toLocaleString();
+    }
+
+    // 10^72（1万無量大数）以上は指数表記
+    if (abs >= 1e72) {
+      const exp = Math.floor(Math.log10(abs));
+      const mant = abs / Math.pow(10, exp);
+      return `${sign}${mant.toFixed(2)}e+${exp}`;
+    }
+
+    for (let i = 0; i < JP_BIG_UNITS.length; i++) {
+      const cur = JP_BIG_UNITS[i];
+      if (abs >= cur.v) {
+        let idx = i;
+        let scaled = abs / cur.v;
+        let dec = scaled >= 1000 ? 1 : baseDecimals;
+
+        // 四捨五入で 10000.0 になる境界（例: 9999.99兆）は次の単位（1.00京）へ繰り上げ
+        const rounded = Number(scaled.toFixed(dec));
+        if (rounded >= 10000) {
+          if (idx > 0) {
+            idx -= 1;
+            scaled = abs / JP_BIG_UNITS[idx].v;
+            dec = scaled >= 1000 ? 1 : baseDecimals;
+          } else {
+            const exp = Math.floor(Math.log10(abs));
+            const mant = abs / Math.pow(10, exp);
+            return `${sign}${mant.toFixed(2)}e+${exp}`;
+          }
+        }
+
+        const unit = JP_BIG_UNITS[idx].u;
+        const numStr = scaled >= 1000
+          ? Number(scaled.toFixed(dec)).toLocaleString(undefined, { minimumFractionDigits: dec, maximumFractionDigits: dec })
+          : scaled.toFixed(dec);
+        return `${sign}${numStr}${unit}`;
+      }
+    }
+
+    return sign + Math.round(abs).toLocaleString();
+  }
+
+  function formatRaidDamage(val) {
+    return formatJpBigNumber(val, { minUnit: 1e4, decimals: 2 });
+  }
+
+  // グローバルAPIとして公開（今後どのファイルからでも利用可能）
+  window.formatJpBigNumber = formatJpBigNumber;
+  window.formatRaidDamage = formatRaidDamage;
+  window.MF_NUM = Object.assign(window.MF_NUM || {}, {
+    UNITS: JP_BIG_UNITS,
+    formatJpBig: formatJpBigNumber,
+    formatRaidDamage: formatRaidDamage
+  });
+
+  // ---------- 1. ランキング等の既存フォーマット関数をフック ----------
+  function wrapMetricFn(holder, key) {
+    if (!holder || typeof holder[key] !== "function" || holder[key]._mfBigNumHooked) return;
+    const orig = holder[key];
+    const wrapped = function(metric, val) {
+      const m = String(metric || "");
+      const num = Number(val);
+      if (Number.isFinite(num) && Math.abs(num) >= 1e12) {
+        if (/raid|dmg|damage|score/i.test(m)) {
+          return `${formatJpBigNumber(num, { minUnit: 1e4, decimals: 2 })} DMG`;
+        }
+        if (/power|pwr/i.test(m)) {
+          return formatJpBigNumber(num, { minUnit: 1e12, decimals: 2 });
+        }
+      }
+      const res = orig.apply(this, arguments);
+      if (typeof res === "string") return rewriteBigNumbersInText(res, true);
+      return res;
+    };
+    wrapped._mfBigNumHooked = true;
+    try { holder[key] = wrapped; } catch (_) {}
+  }
+
+  function installFunctionHooks() {
+    wrapMetricFn(window, "formatMetricValue");
+    wrapMetricFn(window.MF_RANKING, "formatMetricValue");
+    wrapMetricFn(window.MF_ONLINE_RANKING, "formatMetricValue");
+    wrapMetricFn(window.MF_SEASONAL_RANKING, "formatMetricValue");
+  }
+
+  // ---------- 2. 画面テキストの「兆超え・13桁以上DMG・指数表記」を安全に自動変換 ----------
+  const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "INPUT", "TEXTAREA", "SELECT", "OPTION", "CODE", "PRE"]);
+
+  function parseCleanNum(s) {
+    return Number(String(s || "").replace(/,/g, ""));
+  }
+
+  function isInRaidOrBattleContext(node) {
+    let el = node && node.parentElement;
+    for (let depth = 0; el && depth < 6; depth++, el = el.parentElement) {
+      const marker = `${el.id || ""} ${el.className || ""}`;
+      if (/(raid|endgame|ranking|battle|btl|dmg|damage|score|popup|float|hud)/i.test(marker)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function rewriteBigNumbersInText(text, forceContext) {
+    if (!text || typeof text !== "string") return text;
+    let out = text;
+
+    // パターンA：既存表記が「10,000兆以上」（例: 12345.67兆 / 1.5e+5兆）になっているものを京〜無量大数へ繰り上げ
+    out = out.replace(/(\d[\d,]*(?:\.\d+)?(?:e\+\d+)?)\s*兆/gi, (m, numStr) => {
+      const n = parseCleanNum(numStr);
+      if (!Number.isFinite(n) || n < 10000) return m;
+      return formatJpBigNumber(n * 1e12, { minUnit: 1e12, decimals: 2 });
+    });
+
+    // パターンB：既存表記が「10,000億以上」（例: 15000億）になっているものを兆〜無量大数へ繰り上げ
+    out = out.replace(/(\d[\d,]*(?:\.\d+)?(?:e\+\d+)?)\s*億/gi, (m, numStr) => {
+      const n = parseCleanNum(numStr);
+      if (!Number.isFinite(n) || n < 10000) return m;
+      return formatJpBigNumber(n * 1e8, { minUnit: 1e12, decimals: 2 });
+    });
+
+    // パターンC：数値 + DMG / ダメージ（1兆以上またはe+指数表記）
+    out = out.replace(/(\d{1,3}(?:,\d{3}){4,}(?:\.\d+)?|\d{13,}(?:\.\d+)?|\d+(?:\.\d+)?e\+\d+)(\s*(?:DMG|ダメージ))/gi, (m, numStr, suffix) => {
+      const n = parseCleanNum(numStr);
+      if (!Number.isFinite(n) || n < 1e12) return m;
+      return `${formatJpBigNumber(n, { minUnit: 1e12, decimals: 2 })}${suffix}`;
+    });
+
+    // パターンD：「累計ダメージ：12,345,678,901,234」「最高記録: 1.23e+18」などのラベル直後の1兆以上
+    out = out.replace(/((?:ダメージ|DMG|レイド|最高記録|スコア|総ダメ|累計)[^0-9\n]{0,8})(\d{1,3}(?:,\d{3}){4,}(?:\.\d+)?|\d{13,}(?:\.\d+)?|\d+(?:\.\d+)?e\+\d+)/gi, (m, prefix, numStr) => {
+      const n = parseCleanNum(numStr);
+      if (!Number.isFinite(n) || n < 1e12) return m;
+      return `${prefix}${formatJpBigNumber(n, { minUnit: 1e12, decimals: 2 })}`;
+    });
+
+    // パターンE：レイド・バトル・ランキング領域内の生1兆以上（カンマ区切り）や指数表記（1.23e+21）
+    if (forceContext) {
+      out = out.replace(/\b(\d+(?:\.\d+)?e\+(?:1[2-9]|[2-9]\d|\d{3,}))\b/gi, (m, numStr) => {
+        const n = parseCleanNum(numStr);
+        if (!Number.isFinite(n) || n < 1e12) return m;
+        return formatJpBigNumber(n, { minUnit: 1e12, decimals: 2 });
+      });
+      out = out.replace(/\b(\d{1,3}(?:,\d{3}){4,})\b/g, (m, numStr) => {
+        const n = parseCleanNum(numStr);
+        if (!Number.isFinite(n) || n < 1e12) return m;
+        return formatJpBigNumber(n, { minUnit: 1e12, decimals: 2 });
+      });
+    }
+
+    return out;
+  }
+
+  let _scanning = false;
+
+  function processTextNode(node) {
+    if (!node || node.nodeType !== 3) return;
+    const parent = node.parentElement;
+    if (!parent || SKIP_TAGS.has(parent.tagName)) return;
+    const raw = node.nodeValue;
+    if (!raw || raw.length < 4) return;
+    if (!/[兆億]|DMG|ダメージ|e\+|,\d{3},\d{3},\d{3},\d{3}|\d{13}/i.test(raw)) return;
+
+    const inCtx = isInRaidOrBattleContext(node);
+    const next = rewriteBigNumbersInText(raw, inCtx);
+    if (next !== raw) {
+      node.nodeValue = next;
+    }
+  }
+
+  function scanRoot(root) {
+    if (!root || _scanning) return;
+    _scanning = true;
+    try {
+      if (root.nodeType === 3) {
+        processTextNode(root);
+        return;
+      }
+      if (root.nodeType !== 1 || SKIP_TAGS.has(root.tagName)) return;
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+      let cur;
+      while ((cur = walker.nextNode())) {
+        processTextNode(cur);
+      }
+    } finally {
+      _scanning = false;
+    }
+  }
+
+  function startObserver() {
+    installFunctionHooks();
+    if (document.body) scanRoot(document.body);
+
+    const obs = new MutationObserver((mutations) => {
+      if (_scanning) return;
+      for (const m of mutations) {
+        if (m.type === "characterData") {
+          processTextNode(m.target);
+        } else if (m.type === "childList") {
+          m.addedNodes.forEach(n => scanRoot(n));
+        }
+      }
+    });
+
+    if (document.body) {
+      obs.observe(document.body, { childList: true, subtree: true, characterData: true });
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => {
+      startObserver();
+      setTimeout(installFunctionHooks, 400);
+    });
+  } else {
+    startObserver();
+    setTimeout(installFunctionHooks, 400);
+  }
+})();
